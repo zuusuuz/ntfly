@@ -4,6 +4,7 @@ use ksni::{Icon, MenuItem, ToolTip, menu::StandardItem};
 use tokio::sync::mpsc::UnboundedSender;
 
 pub enum Command {
+    Open { token: Option<String> },
     MarkRead { server: String, topic: String },
     TogglePause,
     Quit,
@@ -39,10 +40,8 @@ impl Tray {
 }
 
 impl ksni::Tray for Tray {
-    const MENU_ON_ACTIVATE: bool = true;
-
     fn id(&self) -> String {
-        crate::APP_ID.into()
+        ntfly_core::api::APP_ID.into()
     }
 
     fn title(&self) -> String {
@@ -61,11 +60,25 @@ impl ksni::Tray for Tray {
         ToolTip { title: "Ntfly".into(), description: self.summary(), ..Default::default() }
     }
 
+    fn activate(&mut self, _x: i32, _y: i32, token: Option<String>) {
+        let _ = self.commands.send(Command::Open { token });
+    }
+
     fn menu(&self) -> Vec<MenuItem<Self>> {
         let label = |text: String| StandardItem { label: text, enabled: false, ..Default::default() }.into();
         let mut items: Vec<MenuItem<Self>> = vec![label(self.summary())];
         items.extend(self.problems.iter().cloned().map(label));
         items.push(MenuItem::Separator);
+        items.push(
+            StandardItem {
+                label: "Open Ntfly".into(),
+                activate: Box::new(|tray: &mut Self, token| {
+                    let _ = tray.commands.send(Command::Open { token });
+                }),
+                ..Default::default()
+            }
+            .into(),
+        );
         for line in self.topics.iter().filter(|t| t.unread > 0) {
             let (server, topic) = (line.server.clone(), line.topic.clone());
             items.push(

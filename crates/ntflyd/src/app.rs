@@ -3,7 +3,7 @@
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
-    path::Path,
+    path::{Path, PathBuf},
     process::Stdio,
     rc::Rc,
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -13,18 +13,21 @@ use anyhow::{Context, Result, bail};
 use futures_util::StreamExt;
 use ksni::TrayMethods;
 use ntfly_core::{
-    config::{Config, Server, Topic},
+    api::{APP_ID, MessageView, Publish, Request, SERVICE_PATH, ServerState, State, TopicState},
+    config::{Auth, Config, Server, Topic},
+    keyring,
     message::{Action, Event, Message, is_safe_link},
     store::{Change, Store},
 };
 use tokio::{
     signal::unix::{SignalKind, signal},
     sync::{Notify, mpsc},
-    task::LocalSet,
+    task::{AbortHandle, LocalSet, spawn_local},
     time::Instant,
 };
 
 use crate::{
+    bus::{self, Api},
     popup::{Popups, Shown},
     server,
     tray::{Command, TopicLine, Tray},
@@ -50,21 +53,32 @@ pub enum Status {
 }
 
 pub struct App {
-    servers: Vec<Rc<Server>>,
+    bus: zbus::Connection,
+    config: RefCell<Config>,
+    config_path: PathBuf,
     store: RefCell<Store>,
     popups: Popups,
     tray: Option<ksni::Handle<Tray>>,
+    /// The running connections by server address, with the settings they were made with.
+    connections: RefCell<HashMap<String, (Server, AbortHandle)>>,
     problems: RefCell<HashMap<String, String>>,
     paused_until: Cell<Option<Instant>>,
+    /// Messages being sent right now. They come back through the live stream, often first.
+    outgoing: RefCell<Vec<Publish>>,
+    /// The topic on screen in the window.
+    viewing: RefCell<Option<(String, String)>>,
     /// Fires when the computer wakes up, because connections rarely survive that.
     pub resumed: Notify,
 }
 
-pub async fn run(config: Config, history: &Path) -> Result<()> {
+pub async fn run(config_path: PathBuf, history: &Path) -> Result<()> {
+    let config = Config::load(&config_path)?;
     let bus = zbus::Connection::session().await.context("no desktop session was found")?;
+    let (requests, mut asked) = mpsc::unbounded_channel();
+    bus.object_server().at(SERVICE_PATH, Api(requests)).await?;
     // Owning the name also makes sure that only one copy runs. The default flags would let a
     // second copy take the name over, so ask only not to wait for it.
-    match bus.request_name_with_flags(crate::APP_ID, zbus::fdo::RequestNameFlags::DO_NOT_QUEUE).await {
+    match bus.request_name_with_flags(APP_ID, zbus::fdo::RequestNameFlags::DO_NOT_QUEUE).await {
         Ok(zbus::fdo::RequestNameReply::PrimaryOwner) => {}
         Ok(_) | Err(zbus::Error::NameTaken) => bail!("Ntfly is already running"),
         Err(e) => return Err(e.into()),
@@ -80,43 +94,49 @@ pub async fn run(config: Config, history: &Path) -> Result<()> {
             None
         }
     };
-    let servers: Vec<Rc<Server>> = config.servers.into_iter().filter(|s| !s.topics.is_empty()).map(Rc::new).collect();
     let app = Rc::new(App {
-        // Every server counts as not connected until it answers.
-        problems: RefCell::new(servers.iter().map(|s| (s.url.clone(), "connecting".to_owned())).collect()),
-        servers,
+        popups: Popups::new(&bus, config.popups.clone()).await?,
+        bus,
+        config: RefCell::new(config),
+        config_path,
         store: RefCell::new(store),
-        popups: Popups::new(&bus, config.popups.markdown).await?,
         tray,
+        connections: RefCell::default(),
+        problems: RefCell::default(),
         paused_until: Cell::new(None),
+        outgoing: RefCell::default(),
+        viewing: RefCell::default(),
         resumed: Notify::new(),
     });
-    app.refresh_tray().await;
-
-    let tasks = LocalSet::new();
-    for server in &app.servers {
-        tasks.spawn_local(server::run(app.clone(), server.clone()));
-    }
-    tasks.spawn_local(app.clone().listen_to_popups());
-    tasks.spawn_local(app.clone().prune_daily(config.history.days));
-    tasks.spawn_local(app.clone().watch_sleep());
 
     let mut terminate = signal(SignalKind::terminate())?;
-    tasks
+    LocalSet::new()
         .run_until(async {
+            app.update_connections();
+            app.refresh().await;
+            spawn_local(app.clone().listen_to_popups());
+            spawn_local(app.clone().prune_daily());
+            spawn_local(app.clone().watch_sleep());
             loop {
                 tokio::select! {
                     command = inbox.recv() => match command {
-                        Some(Command::MarkRead { server, topic }) => {
-                            app.log(app.store.borrow().mark_read(&server, &topic, None));
-                            app.popups.close_topic(&server, &topic).await;
-                            app.refresh_tray().await;
+                        Some(Command::Open { token }) => {
+                            app.log(bus::open_window(&app.bus, None, token.as_deref()).await);
                         }
+                        Some(Command::MarkRead { server, topic }) => app.log(app.mark_read(&server, &topic).await),
                         Some(Command::TogglePause) => app.clone().toggle_pause().await,
                         Some(Command::Quit) => break,
                         // The tray could not start, so no command will ever come.
                         None => std::future::pending().await,
                     },
+                    Some((request, answer)) = asked.recv() => {
+                        if matches!(request, Request::Quit) {
+                            break;
+                        }
+                        let app = app.clone();
+                        // On its own, so that sending a large file holds nothing up.
+                        spawn_local(async move { answer.send(app.handle(request).await) });
+                    }
                     _ = tokio::signal::ctrl_c() => break,
                     _ = terminate.recv() => break,
                 }
@@ -136,8 +156,196 @@ impl App {
         }
     }
 
-    fn topic(&self, server: &str, topic: &str) -> Option<&Topic> {
-        self.servers.iter().find(|s| s.url == server)?.topics.iter().find(|t| t.name == topic)
+    fn server(&self, url: &str) -> Result<Server> {
+        let config = self.config.borrow();
+        config.servers.iter().find(|s| s.url == url).cloned().with_context(|| format!("{url} is not set up"))
+    }
+
+    fn topic(&self, server: &str, topic: &str) -> Option<Topic> {
+        let config = self.config.borrow();
+        config.servers.iter().find(|s| s.url == server)?.topics.iter().find(|t| t.name == topic).cloned()
+    }
+
+    async fn handle(self: Rc<Self>, request: Request) -> Result<String> {
+        match request {
+            Request::State => return Ok(serde_json::to_string(&self.state())?),
+            Request::Messages { server, topic, search, limit } => {
+                let found = self.store.borrow().recent(&server, &topic, &search, limit)?;
+                let views: Vec<MessageView> = found.into_iter().map(MessageView::from).collect();
+                return Ok(serde_json::to_string(&views)?);
+            }
+            Request::Publish(p) => return Ok(self.publish(p).await?.to_string()),
+            Request::MarkRead { server, topic } => self.mark_read(&server, &topic).await?,
+            Request::Act { server, topic, sequence, index } => {
+                let message = self.store.borrow().find(&server, &topic, &sequence)?.context("the message is gone")?;
+                let action = message.actions.get(index).filter(|a| a.action == "http").context("no such button")?;
+                send_request(action).await?;
+                if action.clear {
+                    self.popups.close(&server, &topic, &sequence).await;
+                }
+            }
+            Request::Viewing { at } => {
+                if let Some((server, topic)) = &at {
+                    self.mark_read(server, topic).await?;
+                }
+                self.viewing.replace(at);
+            }
+            Request::SaveServer { server } => {
+                let url = server.url.trim_end_matches('/').to_owned();
+                self.change_config(|config| match config.servers.iter_mut().find(|s| s.url == url) {
+                    Some(old) => *old = Server { topics: std::mem::take(&mut old.topics), ..server },
+                    None => config.servers.push(server),
+                })?;
+                // Also when nothing changed here, because the login may have.
+                self.disconnect(&url);
+            }
+            Request::RemoveServer { url } => {
+                let server = self.server(&url)?;
+                self.change_config(|config| config.servers.retain(|s| s.url != url))?;
+                for topic in &server.topics {
+                    self.forget(&url, &topic.name).await?;
+                }
+                if server.auth != Auth::None {
+                    keyring::remove(&url).await?;
+                }
+            }
+            Request::SaveTopic { server, topic } => {
+                self.server(&server)?;
+                self.change_config(|config| {
+                    let Some(server) = config.servers.iter_mut().find(|s| s.url == server) else { return };
+                    match server.topics.iter_mut().find(|t| t.name == topic.name) {
+                        Some(old) => *old = topic,
+                        None => server.topics.push(topic),
+                    }
+                })?;
+            }
+            Request::RemoveTopic { server, topic } => {
+                self.change_config(|config| {
+                    for s in config.servers.iter_mut().filter(|s| s.url == server) {
+                        s.topics.retain(|t| t.name != topic);
+                    }
+                })?;
+                self.forget(&server, &topic).await?;
+            }
+            Request::SavePopups { popups } => {
+                self.change_config(|config| config.popups = popups.clone())?;
+                self.popups.options.replace(popups);
+            }
+            Request::Quit => {}
+        }
+        self.update_connections();
+        self.refresh().await;
+        Ok("null".into())
+    }
+
+    fn state(&self) -> State {
+        let (config, store, problems) = (self.config.borrow(), self.store.borrow(), self.problems.borrow());
+        let servers = config.servers.iter().map(|s| ServerState {
+            server: Server { topics: Vec::new(), ..s.clone() },
+            problem: problems.get(&s.url).cloned(),
+            topics: (s.topics.iter())
+                .map(|t| TopicState { topic: t.clone(), unread: store.unread(&s.url, &t.name).unwrap_or(0) })
+                .collect(),
+        });
+        State { servers: servers.collect(), popups: config.popups.clone() }
+    }
+
+    fn change_config(&self, change: impl FnOnce(&mut Config)) -> Result<()> {
+        let mut config = self.config.borrow().clone();
+        change(&mut config);
+        config.save(&self.config_path)?;
+        self.config.replace(config);
+        Ok(())
+    }
+
+    fn disconnect(&self, url: &str) {
+        if let Some((_, task)) = self.connections.borrow_mut().remove(url) {
+            task.abort();
+        }
+        self.problems.borrow_mut().remove(url);
+    }
+
+    /// Starts, restarts and stops connections, so that they match the configuration.
+    fn update_connections(self: &Rc<Self>) {
+        // Muting a topic is no reason to reconnect.
+        let relevant = |server: &Server| {
+            let mut server = server.clone();
+            for topic in &mut server.topics {
+                *topic = Topic { name: std::mem::take(&mut topic.name), muted: false, min_priority: 1 };
+            }
+            server
+        };
+        let wanted: Vec<Server> =
+            self.config.borrow().servers.iter().filter(|s| !s.topics.is_empty()).map(relevant).collect();
+        let outdated: Vec<String> = (self.connections.borrow().iter())
+            .filter(|(_, (settings, _))| !wanted.contains(settings))
+            .map(|(url, _)| url.clone())
+            .collect();
+        for url in outdated {
+            self.disconnect(&url);
+        }
+        for server in wanted {
+            if !self.connections.borrow().contains_key(&server.url) {
+                // It counts as not connected until it answers.
+                self.problems.borrow_mut().insert(server.url.clone(), "connecting".into());
+                let task = spawn_local(server::run(self.clone(), Rc::new(server.clone())));
+                self.connections.borrow_mut().insert(server.url.clone(), (server, task.abort_handle()));
+            }
+        }
+    }
+
+    async fn forget(&self, server: &str, topic: &str) -> Result<()> {
+        self.popups.close_topic(server, topic).await;
+        self.store.borrow_mut().forget_topic(server, topic)
+    }
+
+    async fn mark_read(&self, server: &str, topic: &str) -> Result<()> {
+        self.store.borrow().mark_read(server, topic, None)?;
+        self.popups.close_topic(server, topic).await;
+        self.refresh().await;
+        Ok(())
+    }
+
+    /// Sends a message. Returns when it will be delivered.
+    async fn publish(&self, p: Publish) -> Result<i64> {
+        let server = self.server(&p.server)?;
+        self.outgoing.borrow_mut().push(p.clone());
+        let result = server::publish(&server, &p).await;
+        // The live stream may have delivered and removed it already.
+        self.take_outgoing(&p.server, |o| same_message(o, &p));
+        let message = result?;
+        self.store.borrow().mark_sent(&p.server, &p.topic, message.sequence())?;
+        self.refresh().await;
+        Ok(message.time)
+    }
+
+    fn take_outgoing(&self, server: &str, is_it: impl Fn(&Publish) -> bool) -> bool {
+        let mut outgoing = self.outgoing.borrow_mut();
+        let found = outgoing.iter().position(|o| o.server == server && is_it(o));
+        found.map(|at| outgoing.remove(at)).is_some()
+    }
+
+    /// Whether a message that arrives was sent from here.
+    fn is_own(&self, server: &str, m: &Message) -> Result<bool> {
+        let was_outgoing = self.take_outgoing(server, |o| {
+            o.topic == m.topic
+                && o.title == m.title
+                && match (&o.file, &m.attachment) {
+                    (None, None) => o.message.trim_end() == m.message.trim_end(),
+                    (Some(path), Some(file)) => server::file_name(path) == file.name,
+                    _ => false,
+                }
+        });
+        if was_outgoing {
+            self.store.borrow().mark_sent(server, &m.topic, m.sequence())?;
+        }
+        Ok(was_outgoing || self.store.borrow().is_sent(server, &m.topic, m.sequence())?)
+    }
+
+    async fn is_on_screen(&self, server: &str, topic: &str) -> bool {
+        let viewing = self.viewing.borrow().as_ref().is_some_and(|(s, t)| s == server && t == topic);
+        // The window cannot say goodbye if it crashes.
+        viewing && bus::window_is_open(&self.bus).await
     }
 
     fn is_paused(&self) -> bool {
@@ -154,7 +362,8 @@ impl App {
         let Some(topic) = self.topic(server, &m.topic) else {
             return Ok(false);
         };
-        let change = self.store.borrow_mut().apply(server, m, !first_fetch)?;
+        let quiet = first_fetch || self.is_own(server, m)? || self.is_on_screen(server, &m.topic).await;
+        let change = self.store.borrow_mut().apply(server, m, !quiet)?;
         match change {
             Change::Nothing => Ok(false),
             Change::Cleared | Change::Deleted => {
@@ -162,7 +371,7 @@ impl App {
                 Ok(false)
             }
             Change::New | Change::Updated => {
-                Ok(!first_fetch && !topic.muted && m.priority() >= topic.min_priority && !self.is_paused())
+                Ok(!quiet && !topic.muted && m.priority() >= topic.min_priority && !self.is_paused())
             }
         }
     }
@@ -176,7 +385,7 @@ impl App {
             // A broken notification service must not end the connection.
             self.log(self.popups.show(server, m).await.context("cannot show a popup"));
         }
-        self.refresh_tray().await;
+        self.refresh().await;
         Ok(())
     }
 
@@ -201,7 +410,7 @@ impl App {
                 self.log(self.popups.show(server, m).await);
             }
         }
-        self.refresh_tray().await;
+        self.refresh().await;
         Ok(())
     }
 
@@ -210,26 +419,23 @@ impl App {
             Status::Online => self.problems.borrow_mut().remove(server),
             Status::Offline(why) => self.problems.borrow_mut().insert(server.to_owned(), why),
         };
-        self.refresh_tray().await;
+        self.refresh().await;
     }
 
-    fn topic_lines(&self) -> Vec<TopicLine> {
-        let store = self.store.borrow();
-        self.servers
-            .iter()
-            .flat_map(|s| s.topics.iter().map(move |t| (s, t)))
-            .map(|(s, t)| TopicLine {
-                server: s.url.clone(),
-                topic: t.name.clone(),
-                unread: store.unread(&s.url, &t.name).unwrap_or(0),
-            })
-            .collect()
-    }
-
-    async fn refresh_tray(&self) {
+    /// Brings the tray and the window up to date.
+    async fn refresh(&self) {
+        bus::emit_changed(&self.bus).await;
         let Some(tray) = &self.tray else { return };
-        let topics = self.topic_lines();
-        let problems = self.problems.borrow().keys().map(|url| format!("Not connected to {url}")).collect();
+        let mut topics = Vec::new();
+        let mut problems = Vec::new();
+        for ServerState { server, problem, topics: list } in self.state().servers {
+            problems.extend(problem.map(|_| format!("Not connected to {}", server.url)));
+            topics.extend(list.into_iter().map(|t| TopicLine {
+                server: server.url.clone(),
+                topic: t.topic.name,
+                unread: t.unread,
+            }));
+        }
         let paused = self.is_paused();
         tray.update(|t| {
             t.topics = topics;
@@ -246,18 +452,18 @@ impl App {
             let end = Instant::now() + PAUSE;
             self.paused_until.set(Some(end));
             let app = self.clone();
-            tokio::task::spawn_local(async move {
+            spawn_local(async move {
                 tokio::time::sleep_until(end).await;
-                app.refresh_tray().await;
+                app.refresh().await;
             });
         }
-        self.refresh_tray().await;
+        self.refresh().await;
     }
 
-    async fn prune_daily(self: Rc<Self>, days: u32) {
+    async fn prune_daily(self: Rc<Self>) {
         loop {
             let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
-            self.log(self.store.borrow().prune(now, days));
+            self.log(self.store.borrow().prune(now, self.config.borrow().history.days));
             tokio::time::sleep(Duration::from_secs(24 * 60 * 60)).await;
         }
     }
@@ -294,7 +500,7 @@ impl App {
                     Some(signal) = clicks.next() => {
                         let args = signal.args()?;
                         if let Some(shown) = self.popups.get(args.id) {
-                            tokio::task::spawn_local(self.clone().clicked(args.id, args.action_key.clone(), shown));
+                            spawn_local(self.clone().clicked(args.id, args.action_key.clone(), shown));
                         }
                     }
                     Some(signal) = closed.next() => {
@@ -312,9 +518,10 @@ impl App {
         let token = shown.token.as_deref();
         let action = key.parse::<usize>().ok().and_then(|i| shown.actions.get(i));
         let result = match action {
+            None if key != "default" => return,
             None => match &shown.click {
-                Some(url) if key == "default" => open_link(url, token).await,
-                _ => return,
+                Some(url) => open_link(url, token).await,
+                None => bus::open_window(&self.bus, Some((&shown.server, &shown.topic)), token).await,
             },
             Some(a) if a.action == "http" => send_request(a).await,
             Some(a) => open_link(a.url.as_deref().unwrap_or_default(), token).await,
@@ -325,7 +532,7 @@ impl App {
                 if action.is_none_or(|a| a.clear) {
                     self.log(self.store.borrow().mark_read(&shown.server, &shown.topic, shown.sequence.as_deref()));
                     self.popups.close_id(id).await;
-                    self.refresh_tray().await;
+                    self.refresh().await;
                 }
             }
             Err(e) => {
@@ -335,6 +542,10 @@ impl App {
             }
         }
     }
+}
+
+fn same_message(a: &Publish, b: &Publish) -> bool {
+    a.topic == b.topic && a.title == b.title && a.message == b.message && a.file == b.file
 }
 
 async fn open_link(url: &str, token: Option<&str>) -> Result<()> {

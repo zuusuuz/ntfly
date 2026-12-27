@@ -4,7 +4,7 @@
 //! and other desktops keep fewer, so the output uses `b`, `i` and `a` and plain
 //! line breaks. Everything else becomes the closest plain text.
 
-use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
+use pulldown_cmark::{CowStr, Event, Options, Parser, Tag, TagEnd};
 
 use crate::message::is_safe_link;
 
@@ -68,6 +68,43 @@ fn render_text(text: &str, target: Target) -> String {
         rest = &tail[url.len()..];
     }
     out.push_str(&escape(rest));
+    out
+}
+
+/// The full message as HTML for the window, which can show much more than a popup.
+pub fn page(text: &str, markdown: bool) -> String {
+    if !markdown {
+        return format!("<p style=\"white-space:pre-wrap\">{}</p>", render_text(text, Target::Markup));
+    }
+    let options = Options::ENABLE_TABLES | Options::ENABLE_TASKLISTS | Options::ENABLE_STRIKETHROUGH;
+    let mut links: Vec<bool> = Vec::new();
+    // Only the HTML made here may pass as HTML. Whatever a message contains becomes text.
+    let events = Parser::new_ext(text, options).filter_map(|event| {
+        let html = |s: &'static str| Some(Event::InlineHtml(CowStr::Borrowed(s)));
+        match event {
+            Event::Html(t) | Event::InlineHtml(t) => Some(Event::Text(t)),
+            Event::SoftBreak => Some(Event::HardBreak),
+            Event::TaskListMarker(done) => Some(Event::Text(CowStr::Borrowed(if done { "☑ " } else { "☐ " }))),
+            Event::Start(Tag::Strikethrough) => html("<s>"),
+            Event::End(TagEnd::Strikethrough) => html("</s>"),
+            // Loading an image would tell its host that the message was read, so it is a link.
+            Event::Start(Tag::Link { ref dest_url, .. } | Tag::Image { ref dest_url, .. }) => {
+                let safe = is_safe_link(dest_url);
+                links.push(safe);
+                safe.then(|| Event::InlineHtml(format!("<a href=\"{}\">", escape(dest_url)).into()))
+            }
+            Event::End(TagEnd::Link | TagEnd::Image) => {
+                if links.pop() == Some(true) {
+                    html("</a>")
+                } else {
+                    None
+                }
+            }
+            other => Some(other),
+        }
+    });
+    let mut out = String::with_capacity(text.len() * 2);
+    pulldown_cmark::html::push_html(&mut out, events);
     out
 }
 
@@ -246,6 +283,18 @@ mod tests {
         assert_eq!(md("[x](javascript:alert)"), "x");
         assert_eq!(md("[x](https://a/\"onclick=y)"), "<a href=\"https://a/&quot;onclick=y\">x</a>");
         assert_eq!(body("<a href=\"x\">", false, Target::Markup), "&lt;a href=&quot;x&quot;&gt;");
+    }
+
+    #[test]
+    fn page_is_rich_but_safe() {
+        assert_eq!(page("~~a~~ `b`\nc", true), "<p><s>a</s> <code>b</code><br />\nc</p>\n");
+        assert_eq!(page("<img src=x>", true), "&lt;img src=x&gt;");
+        assert_eq!(page("a <b>c</b>", true), "<p>a &lt;b&gt;c&lt;/b&gt;</p>\n");
+        assert_eq!(
+            page("[x](file:///a) ![pic](https://e.f/g.png)", true),
+            "<p>x <a href=\"https://e.f/g.png\">pic</a></p>\n"
+        );
+        assert_eq!(page("a  <b>\n", false), "<p style=\"white-space:pre-wrap\">a  &lt;b&gt;\n</p>");
     }
 
     #[test]

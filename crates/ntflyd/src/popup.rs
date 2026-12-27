@@ -4,7 +4,8 @@ use std::{cell::RefCell, collections::HashMap};
 
 use anyhow::Result;
 use ntfly_core::{
-    config::Markdown,
+    api::APP_ID,
+    config::{Markdown, Popups as Options},
     emoji,
     message::{Action, Message, is_safe_link},
     render::{self, Target},
@@ -54,21 +55,26 @@ pub struct Shown {
 
 pub struct Popups {
     pub proxy: NotificationsProxy<'static>,
-    markdown: Markdown,
+    pub options: RefCell<Options>,
     shown: RefCell<HashMap<u32, Shown>>,
 }
 
 impl Popups {
-    pub async fn new(bus: &Connection, markdown: Markdown) -> Result<Self> {
-        Ok(Self { proxy: NotificationsProxy::new(bus).await?, markdown, shown: RefCell::default() })
+    pub async fn new(bus: &Connection, options: Options) -> Result<Self> {
+        Ok(Self {
+            proxy: NotificationsProxy::new(bus).await?,
+            options: RefCell::new(options),
+            shown: RefCell::default(),
+        })
     }
 
     pub async fn show(&self, server: &str, m: &Message) -> Result<()> {
         // Asked each time, because the desktop's notification service can be replaced while we run.
         let abilities = self.proxy.get_capabilities().await?;
         let can = |what: &str| abilities.iter().any(|a| a == what);
+        let options = self.options.borrow().clone();
         let target = if can("body-markup") { Target::Markup } else { Target::Plain };
-        let markdown = match self.markdown {
+        let markdown = match options.markdown {
             Markdown::Auto => m.is_markdown(),
             Markdown::Always => true,
             Markdown::Never => false,
@@ -96,9 +102,8 @@ impl Popups {
         let keys: Vec<String> = (0..actions.len()).map(|i| i.to_string()).collect();
         let mut buttons = Vec::new();
         if can("actions") {
-            if click.is_some() {
-                buttons.extend(["default", "Open"]);
-            }
+            // Clicking the popup opens its link, or else the window.
+            buttons.extend(["default", "Open"]);
             for (key, action) in keys.iter().zip(&actions) {
                 buttons.extend([key.as_str(), action.label.as_str()]);
             }
@@ -113,6 +118,8 @@ impl Popups {
         let mut hints = hints(&m.topic, urgency);
         if priority <= 2 {
             hints.insert("suppress-sound", true.into());
+        } else if priority >= 4 && options.sound && can("sound") {
+            hints.insert("sound-name", "message-new-instant".into());
         }
 
         let replaces = self.find(server, &m.topic, m.sequence()).unwrap_or(0);
@@ -134,7 +141,10 @@ impl Popups {
     /// One popup for many messages, after a time without connection.
     pub async fn show_summary(&self, server: &str, topic: &str, count: usize) -> Result<()> {
         let summary = format!("{count} new messages in {topic}");
-        let id = self.proxy.notify("Ntfly", 0, "mail-message-new", &summary, "", &[], hints(topic, 1), -1).await?;
+        let id = self
+            .proxy
+            .notify("Ntfly", 0, "mail-message-new", &summary, "", &["default", "Open"], hints(topic, 1), -1)
+            .await?;
         let shown = Shown {
             server: server.to_owned(),
             topic: topic.to_owned(),
@@ -202,7 +212,7 @@ fn hints(topic: &str, urgency: u8) -> HashMap<&'static str, Variant<'static>> {
     HashMap::from([
         ("urgency", urgency.into()),
         ("category", "im.received".into()),
-        ("desktop-entry", crate::APP_ID.into()),
+        ("desktop-entry", APP_ID.into()),
         // KDE shows this beside the app name.
         ("x-kde-origin-name", topic.to_owned().into()),
     ])

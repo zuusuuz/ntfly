@@ -11,6 +11,14 @@ pub struct Store {
     db: Connection,
 }
 
+/// A message from the history.
+pub struct Stored {
+    pub message: Message,
+    pub unread: bool,
+    /// It was sent from here.
+    pub sent: bool,
+}
+
 /// What a message changed.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Change {
@@ -52,6 +60,11 @@ impl Store {
              CREATE TABLE IF NOT EXISTS cursor (
                  server TEXT NOT NULL, topic TEXT NOT NULL, time INTEGER NOT NULL,
                  PRIMARY KEY (server, topic)
+             ) WITHOUT ROWID;
+             -- Messages that were sent from here.
+             CREATE TABLE IF NOT EXISTS sent (
+                 server TEXT NOT NULL, topic TEXT NOT NULL, sequence TEXT NOT NULL,
+                 PRIMARY KEY (server, topic, sequence)
              ) WITHOUT ROWID;",
         )?;
         Ok(Self { db })
@@ -130,13 +143,63 @@ impl Store {
         Ok(())
     }
 
-    /// The newest messages of a topic, newest first.
-    pub fn recent(&self, server: &str, topic: &str, limit: u32) -> Result<Vec<Message>> {
-        let mut query = self
+    /// The newest messages of a topic whose title or text contains `search`, newest first.
+    pub fn recent(&self, server: &str, topic: &str, search: &str, limit: u32) -> Result<Vec<Stored>> {
+        let mut query = self.db.prepare_cached(
+            "SELECT json, unread, EXISTS (
+                 SELECT 1 FROM sent s WHERE s.server = m.server AND s.topic = m.topic AND s.sequence = m.sequence
+             ) FROM message m
+             WHERE server = ?1 AND topic = ?2 AND (?3 = '' OR
+                 instr(lower(coalesce(json ->> 'title', '') || char(10) || coalesce(json ->> 'message', '')), lower(?3)))
+             ORDER BY time DESC LIMIT ?4",
+        )?;
+        let rows = query
+            .query_map(params![server, topic, search, limit], |r| Ok((r.get::<_, String>(0)?, r.get(1)?, r.get(2)?)))?;
+        rows.map(|row| {
+            let (json, unread, sent) = row?;
+            Ok(Stored { message: serde_json::from_str(&json)?, unread, sent })
+        })
+        .collect()
+    }
+
+    pub fn find(&self, server: &str, topic: &str, sequence: &str) -> Result<Option<Message>> {
+        let json: Option<String> = self
             .db
-            .prepare_cached("SELECT json FROM message WHERE server = ? AND topic = ? ORDER BY time DESC LIMIT ?")?;
-        let rows = query.query_map(params![server, topic, limit], |r| r.get::<_, String>(0))?;
-        rows.map(|json| Ok(serde_json::from_str(&json?)?)).collect()
+            .query_row(
+                "SELECT json FROM message WHERE server = ? AND topic = ? AND sequence = ?",
+                params![server, topic, sequence],
+                |r| r.get(0),
+            )
+            .optional()?;
+        Ok(json.map(|json| serde_json::from_str(&json)).transpose()?)
+    }
+
+    pub fn mark_sent(&self, server: &str, topic: &str, sequence: &str) -> Result<()> {
+        self.db
+            .execute("INSERT INTO sent VALUES (?, ?, ?) ON CONFLICT DO NOTHING", params![server, topic, sequence])?;
+        Ok(())
+    }
+
+    pub fn is_sent(&self, server: &str, topic: &str, sequence: &str) -> Result<bool> {
+        Ok(self
+            .db
+            .prepare_cached("SELECT EXISTS (SELECT 1 FROM sent WHERE server = ? AND topic = ? AND sequence = ?)")?
+            .query_row(params![server, topic, sequence], |r| r.get(0))?)
+    }
+
+    /// Removes everything about a topic.
+    pub fn forget_topic(&mut self, server: &str, topic: &str) -> Result<()> {
+        let tx = self.db.transaction()?;
+        // Its ids go too, or the messages would be missing if the topic is added again.
+        tx.execute(
+            "DELETE FROM seen WHERE server = ?1 AND id IN
+                 (SELECT json ->> 'id' FROM message WHERE server = ?1 AND topic = ?2)",
+            params![server, topic],
+        )?;
+        for table in ["message", "cursor", "sent"] {
+            tx.execute(&format!("DELETE FROM {table} WHERE server = ? AND topic = ?"), params![server, topic])?;
+        }
+        Ok(tx.commit()?)
     }
 
     /// Removes messages older than `days`, and ids too old for a server to replay.
@@ -173,12 +236,12 @@ mod tests {
         assert_eq!(s.apply(S, &msg("b", 2, "message", Some("a")), true).unwrap(), Change::Updated);
         // Replays do not bring old text back.
         assert_eq!(s.apply(S, &msg("a", 1, "message", None), true).unwrap(), Change::Nothing);
-        assert_eq!(s.recent(S, "t", 9).unwrap()[0].message, "b");
+        assert_eq!(s.recent(S, "t", "", 9).unwrap()[0].message.message, "b");
         assert_eq!(s.unread(S, "t").unwrap(), 1);
         assert_eq!(s.apply(S, &msg("c", 3, "message_clear", Some("a")), true).unwrap(), Change::Cleared);
-        assert_eq!((s.unread(S, "t").unwrap(), s.recent(S, "t", 9).unwrap().len()), (0, 1));
+        assert_eq!((s.unread(S, "t").unwrap(), s.recent(S, "t", "", 9).unwrap().len()), (0, 1));
         assert_eq!(s.apply(S, &msg("d", 4, "message_delete", Some("a")), true).unwrap(), Change::Deleted);
-        assert!(s.recent(S, "t", 9).unwrap().is_empty());
+        assert!(s.recent(S, "t", "", 9).unwrap().is_empty());
         assert_eq!(s.cursor(S, "t").unwrap(), Some(4));
     }
 
@@ -199,11 +262,27 @@ mod tests {
     }
 
     #[test]
+    fn searches_and_forgets() {
+        let mut s = Store::in_memory().unwrap();
+        s.apply(S, &msg("Disk full", 1, "message", None), true).unwrap();
+        s.apply(S, &msg("100% done", 2, "message", None), true).unwrap();
+        s.mark_sent(S, "t", "100% done").unwrap();
+        let found = |s: &Store, text| s.recent(S, "t", text, 9).unwrap().len();
+        assert_eq!((found(&s, "disk"), found(&s, "%"), found(&s, "message"), found(&s, "")), (1, 1, 0, 2));
+        let newest = &s.recent(S, "t", "", 1).unwrap()[0];
+        assert!(newest.sent && newest.unread && newest.message.id == "100% done");
+        s.forget_topic(S, "t").unwrap();
+        assert_eq!((found(&s, ""), s.cursor(S, "t").unwrap()), (0, None));
+        // Subscribing again brings the messages back.
+        assert_eq!(s.apply(S, &msg("Disk full", 1, "message", None), true).unwrap(), Change::New);
+    }
+
+    #[test]
     fn prunes_old_messages() {
         let mut s = Store::in_memory().unwrap();
         s.apply(S, &msg("old", 0, "message", None), true).unwrap();
         s.apply(S, &msg("new", 86_400 * 100, "message", None), true).unwrap();
         s.prune(86_400 * 100, 90).unwrap();
-        assert_eq!(s.recent(S, "t", 9).unwrap().len(), 1);
+        assert_eq!(s.recent(S, "t", "", 9).unwrap().len(), 1);
     }
 }

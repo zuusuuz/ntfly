@@ -2,7 +2,7 @@
 //! stores messages, shows popups and sits in the tray. It never loads Qt.
 
 mod app;
-mod keyring;
+mod bus;
 mod popup;
 mod server;
 mod tray;
@@ -15,9 +15,10 @@ use std::{
 };
 
 use anyhow::{Context, Result, bail};
-use ntfly_core::config::{Auth, Config};
-
-pub const APP_ID: &str = "io.github.zuusuuz.Ntfly";
+use ntfly_core::{
+    config::{Auth, Config},
+    keyring,
+};
 
 const HELP: &str = "\
 Ntfly background service
@@ -47,7 +48,7 @@ async fn run() -> Result<()> {
     let args: Vec<String> = env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     match args[..] {
-        [] => app::run(load_config()?, &data_dir()?.join("history.db")).await,
+        [] => app::run(config_path()?, &data_dir()?.join("history.db")).await,
         ["check"] => {
             let config = load_config()?;
             let topics: usize = config.servers.iter().map(|s| s.topics.len()).sum();
@@ -85,8 +86,12 @@ async fn run() -> Result<()> {
     }
 }
 
+fn config_path() -> Result<PathBuf> {
+    Ok(base_dir("XDG_CONFIG_HOME", ".config")?.join("ntfly/config.toml"))
+}
+
 fn load_config() -> Result<Config> {
-    Config::load(&base_dir("XDG_CONFIG_HOME", ".config")?.join("ntfly/config.toml"))
+    Config::load(&config_path()?)
 }
 
 /// The folder for the history, readable only by its owner.

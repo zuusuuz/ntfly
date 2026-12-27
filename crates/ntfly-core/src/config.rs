@@ -2,41 +2,45 @@
 
 use std::{
     fs,
+    io::ErrorKind,
     path::{Path, PathBuf},
 };
 
 use anyhow::{Context, Result, bail};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct Config {
-    #[serde(rename = "server")]
-    pub servers: Vec<Server>,
     pub popups: Popups,
     pub history: History,
+    #[serde(rename = "server")]
+    pub servers: Vec<Server>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Server {
     pub url: String,
     #[serde(default)]
     pub auth: Auth,
     /// Needed for `auth = "password"`. The password itself is in the keyring.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub username: Option<String>,
     /// Extra certificate authority to trust for this server, as a PEM file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ca_file: Option<PathBuf>,
     /// Client certificate and private key together in one PEM file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub client_cert: Option<PathBuf>,
     /// Permit a login over unencrypted http. Anyone on the network can read it.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub allow_insecure_login: bool,
     #[serde(default, rename = "topic")]
     pub topics: Vec<Topic>,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Auth {
     #[default]
@@ -45,7 +49,7 @@ pub enum Auth {
     Token,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Topic {
     pub name: String,
@@ -60,7 +64,7 @@ fn lowest() -> u8 {
     1
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Markdown {
     /// Format messages that say they are markdown.
@@ -70,13 +74,15 @@ pub enum Markdown {
     Never,
 }
 
-#[derive(Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct Popups {
     pub markdown: Markdown,
+    /// Play a sound for high and urgent messages, on desktops that can.
+    pub sound: bool,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct History {
     /// Messages older than this are removed. 0 keeps everything.
@@ -91,8 +97,24 @@ impl Default for History {
 
 impl Config {
     pub fn load(path: &Path) -> Result<Self> {
-        let text = fs::read_to_string(path).with_context(|| format!("cannot read {}", path.display()))?;
+        let text = match fs::read_to_string(path) {
+            Err(e) if e.kind() == ErrorKind::NotFound => String::new(),
+            text => text.with_context(|| format!("cannot read {}", path.display()))?,
+        };
         Self::parse(&text).with_context(|| format!("in {}", path.display()))
+    }
+
+    /// Checks the configuration, then replaces the file in one step.
+    pub fn save(&mut self, path: &Path) -> Result<()> {
+        let text = toml::to_string(self)?;
+        *self = Self::parse(&text)?;
+        if let Some(dir) = path.parent() {
+            fs::create_dir_all(dir).with_context(|| format!("cannot create {}", dir.display()))?;
+        }
+        let new = path.with_extension("toml.new");
+        fs::write(&new, format!("# Ntfly rewrites this file when you change something in its window.\n\n{text}"))
+            .and_then(|()| fs::rename(&new, path))
+            .with_context(|| format!("cannot write {}", path.display()))
     }
 
     pub fn parse(text: &str) -> Result<Self> {
@@ -158,6 +180,25 @@ mod tests {
     #[test]
     fn empty_file_is_fine() {
         assert_eq!(Config::parse("").unwrap().history.days, 90);
+    }
+
+    #[test]
+    fn saves_and_loads_the_same() {
+        let dir = std::env::temp_dir().join(format!("ntfly-config-{}", std::process::id()));
+        let path = dir.join("sub/config.toml");
+        assert_eq!(Config::load(&path).unwrap(), Config::default());
+        let mut config = Config::parse(
+            "[[server]]\nurl = \"https://a.b/\"\nauth = \"password\"\nusername = \"me\"\n[[server.topic]]\nname = \"t\"\nmuted = true",
+        )
+        .unwrap();
+        config.save(&path).unwrap();
+        assert_eq!(Config::load(&path).unwrap(), config);
+        // A mistake is refused, and the file stays as it was.
+        let mut bad = config.clone();
+        bad.servers[0].topics[0].name = "a/b".into();
+        assert!(bad.save(&path).is_err());
+        assert_eq!(Config::load(&path).unwrap(), config);
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

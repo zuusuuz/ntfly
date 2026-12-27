@@ -1,14 +1,18 @@
 //! One connection to one ntfy server, kept open for as long as the service runs.
 
-use std::{fs, rc::Rc, time::Duration};
+use std::{fs, path::Path, rc::Rc, time::Duration};
 
 use anyhow::{Context, Result, anyhow, bail};
 use futures_util::StreamExt;
 use ntfly_core::{
+    api::Publish,
     config::{Auth, Server},
+    keyring,
     message::{Event, Message},
 };
-use reqwest::{Certificate, Client, Identity, RequestBuilder, Response, StatusCode, Upgraded, header, redirect};
+use reqwest::{
+    Certificate, Client, Identity, Method, RequestBuilder, Response, StatusCode, Upgraded, header, redirect,
+};
 use tokio_tungstenite::{
     WebSocketStream,
     tungstenite::{
@@ -18,10 +22,7 @@ use tokio_tungstenite::{
     },
 };
 
-use crate::{
-    app::{App, Status},
-    keyring,
-};
+use crate::app::{App, Status};
 
 /// Servers send a keepalive every 45 seconds by default. Silence for longer
 /// than two of them means that the connection is gone.
@@ -100,6 +101,63 @@ async fn catch_up(app: &App, server: &Server, session: &Session<'_>, topic: &str
     app.receive_missed(&server.url, topic, &missed, cursor.is_none()).await
 }
 
+/// Sends a message. Returns it the way the server accepted it.
+pub async fn publish(server: &Server, p: &Publish) -> Result<Message> {
+    let session = Session::new(server).await?;
+    let response = match &p.file {
+        None => {
+            let mut body = serde_json::json!({
+                "topic": p.topic, "title": p.title, "message": p.message, "tags": p.tags, "markdown": true,
+            });
+            if p.priority > 0 {
+                body["priority"] = p.priority.into();
+            }
+            if !p.delay.is_empty() {
+                body["delay"] = p.delay.as_str().into();
+            }
+            session.request(Method::POST, "").body(body.to_string()).send().await
+        }
+        Some(path) => {
+            // The file is the body, so everything else goes into the address.
+            let file = tokio::fs::File::open(path).await.with_context(|| format!("cannot read {}", path.display()))?;
+            let size = file.metadata().await?.len();
+            let tags = p.tags.join(",");
+            let priority = if p.priority > 0 { p.priority.to_string() } else { String::new() };
+            let mut query = vec![("filename", file_name(path)), ("markdown", "yes")];
+            query.extend(
+                [
+                    ("title", p.title.as_str()),
+                    ("message", &p.message),
+                    ("tags", &tags),
+                    ("priority", &priority),
+                    ("delay", &p.delay),
+                ]
+                .into_iter()
+                .filter(|(_, value)| !value.is_empty()),
+            );
+            let request = session.request(Method::PUT, &p.topic).query(&query);
+            request.header(header::CONTENT_LENGTH, size).body(file).send().await
+        }
+    }
+    .map_err(reqwest::Error::without_url)?;
+
+    let status = response.status();
+    let answer = response.bytes().await.map_err(reqwest::Error::without_url)?;
+    if !status.is_success() {
+        // ntfy explains its refusals, for example a file that is too large.
+        let reason = serde_json::from_slice::<serde_json::Value>(&answer).ok();
+        if let Some(reason) = reason.as_ref().and_then(|r| r["error"].as_str()) {
+            bail!("the server refused it: {reason}");
+        }
+        check(status, StatusCode::OK)?;
+    }
+    parse(&answer)
+}
+
+pub fn file_name(path: &Path) -> &str {
+    path.file_name().and_then(|name| name.to_str()).unwrap_or("file")
+}
+
 struct Session<'a> {
     client: Client,
     server: &'a Server,
@@ -132,8 +190,8 @@ impl<'a> Session<'a> {
         Ok(Self { client: builder.build()?, server, secret })
     }
 
-    fn request(&self, path: &str) -> RequestBuilder {
-        let request = self.client.get(format!("{}/{path}", self.server.url));
+    fn request(&self, method: Method, path: &str) -> RequestBuilder {
+        let request = self.client.request(method, format!("{}/{path}", self.server.url));
         match (&self.secret, self.server.auth) {
             (Some(token), Auth::Token) => request.bearer_auth(token),
             (Some(password), _) => {
@@ -144,7 +202,7 @@ impl<'a> Session<'a> {
     }
 
     async fn get(&self, path: &str) -> Result<Response> {
-        let response = self.request(path).send().await.map_err(reqwest::Error::without_url)?;
+        let response = self.request(Method::GET, path).send().await.map_err(reqwest::Error::without_url)?;
         check(response.status(), StatusCode::OK)?;
         Ok(response)
     }
@@ -156,7 +214,7 @@ impl<'a> Session<'a> {
     async fn listen(&self, topics: &str) -> Result<Live> {
         let key = generate_key();
         let response = self
-            .request(&format!("{topics}/ws"))
+            .request(Method::GET, &format!("{topics}/ws"))
             .header(header::CONNECTION, "Upgrade")
             .header(header::UPGRADE, "websocket")
             .header(header::SEC_WEBSOCKET_VERSION, "13")

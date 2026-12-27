@@ -201,7 +201,7 @@ async fn shows_updates_and_survives_a_restart() {
     assert_eq!(popup.summary, "⚠️ Disk");
     assert_eq!(popup.body, "Only <b>6%</b> free &lt;now&gt;\nTags: nas");
     assert_eq!((popup.urgency, popup.replaces), (2, 0));
-    assert_eq!(popup.actions, ["0", "Clean"], "unsafe links must not become buttons");
+    assert_eq!(popup.actions, ["default", "Open", "0", "Clean"], "unsafe links must not become buttons");
 
     // An update replaces the popup.
     setup
@@ -234,14 +234,57 @@ async fn shows_updates_and_survives_a_restart() {
     setup.publish(json!({"topic": "picky", "message": "yes", "priority": 4})).await;
     assert_eq!(setup.popup(base).await.body, "yes");
 
+    // What the window asks for. An own message comes back once, already read and without a popup.
+    let base = setup.popup_count();
+    let ask = async |request: serde_json::Value| -> zbus::Result<serde_json::Value> {
+        let (name, path) = ("io.github.zuusuuz.Ntfly", "/io/github/zuusuuz/Ntfly");
+        let request = request.to_string();
+        let reply = bus.call_method(Some(name), path, Some("io.github.zuusuuz.Ntfly1"), "Call", &request).await?;
+        Ok(serde_json::from_str(&reply.body().deserialize::<String>()?).unwrap())
+    };
+    let list = async |topic: &str, search: &str| {
+        ask(json!({"do": "messages", "server": setup.url, "topic": topic, "search": search, "limit": 50}))
+            .await
+            .unwrap()
+    };
+    let unread = async || ask(json!({"do": "state"})).await.unwrap()["servers"][0]["topics"][0]["unread"].clone();
+    ask(json!({"do": "mark_read", "server": setup.url, "topic": "home"})).await.unwrap();
+    let message = json!({"do": "publish", "server": setup.url, "topic": "home", "title": "Grüße",
+        "message": "from *here*", "tags": ["tada", "own"], "priority": 4});
+    ask(message).await.unwrap();
+    let sent = wait_for("the own message", async || list("home", "HERE").await.get(0).cloned()).await;
+    assert_eq!((&sent["title"], &sent["html"]), (&json!("🎉 Grüße"), &json!("<p>from <em>here</em></p>\n")));
+    assert_eq!((&sent["sent"], &sent["unread"], &sent["tags"]), (&json!(true), &json!(false), &json!(["own"])));
+    assert_eq!(unread().await, 0);
+
+    // A refusal by the server is explained.
+    let bad = json!({"do": "publish", "server": setup.url, "topic": "home", "message": "x", "delay": "gibberish"});
+    let refusal = ask(bad).await.unwrap_err().to_string();
+    assert!(refusal.contains("the server refused it"), "{refusal}");
+
+    // Subscribing to a topic brings its messages. Leaving it removes them.
+    setup.publish(json!({"topic": "later", "message": "already there"})).await;
+    ask(json!({"do": "save_topic", "server": setup.url, "topic": {"name": "later"}})).await.unwrap();
+    wait_for("the new topic", async || list("later", "").await.get(0).cloned()).await;
+    assert!(ask(json!({"do": "save_topic", "server": setup.url, "topic": {"name": "a/b"}})).await.is_err());
+    let config = fs::read_to_string(setup.dir.join("ntfly/config.toml")).unwrap();
+    assert!(config.contains("later") && !config.contains("a/b"));
+    ask(json!({"do": "remove_topic", "server": setup.url, "topic": "later"})).await.unwrap();
+    assert_eq!(list("later", "").await, json!([]));
+    wait_for("the reconnection", async || {
+        ask(json!({"do": "state"})).await.unwrap()["servers"][0]["problem"].is_null().then_some(())
+    })
+    .await;
+    assert_eq!(setup.popup_count(), base);
+
     // The server restarts. A message sent meanwhile is shown once, and nothing is shown twice.
     tokio::time::sleep(Duration::from_millis(1500)).await; // ntfy writes its cache in batches
     drop(ntfy);
     let _ntfy = setup.start_ntfy().await;
     setup.publish(json!({"topic": "home", "message": "while away"})).await;
-    assert_eq!(setup.popup(base + 1).await.body, "while away");
+    assert_eq!(setup.popup(base).await.body, "while away");
     tokio::time::sleep(Duration::from_secs(3)).await;
-    assert_eq!(setup.popup_count(), base + 2);
+    assert_eq!(setup.popup_count(), base + 1);
 
     drop(service);
     fs::remove_dir_all(&setup.dir).unwrap();

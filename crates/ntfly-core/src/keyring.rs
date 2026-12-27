@@ -6,7 +6,7 @@ use anyhow::{Context, Result};
 use oo7::Keyring;
 
 fn attributes(server: &str) -> HashMap<&'static str, &str> {
-    HashMap::from([("application", crate::APP_ID), ("server", server)])
+    HashMap::from([("application", crate::api::APP_ID), ("server", server)])
 }
 
 async fn open() -> Result<Keyring> {
