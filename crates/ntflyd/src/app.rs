@@ -28,6 +28,7 @@ use tokio::{
 
 use crate::{
     bus::{self, Api},
+    desktop,
     images::Images,
     popup::{Popups, Shown},
     server,
@@ -90,7 +91,13 @@ pub async fn run(config_path: PathBuf, data: &Path) -> Result<()> {
     let store = Store::open(&history).with_context(|| format!("cannot open {}", history.display()))?;
     let (commands, mut inbox) = mpsc::unbounded_channel();
     let tray = Tray { commands, topics: Vec::new(), problems: Vec::new(), paused: false };
-    let tray = match tray.assume_sni_available(true).spawn().await {
+    let tray = match tray
+        .assume_sni_available(true)
+        // Flatpak gives out no names like the one trays usually take. They work without it.
+        .disable_dbus_name(desktop::in_flatpak())
+        .spawn()
+        .await
+    {
         Ok(handle) => Some(handle),
         Err(e) => {
             eprintln!("ntflyd: running without a tray icon: {e}");
@@ -260,6 +267,7 @@ impl App {
                 self.change_config(|config| config.popups = popups.clone())?;
                 self.popups.options.replace(popups);
             }
+            Request::StartAtLogin { on } => desktop::set_start_at_login(&self.bus, on).await?,
             Request::Quit => {}
         }
         self.update_connections();
@@ -282,7 +290,7 @@ impl App {
                 .map(|t| TopicState { topic: t.clone(), unread: store.unread(&s.url, &t.name).unwrap_or(0) })
                 .collect(),
         });
-        State { servers: servers.collect(), popups: config.popups.clone() }
+        State { servers: servers.collect(), popups: config.popups.clone(), starts_at_login: desktop::starts_at_login() }
     }
 
     fn change_config(&self, change: impl FnOnce(&mut Config)) -> Result<()> {
@@ -371,9 +379,10 @@ impl App {
         let was_outgoing = self.take_outgoing(server, |o| {
             o.topic == m.topic
                 && o.title == m.title
-                && match (&o.file, &m.attachment) {
-                    (None, None) => o.message.trim_end() == m.message.trim_end(),
-                    (Some(path), Some(file)) => server::file_name(path) == file.name,
+                && match (&o.file, &o.attach, &m.attachment) {
+                    (None, None, None) => o.message.trim_end() == m.message.trim_end(),
+                    (Some(path), None, Some(file)) => server::file_name(path) == file.name,
+                    (None, Some(link), Some(file)) => link.url == file.url,
                     _ => false,
                 }
         });
@@ -612,7 +621,7 @@ impl App {
 }
 
 fn same_message(a: &Publish, b: &Publish) -> bool {
-    a.topic == b.topic && a.title == b.title && a.message == b.message && a.file == b.file
+    a.topic == b.topic && a.title == b.title && a.message == b.message && a.file == b.file && a.attach == b.attach
 }
 
 async fn open_link(url: &str, token: Option<&str>) -> Result<()> {

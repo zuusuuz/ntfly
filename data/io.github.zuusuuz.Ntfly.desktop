@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Ntfly
+GenericName=Notification Client
+Comment=Read and send ntfy notifications
+Exec=ntfly
+Icon=io.github.zuusuuz.Ntfly
+Terminal=false
+Categories=Network;Qt;
+Keywords=ntfy;notifications;push;alerts;
+StartupNotify=true
+StartupWMClass=ntfly
+X-GNOME-UsesNotifications=true

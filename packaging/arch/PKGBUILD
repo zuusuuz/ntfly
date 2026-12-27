@@ -1,0 +1,22 @@
+# Builds from this checkout: cd packaging/arch && makepkg -si
+pkgname=ntfly
+pkgver=0.1.0
+pkgrel=1
+pkgdesc='Read and send ntfy notifications'
+arch=(x86_64 aarch64)
+url='https://github.com/zuusuuz/ntfly'
+license=(custom)
+depends=(qt6-base qt6-declarative qt6-svg noto-fonts-emoji hicolor-icon-theme xdg-utils)
+optdepends=('qt6-imageformats: show WebP images'
+            'org.freedesktop.secrets: keep logins')
+makedepends=(cargo)
+options=(!debug !lto)
+
+build() {
+    cd "$startdir/../.."
+    CARGO_TARGET_DIR="$srcdir/target" cargo build --release --locked
+}
+
+package() {
+    CARGO_TARGET_DIR="$srcdir/target" "$startdir/../install.sh" "$pkgdir" /usr
+}

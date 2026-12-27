@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.zuusuuz.Ntfly</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <!-- To be decided before the first public release. -->
+  <project_license>LicenseRef-proprietary</project_license>
+  <name>Ntfly</name>
+  <summary>Read and send ntfy notifications</summary>
+  <developer id="io.github.zuusuuz">
+    <name>zuusuuz</name>
+  </developer>
+  <description>
+    <p>Ntfly brings the messages of your ntfy servers to your desktop. It waits in the tray with very little memory, shows popups with formatted text and buttons, and keeps a history that you can search.</p>
+    <ul>
+      <li>Any number of servers and topics, with logins and private certificates</li>
+      <li>Sending with title, tags, priority, schedule, files and GIFs</li>
+      <li>Six themes, light and dark</li>
+    </ul>
+  </description>
+  <launchable type="desktop-id">io.github.zuusuuz.Ntfly.desktop</launchable>
+  <url type="homepage">https://github.com/zuusuuz/ntfly</url>
+  <provides>
+    <binary>ntfly</binary>
+    <binary>ntflyd</binary>
+  </provides>
+  <content_rating type="oars-1.1">
+    <content_attribute id="social-chat">intense</content_attribute>
+  </content_rating>
+  <releases>
+    <release version="0.1.0" date="2026-12-27"/>
+  </releases>
+</component>

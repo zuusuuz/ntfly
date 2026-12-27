@@ -24,6 +24,7 @@ QtObject {
     property var prefs: Object.assign({ theme: "auto", mode: "system", own: {}, tray: true, last: null }, stored())
     property var servers: []
     property var popups: ({ markdown: "auto", sound: false })
+    property bool startsAtLogin: false
     /// Whether the first state has arrived.
     property bool ready: false
 
@@ -103,10 +104,17 @@ QtObject {
             if (!ok) return
             servers = state.servers
             popups = state.popups
+            startsAtLogin = state.starts_at_login
             ready = true
             if (!currentTopic && !all) openAny()
             loadMessages()
         })
+    }
+    /// The part of the settings to scroll to.
+    property string setting: ""
+    function showSetting(name) {
+        setting = name
+        view = "settings"
     }
     function openAny() {
         const places = [].concat(...servers.map((s) => s.topics.map((t) => ({ server: s.server.url, topic: t.name }))))
@@ -230,6 +238,26 @@ QtObject {
 
     function openLink(url) {
         if (backend.isSafeLink(url)) Qt.openUrlExternally(url)
+    }
+
+    // The key is in the keyring. Only whether there is one is kept with the preferences.
+    readonly property bool hasGiphyKey: prefs.giphy === true
+    property string giphyKey: ""
+    function saveGiphyKey(key, done) {
+        backend.storeLogin(wait((ok, why) => {
+            if (ok) {
+                giphyKey = key
+                setPref("giphy", key !== "")
+            }
+            done(ok, why)
+        }), "https://giphy.com", key)
+    }
+    function withGiphyKey(done) {
+        if (giphyKey !== "") return done(true, giphyKey)
+        backend.loadGiphyKey(wait((ok, answer) => {
+            if (ok) giphyKey = answer
+            done(ok, answer)
+        }))
     }
 
     function saveServer(server, secret, done) {

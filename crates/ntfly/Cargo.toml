@@ -1,6 +1,7 @@
 [package]
 name = "ntfly"
 version.workspace = true
+description = "Read and send ntfy notifications"
 edition.workspace = true
 rust-version.workspace = true
 repository.workspace = true
@@ -19,3 +20,40 @@ zbus = { version = "6.9.0", default-features = false, features = ["proxy", "serv
 
 [build-dependencies]
 cxx-qt-build = "0.10.0"
+
+# Both take finished programs: cargo build --release, then
+#   cargo deb -p ntfly --no-build    or    cargo generate-rpm -p crates/ntfly
+[package.metadata.deb]
+name = "ntfly"
+maintainer = "zuusuuz <zuusuuz@users.noreply.github.com>"
+copyright = "zuusuuz"
+extended-description = "Shows ntfy messages as popups, waits in the tray, and has a window to read and send them."
+section = "net"
+depends = "$auto, qml6-module-qtquick, qml6-module-qtquick-window, qml6-module-qtquick-layouts, qml6-module-qtquick-templates, qml6-module-qtquick-dialogs, qml6-module-qtquick-controls, qml6-module-qtqml-workerscript, libqt6svg6, fonts-noto-color-emoji, xdg-utils"
+recommends = "qt6-image-formats-plugins, qt6-wayland"
+assets = [
+    ["target/release/ntfly", "usr/bin/", "755"],
+    ["target/release/ntflyd", "usr/bin/", "755"],
+    ["../../data/io.github.zuusuuz.Ntfly.desktop", "usr/share/applications/", "644"],
+    ["../../data/io.github.zuusuuz.Ntfly.metainfo.xml", "usr/share/metainfo/", "644"],
+    ["../../data/io.github.zuusuuz.Ntfly.svg", "usr/share/icons/hicolor/scalable/apps/", "644"],
+    ["../../data/io.github.zuusuuz.Ntfly-symbolic.svg", "usr/share/icons/hicolor/symbolic/apps/", "644"],
+]
+
+[package.metadata.generate-rpm]
+summary = "Read and send ntfy notifications"
+license = "LicenseRef-Undecided"
+assets = [
+    { source = "target/release/ntfly", dest = "/usr/bin/ntfly", mode = "755" },
+    { source = "target/release/ntflyd", dest = "/usr/bin/ntflyd", mode = "755" },
+    { source = "../../data/io.github.zuusuuz.Ntfly.desktop", dest = "/usr/share/applications/", mode = "644" },
+    { source = "../../data/io.github.zuusuuz.Ntfly.metainfo.xml", dest = "/usr/share/metainfo/", mode = "644" },
+    { source = "../../data/io.github.zuusuuz.Ntfly.svg", dest = "/usr/share/icons/hicolor/scalable/apps/", mode = "644" },
+    { source = "../../data/io.github.zuusuuz.Ntfly-symbolic.svg", dest = "/usr/share/icons/hicolor/symbolic/apps/", mode = "644" },
+]
+
+[package.metadata.generate-rpm.requires]
+qt6-qtdeclarative = "*"
+qt6-qtsvg = "*"
+google-noto-color-emoji-fonts = "*"
+xdg-utils = "*"

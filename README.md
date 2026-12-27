@@ -2,7 +2,7 @@
 
 A native [ntfy](https://ntfy.sh) client for Linux: small, quick, and at home in the system tray. Not Electron.
 
-**Status:** early. The background service and the window work. More ntfy features and packages come next.
+**Status:** early. The background service and the window work. There is no download yet: build it, or a package, yourself.
 
 ## What works now
 
@@ -17,6 +17,7 @@ A native [ntfy](https://ntfy.sh) client for Linux: small, quick, and at home in 
 - Friendly names for topics, and a view of all topics together
 - Images and GIFs shown inside messages, and kept after the server has deleted them
 - Deleting messages, with undo
+- A GIF button that searches Giphy, with your own free key
 - Six themes, light and dark, with colours you can change. It follows the desktop's look unless you pick one.
 
 ## Build and run
@@ -36,6 +37,8 @@ cargo build --release
 ./target/release/ntfly
 ```
 
+To add it to the menu with its own icon, run `sudo packaging/install.sh / /usr/local`, or make a package as below.
+
 The window starts the background service, which stays in the tray after the window closes. Keep both programs in the same folder.
 
 To use the service without the window, build it alone with `cargo build --release -p ntflyd`. That needs no Qt. Copy `config.example.toml` to `~/.config/ntfly/config.toml`, edit it, then run `./target/release/ntflyd check` and `./target/release/ntflyd`. For a server with a login, set `auth` in the file and run `ntflyd login https://ntfy.example.com`.
@@ -44,12 +47,24 @@ Changing something in the window rewrites `config.toml`, without any comments yo
 
 If ntfy is behind a proxy, turn on the proxy's WebSocket support (in Nginx Proxy Manager: "Websockets Support" on the proxy host). Without it, many proxies hold messages back.
 
+## Packages
+
+| For | From this folder | Tried |
+| --- | --- | --- |
+| Debian, Ubuntu | `cargo install cargo-deb`, then `cargo deb -p ntfly`. The file is in `target/debian`. | Ubuntu 24.04 |
+| Arch | `cd packaging/arch && makepkg -si` | not yet |
+| Fedora, openSUSE | `cargo install cargo-generate-rpm`, then `cargo build --release` and `cargo generate-rpm -p crates/ntfly`. The file is in `target/generate-rpm`. | not yet |
+| Flatpak | The commands are at the top of `packaging/flatpak/io.github.zuusuuz.Ntfly.yml`. | not yet |
+
+Build a deb or rpm on the distribution you want to use it on, or an older one: it needs at least the Qt and C library it was built with.
+
 ## Security
 
 - Logins are stored in the desktop's keyring, never in a file, and are not sent over plain `http` to another computer unless the configuration allows it.
 - Messages cannot open anything but `http`, `https` and `mailto` links, and HTML in them is shown as text.
 - The request of an `http` button never carries a server's login or client certificate.
 - Redirects from an ntfy server are refused.
+- Giphy is only contacted after you add a key and press the GIF button, or to show a GIF from there.
 - Images load by themselves only from the ntfy server. For others there is a button, because loading them tells their server that you read the message. Only PNG, JPEG, GIF and WebP files up to 10 MB are accepted.
 
 ## Layout

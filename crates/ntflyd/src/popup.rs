@@ -12,6 +12,8 @@ use ntfly_core::{
 };
 use zbus::{Connection, Variant, proxy};
 
+use crate::desktop;
+
 #[proxy(
     interface = "org.freedesktop.Notifications",
     default_service = "org.freedesktop.Notifications",
@@ -123,7 +125,10 @@ impl Popups {
         }
 
         let replaces = self.find(server, &m.topic, m.sequence()).unwrap_or(0);
-        let id = self.proxy.notify("Ntfly", replaces, "mail-message-new", &summary, &body, &buttons, hints, -1).await?;
+        let id = self
+            .proxy
+            .notify("Ntfly", replaces, desktop::icon(APP_ID, "mail-message-new"), &summary, &body, &buttons, hints, -1)
+            .await?;
         self.shown.borrow_mut().insert(
             id,
             Shown {
@@ -143,7 +148,16 @@ impl Popups {
         let summary = format!("{count} new messages in {label}");
         let id = self
             .proxy
-            .notify("Ntfly", 0, "mail-message-new", &summary, "", &["default", "Open"], hints(label, 1), -1)
+            .notify(
+                "Ntfly",
+                0,
+                desktop::icon(APP_ID, "mail-message-new"),
+                &summary,
+                "",
+                &["default", "Open"],
+                hints(label, 1),
+                -1,
+            )
             .await?;
         let shown = Shown {
             server: server.to_owned(),

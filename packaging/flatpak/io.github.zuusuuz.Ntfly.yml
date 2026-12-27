@@ -1,0 +1,42 @@
+# From the repository's folder:
+#   flatpak install flathub org.kde.Sdk//6.11 org.kde.Platform//6.11 org.freedesktop.Sdk.Extension.rust-stable//25.08
+#   flatpak run org.flatpak.Builder --user --install --force-clean build-flatpak packaging/flatpak/io.github.zuusuuz.Ntfly.yml
+id: io.github.zuusuuz.Ntfly
+runtime: org.kde.Platform
+runtime-version: '6.11'
+sdk: org.kde.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+command: ntfly
+finish-args:
+  - --share=network
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --device=dri
+  # Popups with buttons, and the tray icon.
+  - --talk-name=org.freedesktop.Notifications
+  - --talk-name=org.kde.StatusNotifierWatcher
+  # Reconnects after sleep.
+  - --system-talk-name=org.freedesktop.login1
+build-options:
+  append-path: /usr/lib/sdk/rust-stable/bin
+modules:
+  - name: ntfly
+    buildsystem: simple
+    build-options:
+      # Lets cargo download its packages. Flathub would want a list of them here instead.
+      build-args:
+        - --share=network
+      env:
+        CARGO_HOME: /run/build/ntfly/cargo
+    build-commands:
+      - cargo build --release --locked
+      - packaging/install.sh / /app
+    sources:
+      - type: dir
+        path: ../..
+        skip:
+          - target
+          - build-flatpak
+          - .flatpak-builder

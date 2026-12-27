@@ -1,1 +1,6 @@
 target/
+build-flatpak/
+.flatpak-builder/
+*.pkg.tar.zst
+packaging/arch/src/
+packaging/arch/pkg/

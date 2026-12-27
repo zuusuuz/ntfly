@@ -394,6 +394,63 @@ Flickable {
         }
 
         Section {
+            id: giphy
+            name: "GIFs"
+            Component.onCompleted: {
+                if (App.setting !== "giphy") return
+                App.setting = ""
+                // The page has its full height only a moment later.
+                Qt.callLater(() => {
+                    page.contentY = Math.max(0, Math.min(giphy.y, page.contentHeight - page.height))
+                    key.forceActiveFocus()
+                })
+            }
+            Column {
+                width: parent.width
+                spacing: 10
+                Words {
+                    width: parent.width
+                    text: "The GIF button searches Giphy with a key of your own. Giphy sees your searches and your internet address. The key is kept in your keyring."
+                }
+                Row {
+                    width: parent.width
+                    spacing: 10
+                    Field {
+                        id: key
+                        width: parent.width - saveKey.width - 10
+                        echoMode: TextInput.Password
+                        placeholderText: App.hasGiphyKey ? "A key is saved" : "Giphy API key"
+                        onAccepted: if (text.trim() !== "") saveKey.save(text.trim())
+                    }
+                    Btn {
+                        id: saveKey
+                        property string problem
+                        readonly property bool removes: App.hasGiphyKey && key.text.trim() === ""
+                        text: removes ? "Remove key" : "Save key"
+                        enabled: removes || key.text.trim() !== ""
+                        onClicked: save(key.text.trim())
+                        function save(value) {
+                            App.saveGiphyKey(value, (ok, why) => {
+                                problem = ok ? "" : why
+                                if (ok) key.clear()
+                            })
+                        }
+                    }
+                }
+                Words {
+                    visible: text !== ""
+                    width: parent.width
+                    text: saveKey.problem
+                    color: Theme.colors.hot
+                }
+                Btn {
+                    text: "Get a free key"
+                    onClicked: Qt.openUrlExternally("https://developers.giphy.com/dashboard/")
+                }
+            }
+        }
+
+        Section {
             name: "Notifications and background"
             Labelled {
                 width: parent.width
@@ -420,6 +477,16 @@ Flickable {
                 help: "Closing the window frees its memory, and popups keep coming."
                 value: App.prefs.tray
                 onFlipped: (on) => App.setPref("tray", on)
+            }
+            Toggle {
+                id: login
+                property string problem
+                width: parent.width
+                implicitHeight: 44
+                text: "Start when you log in"
+                help: problem !== "" ? problem : "Starts in the tray, without the window."
+                value: App.startsAtLogin
+                onFlipped: (on) => App.ask({ do: "start_at_login", on: on }, (ok, why) => { problem = ok ? "" : `This did not work: ${why}` })
             }
         }
     }

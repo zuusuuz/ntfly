@@ -3,6 +3,7 @@
 
 mod app;
 mod bus;
+mod desktop;
 mod images;
 mod popup;
 mod server;
@@ -71,7 +72,7 @@ async fn run() -> Result<()> {
                 bail!("nothing entered");
             }
             keyring::store(url, &secret).await?;
-            println!("Saved. Restart ntflyd to use it.");
+            println!("Saved. Restart Ntfly to use it.");
             Ok(())
         }
         ["logout", url] => keyring::remove(url.trim_end_matches('/')).await,

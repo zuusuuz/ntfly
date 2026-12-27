@@ -13,11 +13,15 @@ Item {
     property var tags: []
     property int priority: 3
     property string file
+    /// The GIF that was picked: { url, name }. A message has room for a file or a GIF.
+    property var gif: null
+    onFileChanged: if (file !== "") gif = null
+    onGifChanged: if (gif) file = ""
     property bool sending: false
     property string note
     property bool failed: false
     readonly property var names: ["Min", "Low", "Default", "High", "Urgent"]
-    readonly property bool canSend: !sending && (area.text.trim() !== "" || file !== "" || titleField.text.trim() !== "")
+    readonly property bool canSend: !sending && (area.text.trim() !== "" || file !== "" || gif !== null || titleField.text.trim() !== "")
 
     implicitHeight: box.height
     z: 1
@@ -31,7 +35,7 @@ Item {
     onVisibleChanged: if (visible) area.forceActiveFocus()
 
     function changeTopic() {
-        drafts[draftOf] = { text: area.text, title: titleField.text, tags: tags, priority: priority, file: file, when: whenField.text }
+        drafts[draftOf] = { text: area.text, title: titleField.text, tags: tags, priority: priority, file: file, gif: gif, when: whenField.text }
         draftOf = App.current ? `${App.current.server} ${App.current.topic}` : ""
         fill(drafts[draftOf])
         note = ""
@@ -43,8 +47,9 @@ Item {
         tags = draft?.tags ?? []
         priority = draft?.priority ?? 3
         file = draft?.file ?? ""
+        gif = draft?.gif ?? null
         whenField.text = draft?.when ?? ""
-        for (const flyout of [titleFlyout, picker, priorityFlyout, whenFlyout]) flyout.close()
+        for (const flyout of [titleFlyout, picker, priorityFlyout, whenFlyout, gifs]) flyout.close()
     }
 
     function wrap(before, after, sample) {
@@ -73,7 +78,7 @@ Item {
         failed = false
         App.ask({
             do: "publish", server: at.server, topic: at.topic, title: titleField.text.trim(), message: area.text,
-            tags: tags, priority: priority === 3 ? 0 : priority, delay: delay, file: file === "" ? null : file
+            tags: tags, priority: priority === 3 ? 0 : priority, delay: delay, file: file === "" ? null : file, attach: gif
         }, (ok, answer) => {
             sending = false
             failed = !ok
@@ -187,7 +192,7 @@ Item {
             // Above the buttons, so that these stay where they are when something is added. What
             // is being set already has its place here, so that its panel stays in place as well.
             Flow {
-                visible: [titlePill, tagsPill, priorityPill, whenPill, filePill].some((pill) => pill.used)
+                visible: [titlePill, tagsPill, priorityPill, whenPill, gifPill, filePill].some((pill) => pill.used)
                 x: 12
                 width: parent.width - 24
                 topPadding: 4
@@ -233,6 +238,14 @@ Item {
                     onRemoved: { whenField.clear(); whenFlyout.close() }
                 }
                 Pill {
+                    id: gifPill
+                    what: "GIF"
+                    used: gifs.opened || bar.gif !== null
+                    text: `GIF: ${bar.gif?.name.replace(/\.gif$/, "") ?? ""}`
+                    onClicked: gifs.toggle()
+                    onRemoved: { bar.gif = null; gifs.close() }
+                }
+                Pill {
                     id: filePill
                     what: "file"
                     used: bar.file !== ""
@@ -254,6 +267,7 @@ Item {
                     spacing: 6
 
                     Row {
+                        id: icons
                         spacing: 6
                         Repeater {
                             model: [
@@ -289,11 +303,12 @@ Item {
 
                     Flow {
                         id: options
-                        readonly property int pad: bar.width < 560 ? 9 : 14
-                        // On one line where that fits.
-                        readonly property real whole: [titleButton, tagsButton, priorityButton, whenButton, fileButton]
-                            .reduce((sum, button) => sum + button.implicitWidth, 4 * spacing)
-                        width: Math.min(Math.ceil(whole), tools.width)
+                        // As wide as they like where there is room, and tighter before they need a second line.
+                        readonly property real words: [titleButton, tagsButton, priorityButton, whenButton, gifButton, fileButton]
+                            .reduce((sum, button) => sum + button.textWidth, 5 * spacing)
+                        readonly property int beside: Math.floor((tools.width - icons.width - tools.spacing - words) / 12)
+                        readonly property int pad: Math.max(4, Math.min(14, beside >= 7 ? beside : Math.floor((tools.width - words) / 12)))
+                        width: Math.min(Math.ceil(words) + 12 * pad + 1, tools.width)
                         spacing: 6
 
                         // These never change, so that everything stays where it is.
@@ -324,6 +339,13 @@ Item {
                             pad: options.pad
                             selected: whenFlyout.opened
                             onClicked: whenFlyout.toggle()
+                        }
+                        Btn {
+                            id: gifButton
+                            text: "GIF"
+                            pad: options.pad
+                            selected: gifs.opened
+                            onClicked: gifs.toggle()
                         }
                         Btn {
                             id: fileButton
@@ -419,6 +441,16 @@ Item {
                 }
             }
         }
+    }
+
+    GifPicker {
+        id: gifs
+        button: gifButton
+        pill: gifPill
+        within: box
+        width: Math.min(520, box.width)
+        onChosen: (gif) => { bar.gif = gif; close() }
+        onClosed: area.forceActiveFocus()
     }
 
     FileDialog {

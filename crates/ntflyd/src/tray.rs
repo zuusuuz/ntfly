@@ -3,6 +3,8 @@
 use ksni::{Icon, MenuItem, ToolTip, menu::StandardItem};
 use tokio::sync::mpsc::UnboundedSender;
 
+use crate::desktop;
+
 pub enum Command {
     Open { token: Option<String> },
     MarkRead { server: String, topic: String },
@@ -50,7 +52,9 @@ impl ksni::Tray for Tray {
     }
 
     fn icon_name(&self) -> String {
-        if self.paused { "notifications-disabled" } else { "notifications" }.into()
+        // The paused one is the desktop's own, which people know.
+        let usual = || desktop::icon("io.github.zuusuuz.Ntfly-symbolic", "notifications");
+        if self.paused { "notifications-disabled" } else { usual() }.into()
     }
 
     fn icon_pixmap(&self) -> Vec<Icon> {

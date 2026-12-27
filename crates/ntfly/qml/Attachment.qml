@@ -17,9 +17,17 @@ Column {
     spacing: 6
     // Only pictures that the ntfy server keeps are shown at once. Others would tell a
     // stranger that the message was read.
-    Component.onCompleted: if (file.image && file.on_server) load(false)
+    // A GIF that was sent from here has been seen already.
+    Component.onCompleted: if (file.image && (file.on_server || isGiphy && message.sent)) load(false)
+
+    /// Giphy does not allow copies, so its GIFs always come from there.
+    readonly property bool isGiphy: /^https:\/\/[a-z0-9-]+\.giphy\.com\//.test(file.url ?? "")
 
     function load(anywhere) {
+        if (isGiphy) {
+            copy = file.url
+            return
+        }
         busy = true
         problem = ""
         App.ask({ do: "image", server: message.server, topic: message.topic, sequence: message.sequence, anywhere: anywhere }, (ok, answer) => {
@@ -44,6 +52,8 @@ Column {
         active: attachment.copy !== ""
         sourceComponent: attachment.file.image === "gif" ? moving : still
         readonly property bool shown: item?.status === Image.Ready
+        readonly property bool failed: item?.status === Image.Error
+        onFailedChanged: if (failed) attachment.problem = "it could not be loaded"
         readonly property real fit: shown ? Math.min(1, Math.min(520, attachment.width) / item.implicitWidth, 340 / item.implicitHeight) : 1
         width: shown ? item.implicitWidth * fit : 0
         height: shown ? item.implicitHeight * fit : 0

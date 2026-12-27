@@ -8,7 +8,7 @@ use ntfly_core::{
     api::Publish,
     config::{Auth, Server},
     keyring,
-    message::{Event, Message},
+    message::{Event, Message, is_safe_link},
 };
 use reqwest::{
     Certificate, Client, Identity, Method, RequestBuilder, Response, StatusCode, Upgraded, header, redirect,
@@ -114,6 +114,13 @@ pub async fn publish(server: &Server, p: &Publish) -> Result<Message> {
             }
             if !p.delay.is_empty() {
                 body["delay"] = p.delay.as_str().into();
+            }
+            if let Some(link) = &p.attach {
+                if !is_safe_link(&link.url) {
+                    bail!("this kind of link is not allowed");
+                }
+                body["attach"] = link.url.as_str().into();
+                body["filename"] = link.name.as_str().into();
             }
             session.request(Method::POST, "").body(body.to_string()).send().await
         }

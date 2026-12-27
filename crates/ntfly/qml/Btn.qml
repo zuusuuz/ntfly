@@ -17,6 +17,7 @@ T.AbstractButton {
     property color ink: primary ? Theme.colors.onAccent : on.text
     property color line: plain ? "transparent" : on === Theme.head && Theme.shape.outline ? on.line : Theme.colors.chipLine
     property int pad: 14
+    readonly property real textWidth: label.implicitWidth
     /// Icons after the text, and more text after them. Emoji need a font of their own.
     property string emoji
     property string tail

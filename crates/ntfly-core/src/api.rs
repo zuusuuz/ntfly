@@ -93,6 +93,9 @@ pub enum Request {
     SavePopups {
         popups: Popups,
     },
+    StartAtLogin {
+        on: bool,
+    },
     Quit,
 }
 
@@ -109,12 +112,21 @@ pub struct Publish {
     /// When to deliver, in any form that ntfy understands. Empty means now.
     pub delay: String,
     pub file: Option<PathBuf>,
+    /// The address of a file that stays where it is, instead of `file`.
+    pub attach: Option<Link>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+pub struct Link {
+    pub url: String,
+    pub name: String,
 }
 
 #[derive(Debug, Serialize)]
 pub struct State {
     pub servers: Vec<ServerState>,
     pub popups: Popups,
+    pub starts_at_login: bool,
 }
 
 #[derive(Debug, Serialize)]

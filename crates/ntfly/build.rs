@@ -22,6 +22,7 @@ fn main() {
         "Sidebar",
         "TagPicker",
         "Flyout",
+        "GifPicker",
         "Pill",
         "Toggle",
     ]

@@ -45,6 +45,11 @@ pub mod qobject {
         #[cxx_name = "storeLogin"]
         fn store_login(self: &Self, id: i32, server: &QString, secret: &QString);
 
+        /// Reads the key for GIPHY, which is kept like a login.
+        #[qinvokable]
+        #[cxx_name = "loadGiphyKey"]
+        fn load_giphy_key(self: &Self, id: i32);
+
         /// Every tag that has an icon, as JSON: [[name, icon, group], ...].
         #[qinvokable]
         fn tags(self: &Self) -> QString;
@@ -144,6 +149,10 @@ impl qobject::Backend {
 
     fn store_login(&self, id: i32, server: &QString, secret: &QString) {
         service::ask(Ask::StoreLogin(id, server.to_string(), secret.to_string()));
+    }
+
+    fn load_giphy_key(&self, id: i32) {
+        service::ask(Ask::LoadLogin(id, "https://giphy.com".into()));
     }
 
     fn tags(&self) -> QString {
