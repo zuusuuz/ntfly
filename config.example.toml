@@ -1,0 +1,28 @@
+# Ntfly configuration. Copy to ~/.config/ntfly/config.toml and edit.
+
+[[server]]
+url = "https://ntfy.sh"
+
+[[server.topic]]
+name = "example-topic"
+
+# A self-hosted server with a login. Store the password or token in your
+# keyring with: ntflyd login https://ntfy.example.com
+#
+# [[server]]
+# url = "https://ntfy.example.com"
+# auth = "password"            # "none" (default), "password" or "token"
+# username = "me"
+# ca_file = "/path/to/ca.pem"  # only for a private certificate authority
+# client_cert = "/path/to/client.pem"
+#
+# [[server.topic]]
+# name = "backups"
+# muted = false
+# min_priority = 1             # 1 to 5; lower messages show no popup
+
+[popups]
+markdown = "auto"              # "auto", "always" or "never"
+
+[history]
+days = 90                      # 0 keeps everything

@@ -1,0 +1,263 @@
+//! One connection to one ntfy server, kept open for as long as the service runs.
+
+use std::{fs, rc::Rc, time::Duration};
+
+use anyhow::{Context, Result, anyhow, bail};
+use futures_util::StreamExt;
+use ntfly_core::{
+    config::{Auth, Server},
+    message::{Event, Message},
+};
+use reqwest::{Certificate, Client, Identity, RequestBuilder, Response, StatusCode, Upgraded, header, redirect};
+use tokio_tungstenite::{
+    WebSocketStream,
+    tungstenite::{
+        Message as Frame,
+        handshake::{client::generate_key, derive_accept_key},
+        protocol::{Role, WebSocketConfig},
+    },
+};
+
+use crate::{
+    app::{App, Status},
+    keyring,
+};
+
+/// Servers send a keepalive every 45 seconds by default. Silence for longer
+/// than two of them means that the connection is gone.
+const SILENCE: Duration = Duration::from_secs(100);
+const GREETING: Duration = Duration::from_secs(30);
+const FIRST_RETRY: Duration = Duration::from_secs(1);
+const LAST_RETRY: Duration = Duration::from_secs(300);
+/// Far above any real message, and low enough to protect our memory.
+const MAX_LINE: usize = 1024 * 1024;
+
+pub async fn run(app: Rc<App>, server: Rc<Server>) {
+    let mut wait = FIRST_RETRY;
+    loop {
+        let mut connected = false;
+        let result = tokio::select! {
+            result = connect(&app, &server, &mut connected) => result,
+            () = app.resumed.notified() => Err(anyhow!("reconnecting after sleep")),
+        };
+        let error = match result {
+            Ok(()) => "the server closed the connection".to_owned(),
+            Err(e) => format!("{e:#}"),
+        };
+        eprintln!("ntflyd: {}: {error}", server.url);
+        app.set_status(&server.url, Status::Offline(error)).await;
+        if connected {
+            wait = FIRST_RETRY;
+        }
+        // Spread retries out, so that a restarted server is not hit by everyone at once.
+        tokio::select! {
+            () = tokio::time::sleep(wait.mul_f32(0.75 + fastrand::f32() / 2.0)) => wait = (wait * 2).min(LAST_RETRY),
+            () = app.resumed.notified() => wait = FIRST_RETRY,
+        }
+    }
+}
+
+async fn connect(app: &App, server: &Server, connected: &mut bool) -> Result<()> {
+    let session = Session::new(server).await?;
+    let names: Vec<&str> = server.topics.iter().map(|t| t.name.as_str()).collect();
+    let opening = async {
+        let mut live = session.listen(&names.join(",")).await?;
+        let first = live.next().await?.context("the server closed the connection")?;
+        anyhow::Ok((live, first))
+    };
+    // ntfy greets every listener at once. When that does not get through, a proxy
+    // is collecting the stream instead of passing it on.
+    let (mut live, first) = tokio::time::timeout(GREETING, opening)
+        .await
+        .map_err(|_| anyhow!("no answer; if a proxy is in front of ntfy, turn on its WebSocket support"))??;
+
+    let mut next = Some(first);
+    while let Some(message) = next {
+        if message.event == Event::Open {
+            // Fetch what was missed only once the live stream is open: nothing can
+            // fall in between, and anything seen twice is ignored by its id.
+            for topic in &names {
+                catch_up(app, server, &session, topic).await?;
+            }
+            *connected = true;
+            app.set_status(&server.url, Status::Online).await;
+        } else {
+            app.receive(&server.url, &message).await?;
+        }
+        next = live.next().await?;
+    }
+    Ok(())
+}
+
+async fn catch_up(app: &App, server: &Server, session: &Session<'_>, topic: &str) -> Result<()> {
+    let cursor = app.cursor(&server.url, topic)?;
+    let since = cursor.filter(|&t| t > 0).map_or("all".to_owned(), |t| t.to_string());
+    let mut lines = Lines::new(session.get(&format!("{topic}/json?poll=1&since={since}")).await?);
+    let mut missed = Vec::new();
+    while let Some(message) = lines.next().await? {
+        missed.push(message);
+    }
+    app.receive_missed(&server.url, topic, &missed, cursor.is_none()).await
+}
+
+struct Session<'a> {
+    client: Client,
+    server: &'a Server,
+    secret: Option<String>,
+}
+
+impl<'a> Session<'a> {
+    async fn new(server: &'a Server) -> Result<Self> {
+        let mut builder = Client::builder()
+            .user_agent(concat!("ntfly/", env!("CARGO_PKG_VERSION")))
+            .connect_timeout(Duration::from_secs(20))
+            .read_timeout(SILENCE)
+            .pool_max_idle_per_host(1)
+            // WebSockets start as an HTTP/1.1 request.
+            .http1_only()
+            // A redirect could carry a login to another place. The address should be the real one.
+            .redirect(redirect::Policy::none());
+        if let Some(path) = &server.ca_file {
+            let pem = fs::read(path).with_context(|| format!("cannot read {}", path.display()))?;
+            builder = builder.tls_certs_merge(Certificate::from_pem_bundle(&pem)?);
+        }
+        if let Some(path) = &server.client_cert {
+            let pem = fs::read(path).with_context(|| format!("cannot read {}", path.display()))?;
+            builder = builder.identity(Identity::from_pem(&pem)?);
+        }
+        let secret = match server.auth {
+            Auth::None => None,
+            _ => Some(keyring::load(&server.url).await?),
+        };
+        Ok(Self { client: builder.build()?, server, secret })
+    }
+
+    fn request(&self, path: &str) -> RequestBuilder {
+        let request = self.client.get(format!("{}/{path}", self.server.url));
+        match (&self.secret, self.server.auth) {
+            (Some(token), Auth::Token) => request.bearer_auth(token),
+            (Some(password), _) => {
+                request.basic_auth(self.server.username.as_deref().unwrap_or_default(), Some(password))
+            }
+            (None, _) => request,
+        }
+    }
+
+    async fn get(&self, path: &str) -> Result<Response> {
+        let response = self.request(path).send().await.map_err(reqwest::Error::without_url)?;
+        check(response.status(), StatusCode::OK)?;
+        Ok(response)
+    }
+
+    /// Opens the live stream of messages.
+    ///
+    /// WebSockets come first, like in ntfy's web app: nginx and others hold a plain
+    /// stream back by default. The plain stream is for proxies without WebSocket support.
+    async fn listen(&self, topics: &str) -> Result<Live> {
+        let key = generate_key();
+        let response = self
+            .request(&format!("{topics}/ws"))
+            .header(header::CONNECTION, "Upgrade")
+            .header(header::UPGRADE, "websocket")
+            .header(header::SEC_WEBSOCKET_VERSION, "13")
+            .header(header::SEC_WEBSOCKET_KEY, &key)
+            .send()
+            .await
+            .map_err(reqwest::Error::without_url)?;
+        if matches!(
+            response.status(),
+            StatusCode::OK | StatusCode::BAD_REQUEST | StatusCode::NOT_FOUND | StatusCode::UPGRADE_REQUIRED
+        ) {
+            return Ok(Live::Stream(Lines::new(self.get(&format!("{topics}/json")).await?)));
+        }
+        check(response.status(), StatusCode::SWITCHING_PROTOCOLS)?;
+        let accepted = response.headers().get(header::SEC_WEBSOCKET_ACCEPT).map(|v| v.as_bytes());
+        if accepted != Some(derive_accept_key(key.as_bytes()).as_bytes()) {
+            bail!("the server gave a wrong WebSocket answer");
+        }
+        let limits = WebSocketConfig::default()
+            .read_buffer_size(8 * 1024)
+            .max_message_size(Some(MAX_LINE))
+            .max_frame_size(Some(MAX_LINE));
+        let stream = response.upgrade().await.map_err(reqwest::Error::without_url)?;
+        Ok(Live::Socket(Box::new(WebSocketStream::from_raw_socket(stream, Role::Client, Some(limits)).await)))
+    }
+}
+
+fn check(status: StatusCode, wanted: StatusCode) -> Result<()> {
+    match status {
+        s if s == wanted => Ok(()),
+        StatusCode::UNAUTHORIZED => bail!("the server did not accept the login"),
+        StatusCode::FORBIDDEN => bail!("not allowed to read these topics; the server may need a login"),
+        StatusCode::TOO_MANY_REQUESTS => bail!("the server says there were too many requests"),
+        s if s.is_redirection() => bail!("the server redirects elsewhere; use its final address in the configuration"),
+        s => bail!("the server answered {s}"),
+    }
+}
+
+/// A live stream of messages, over either kind of connection.
+enum Live {
+    Socket(Box<WebSocketStream<Upgraded>>),
+    Stream(Lines),
+}
+
+impl Live {
+    /// The next message, or None once the server has ended the stream.
+    async fn next(&mut self) -> Result<Option<Message>> {
+        let socket = match self {
+            Self::Socket(socket) => socket,
+            Self::Stream(lines) => return lines.next().await,
+        };
+        loop {
+            // Pings count as a sign of life. The library answers them.
+            let frame = tokio::time::timeout(SILENCE, socket.next())
+                .await
+                .map_err(|_| anyhow!("the connection went silent"))?;
+            match frame {
+                Some(Ok(Frame::Text(text))) => return parse(text.as_bytes()).map(Some),
+                Some(Ok(Frame::Close(_))) | None => return Ok(None),
+                Some(Ok(_)) => {}
+                Some(Err(e)) => return Err(e.into()),
+            }
+        }
+    }
+}
+
+fn parse(json: &[u8]) -> Result<Message> {
+    serde_json::from_slice(json).context("this does not look like an ntfy server")
+}
+
+/// Reads one JSON message per line from a response.
+struct Lines {
+    body: std::pin::Pin<Box<dyn futures_util::Stream<Item = reqwest::Result<bytes::Bytes>>>>,
+    buffer: Vec<u8>,
+}
+
+impl Lines {
+    fn new(response: Response) -> Self {
+        Self { body: Box::pin(response.bytes_stream()), buffer: Vec::new() }
+    }
+
+    /// The next message, or None once the response has ended.
+    async fn next(&mut self) -> Result<Option<Message>> {
+        let mut searched = 0;
+        loop {
+            if let Some(at) = self.buffer[searched..].iter().position(|&b| b == b'\n') {
+                let line: Vec<u8> = self.buffer.drain(..=searched + at).collect();
+                searched = 0;
+                if line.trim_ascii().is_empty() {
+                    continue;
+                }
+                return parse(&line).map(Some);
+            }
+            searched = self.buffer.len();
+            if searched > MAX_LINE {
+                bail!("the server sent an oversized message");
+            }
+            match self.body.next().await {
+                Some(chunk) => self.buffer.extend_from_slice(&chunk.map_err(reqwest::Error::without_url)?),
+                None => return Ok(None),
+            }
+        }
+    }
+}

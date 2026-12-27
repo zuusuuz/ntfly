@@ -1,0 +1,248 @@
+//! Runs the real service against a real ntfy server and a stand-in for the
+//! desktop's notification service.
+//!
+//! Needs a D-Bus session of its own and the ntfy server program:
+//! NTFY_BIN=/path/to/ntfy dbus-run-session -- cargo test -p ntflyd -- --ignored
+
+use std::{
+    collections::HashMap,
+    fs,
+    path::{Path, PathBuf},
+    process::{Child, Command, Stdio},
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
+
+use serde_json::json;
+use zbus::{OwnedVariant, interface, object_server::SignalEmitter};
+
+#[derive(Clone, Debug)]
+struct Popup {
+    id: u32,
+    replaces: u32,
+    summary: String,
+    body: String,
+    actions: Vec<String>,
+    urgency: u8,
+}
+
+#[derive(Default)]
+struct Log {
+    popups: Vec<Popup>,
+    closed: Vec<u32>,
+}
+
+struct Desktop(Arc<Mutex<Log>>);
+
+#[interface(name = "org.freedesktop.Notifications")]
+impl Desktop {
+    fn get_capabilities(&self) -> Vec<String> {
+        ["body", "body-markup", "body-hyperlinks", "actions"].map(String::from).into()
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn notify(
+        &self,
+        _app: String,
+        replaces: u32,
+        _icon: String,
+        summary: String,
+        body: String,
+        actions: Vec<String>,
+        hints: HashMap<String, OwnedVariant>,
+        _timeout: i32,
+    ) -> u32 {
+        let mut log = self.0.lock().unwrap();
+        let id = if replaces > 0 { replaces } else { log.popups.len() as u32 + 1 };
+        let urgency = u8::try_from(hints["urgency"].try_clone().unwrap()).unwrap();
+        log.popups.push(Popup { id, replaces, summary, body, actions, urgency });
+        id
+    }
+
+    fn close_notification(&self, id: u32) {
+        self.0.lock().unwrap().closed.push(id);
+    }
+
+    #[zbus(signal)]
+    async fn action_invoked(emitter: &SignalEmitter<'_>, id: u32, action_key: &str) -> zbus::Result<()>;
+}
+
+/// Stops a program when the test ends, whatever the result.
+struct Running(Child);
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+struct Setup {
+    dir: PathBuf,
+    url: String,
+    http: reqwest::Client,
+    log: Arc<Mutex<Log>>,
+}
+
+impl Setup {
+    async fn start_ntfy(&self) -> Running {
+        let program = std::env::var("NTFY_BIN").expect("NTFY_BIN must name the ntfy server program");
+        let child = Command::new(program)
+            .args(["serve", "--listen-http", self.url.strip_prefix("http://").unwrap(), "--base-url", &self.url])
+            .arg("--cache-file")
+            .arg(self.dir.join("cache.db"))
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let running = Running(child);
+        let health = format!("{}/v1/health", self.url);
+        wait_for("ntfy to start", async || self.http.get(&health).send().await.ok()).await;
+        running
+    }
+
+    fn service(&self) -> Command {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_ntflyd"));
+        command.env("XDG_CONFIG_HOME", &self.dir).env("XDG_DATA_HOME", &self.dir);
+        command
+    }
+
+    async fn publish(&self, message: serde_json::Value) -> String {
+        let response = self.http.post(&self.url).body(message.to_string()).send().await.unwrap();
+        assert!(response.status().is_success());
+        let reply: serde_json::Value = serde_json::from_slice(&response.bytes().await.unwrap()).unwrap();
+        reply["id"].as_str().unwrap().to_owned()
+    }
+
+    async fn popup(&self, number: usize) -> Popup {
+        wait_for("a popup", async || self.log.lock().unwrap().popups.get(number).cloned()).await
+    }
+
+    fn popup_count(&self) -> usize {
+        self.log.lock().unwrap().popups.len()
+    }
+
+    async fn wait_closed(&self, id: u32) {
+        wait_for("a popup to close", async || self.log.lock().unwrap().closed.contains(&id).then_some(())).await;
+    }
+}
+
+async fn wait_for<T>(what: &str, mut check: impl AsyncFnMut() -> Option<T>) -> T {
+    let start = Instant::now();
+    loop {
+        if let Some(value) = check().await {
+            return value;
+        }
+        assert!(start.elapsed() < Duration::from_secs(20), "timed out waiting for {what}");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+fn write_config(dir: &Path, url: &str) {
+    fs::create_dir_all(dir.join("ntfly")).unwrap();
+    let config = format!(
+        "[[server]]\nurl = \"{url}\"\n\
+         [[server.topic]]\nname = \"home\"\n\
+         [[server.topic]]\nname = \"quiet\"\nmuted = true\n\
+         [[server.topic]]\nname = \"picky\"\nmin_priority = 4\n"
+    );
+    fs::write(dir.join("ntfly/config.toml"), config).unwrap();
+}
+
+#[tokio::test]
+#[ignore = "needs NTFY_BIN and a D-Bus session"]
+async fn shows_updates_and_survives_a_restart() {
+    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let setup = Setup {
+        dir: std::env::temp_dir().join(format!("ntfly-test-{port}")),
+        url: format!("http://127.0.0.1:{port}"),
+        http: reqwest::Client::new(),
+        log: Arc::default(),
+    };
+    write_config(&setup.dir, &setup.url);
+    let bus = zbus::connection::Builder::session()
+        .name("org.freedesktop.Notifications")
+        .serve_at("/org/freedesktop/Notifications", Desktop(setup.log.clone()))
+        .build()
+        .await
+        .unwrap();
+
+    let ntfy = setup.start_ntfy().await;
+    setup.publish(json!({"topic": "home", "message": "from before"})).await;
+    let service = Running(setup.service().spawn().unwrap());
+
+    // Live messages arrive only after the service has connected, so repeat until one does.
+    wait_for("the connection", async || {
+        setup.publish(json!({"topic": "home", "message": "ready?", "sequence_id": "probe"})).await;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        (setup.popup_count() > 0).then_some(())
+    })
+    .await;
+    let old = setup.log.lock().unwrap().popups.iter().any(|p| p.body.contains("from before"));
+    assert!(!old, "messages from before the first start must not pop up");
+
+    // A second copy refuses to start.
+    let second = setup.service().output().unwrap();
+    assert!(String::from_utf8_lossy(&second.stderr).contains("already running"));
+
+    // Markdown, tags, priority and buttons.
+    let base = setup.popup_count();
+    let clicked = format!("{}/clicked", setup.url);
+    let first = setup
+        .publish(json!({
+            "topic": "home", "title": "Disk", "message": "Only **6%** free <now>", "markdown": true,
+            "tags": ["warning", "nas"], "priority": 5, "click": "file:///etc/passwd",
+            "actions": [
+                {"action": "http", "label": "Clean", "url": clicked, "body": "cleaned", "clear": true},
+                {"action": "view", "label": "Bad", "url": "file:///etc/passwd"}
+            ]
+        }))
+        .await;
+    let popup = setup.popup(base).await;
+    assert_eq!(popup.summary, "⚠️ Disk");
+    assert_eq!(popup.body, "Only <b>6%</b> free &lt;now&gt;\nTags: nas");
+    assert_eq!((popup.urgency, popup.replaces), (2, 0));
+    assert_eq!(popup.actions, ["0", "Clean"], "unsafe links must not become buttons");
+
+    // An update replaces the popup.
+    setup
+        .publish(json!({
+            "topic": "home", "message": "Fixed", "sequence_id": first,
+            "actions": [{"action": "http", "label": "Ack", "url": clicked, "body": "cleaned", "clear": true}]
+        }))
+        .await;
+    let updated = setup.popup(base + 1).await;
+    assert_eq!((updated.replaces, updated.body.as_str()), (popup.id, "Fixed"));
+
+    // Pressing the button sends the request, then dismisses the popup.
+    let emitter = SignalEmitter::new(&bus, "/org/freedesktop/Notifications").unwrap();
+    Desktop::action_invoked(&emitter, popup.id, "0").await.unwrap();
+    setup.wait_closed(popup.id).await;
+    let reply = setup.http.get(format!("{clicked}/json?poll=1")).send().await.unwrap();
+    assert!(String::from_utf8_lossy(&reply.bytes().await.unwrap()).contains("cleaned"));
+
+    // Deleting on the server closes the popup.
+    let base = setup.popup_count();
+    let gone = setup.publish(json!({"topic": "home", "message": "short-lived"})).await;
+    let popup = setup.popup(base).await;
+    setup.http.delete(format!("{}/home/{gone}", setup.url)).send().await.unwrap();
+    setup.wait_closed(popup.id).await;
+
+    // Muted and low-priority messages stay quiet. The last one proves that the others were handled.
+    let base = setup.popup_count();
+    setup.publish(json!({"topic": "quiet", "message": "no", "priority": 5})).await;
+    setup.publish(json!({"topic": "picky", "message": "no"})).await;
+    setup.publish(json!({"topic": "picky", "message": "yes", "priority": 4})).await;
+    assert_eq!(setup.popup(base).await.body, "yes");
+
+    // The server restarts. A message sent meanwhile is shown once, and nothing is shown twice.
+    tokio::time::sleep(Duration::from_millis(1500)).await; // ntfy writes its cache in batches
+    drop(ntfy);
+    let _ntfy = setup.start_ntfy().await;
+    setup.publish(json!({"topic": "home", "message": "while away"})).await;
+    assert_eq!(setup.popup(base + 1).await.body, "while away");
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    assert_eq!(setup.popup_count(), base + 2);
+
+    drop(service);
+    fs::remove_dir_all(&setup.dir).unwrap();
+}

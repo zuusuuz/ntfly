@@ -1,0 +1,218 @@
+//! Popups, through the desktop's own notification service.
+
+use std::{cell::RefCell, collections::HashMap};
+
+use anyhow::Result;
+use ntfly_core::{
+    config::Markdown,
+    emoji,
+    message::{Action, Message, is_safe_link},
+    render::{self, Target},
+};
+use zbus::{Connection, Variant, proxy};
+
+#[proxy(
+    interface = "org.freedesktop.Notifications",
+    default_service = "org.freedesktop.Notifications",
+    default_path = "/org/freedesktop/Notifications"
+)]
+pub trait Notifications {
+    fn get_capabilities(&self) -> zbus::Result<Vec<String>>;
+    #[allow(clippy::too_many_arguments)]
+    fn notify(
+        &self,
+        app_name: &str,
+        replaces_id: u32,
+        app_icon: &str,
+        summary: &str,
+        body: &str,
+        actions: &[&str],
+        hints: HashMap<&str, Variant<'_>>,
+        expire_timeout: i32,
+    ) -> zbus::Result<u32>;
+    fn close_notification(&self, id: u32) -> zbus::Result<()>;
+    #[zbus(signal)]
+    fn action_invoked(&self, id: u32, action_key: String) -> zbus::Result<()>;
+    #[zbus(signal)]
+    fn notification_closed(&self, id: u32, reason: u32) -> zbus::Result<()>;
+    #[zbus(signal)]
+    fn activation_token(&self, id: u32, activation_token: String) -> zbus::Result<()>;
+}
+
+/// A popup that is on screen, or in the desktop's notification list.
+#[derive(Clone)]
+pub struct Shown {
+    pub server: String,
+    pub topic: String,
+    /// None for a summary of several messages.
+    pub sequence: Option<String>,
+    pub click: Option<String>,
+    pub actions: Vec<Action>,
+    /// Lets a program opened from this popup come to the front.
+    pub token: Option<String>,
+}
+
+pub struct Popups {
+    pub proxy: NotificationsProxy<'static>,
+    markdown: Markdown,
+    shown: RefCell<HashMap<u32, Shown>>,
+}
+
+impl Popups {
+    pub async fn new(bus: &Connection, markdown: Markdown) -> Result<Self> {
+        Ok(Self { proxy: NotificationsProxy::new(bus).await?, markdown, shown: RefCell::default() })
+    }
+
+    pub async fn show(&self, server: &str, m: &Message) -> Result<()> {
+        // Asked each time, because the desktop's notification service can be replaced while we run.
+        let abilities = self.proxy.get_capabilities().await?;
+        let can = |what: &str| abilities.iter().any(|a| a == what);
+        let target = if can("body-markup") { Target::Markup } else { Target::Plain };
+        let markdown = match self.markdown {
+            Markdown::Auto => m.is_markdown(),
+            Markdown::Always => true,
+            Markdown::Never => false,
+        };
+
+        let (icons, tags) = emoji::split(&m.tags);
+        let title = if m.title.is_empty() { &m.topic } else { &m.title };
+        let mut summary = icons.join(" ");
+        if !summary.is_empty() {
+            summary.push(' ');
+        }
+        summary.push_str(title);
+
+        let mut body = render::body(&m.message, markdown, target);
+        let plain = |text: String| if target == Target::Markup { render::escape(&text) } else { text };
+        if let Some(file) = &m.attachment {
+            body.push_str(&plain(format!("\nAttachment: {}", file.name)));
+        }
+        if !tags.is_empty() {
+            body.push_str(&plain(format!("\nTags: {}", tags.join(", "))));
+        }
+
+        let click = m.click.clone().filter(|url| is_safe_link(url));
+        let actions: Vec<Action> = m.actions.iter().filter(|a| is_supported(a)).cloned().collect();
+        let keys: Vec<String> = (0..actions.len()).map(|i| i.to_string()).collect();
+        let mut buttons = Vec::new();
+        if can("actions") {
+            if click.is_some() {
+                buttons.extend(["default", "Open"]);
+            }
+            for (key, action) in keys.iter().zip(&actions) {
+                buttons.extend([key.as_str(), action.label.as_str()]);
+            }
+        }
+
+        let priority = m.priority();
+        let urgency: u8 = match priority {
+            1 | 2 => 0,
+            5 => 2,
+            _ => 1,
+        };
+        let mut hints = hints(&m.topic, urgency);
+        if priority <= 2 {
+            hints.insert("suppress-sound", true.into());
+        }
+
+        let replaces = self.find(server, &m.topic, m.sequence()).unwrap_or(0);
+        let id = self.proxy.notify("Ntfly", replaces, "mail-message-new", &summary, &body, &buttons, hints, -1).await?;
+        self.shown.borrow_mut().insert(
+            id,
+            Shown {
+                server: server.to_owned(),
+                topic: m.topic.clone(),
+                sequence: Some(m.sequence().to_owned()),
+                click,
+                actions,
+                token: None,
+            },
+        );
+        Ok(())
+    }
+
+    /// One popup for many messages, after a time without connection.
+    pub async fn show_summary(&self, server: &str, topic: &str, count: usize) -> Result<()> {
+        let summary = format!("{count} new messages in {topic}");
+        let id = self.proxy.notify("Ntfly", 0, "mail-message-new", &summary, "", &[], hints(topic, 1), -1).await?;
+        let shown = Shown {
+            server: server.to_owned(),
+            topic: topic.to_owned(),
+            sequence: None,
+            click: None,
+            actions: Vec::new(),
+            token: None,
+        };
+        self.shown.borrow_mut().insert(id, shown);
+        Ok(())
+    }
+
+    /// Tells the user about a problem with something they clicked.
+    pub async fn show_problem(&self, topic: &str, text: &str) -> Result<()> {
+        self.proxy.notify("Ntfly", 0, "dialog-warning", text, "", &[], hints(topic, 1), -1).await?;
+        Ok(())
+    }
+
+    fn find(&self, server: &str, topic: &str, sequence: &str) -> Option<u32> {
+        let shown = self.shown.borrow();
+        shown
+            .iter()
+            .find(|(_, s)| s.server == server && s.topic == topic && s.sequence.as_deref() == Some(sequence))
+            .map(|(&id, _)| id)
+    }
+
+    pub async fn close(&self, server: &str, topic: &str, sequence: &str) {
+        if let Some(id) = self.find(server, topic, sequence) {
+            self.close_id(id).await;
+        }
+    }
+
+    pub async fn close_id(&self, id: u32) {
+        self.shown.borrow_mut().remove(&id);
+        // It may be gone already, which is what we want.
+        let _ = self.proxy.close_notification(id).await;
+    }
+
+    pub async fn close_topic(&self, server: &str, topic: &str) {
+        let ids: Vec<u32> = {
+            let shown = self.shown.borrow();
+            shown.iter().filter(|(_, s)| s.server == server && s.topic == topic).map(|(&id, _)| id).collect()
+        };
+        for id in ids {
+            self.close_id(id).await;
+        }
+    }
+
+    pub fn get(&self, id: u32) -> Option<Shown> {
+        self.shown.borrow().get(&id).cloned()
+    }
+
+    pub fn forget(&self, id: u32) {
+        self.shown.borrow_mut().remove(&id);
+    }
+
+    pub fn set_token(&self, id: u32, token: String) {
+        if let Some(shown) = self.shown.borrow_mut().get_mut(&id) {
+            shown.token = Some(token);
+        }
+    }
+}
+
+fn hints(topic: &str, urgency: u8) -> HashMap<&'static str, Variant<'static>> {
+    HashMap::from([
+        ("urgency", urgency.into()),
+        ("category", "im.received".into()),
+        ("desktop-entry", crate::APP_ID.into()),
+        // KDE shows this beside the app name.
+        ("x-kde-origin-name", topic.to_owned().into()),
+    ])
+}
+
+/// `copy` needs the window's clipboard, and `broadcast` exists only on Android.
+fn is_supported(action: &Action) -> bool {
+    match action.action.as_str() {
+        "view" => action.url.as_deref().is_some_and(is_safe_link),
+        "http" => action.url.as_deref().is_some_and(|u| is_safe_link(u) && !u.starts_with("mailto")),
+        _ => false,
+    }
+}

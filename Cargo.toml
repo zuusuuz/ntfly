@@ -1,0 +1,17 @@
+[workspace]
+resolver = "3"
+members = ["crates/ntfly-core", "crates/ntflyd"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.89"
+repository = "https://github.com/zuusuuz/ntfly"
+publish = false
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
