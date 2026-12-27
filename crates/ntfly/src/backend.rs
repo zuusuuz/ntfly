@@ -81,6 +81,12 @@ pub mod qobject {
         fn called(self: Pin<&mut Self>, server: QString, topic: QString);
     }
 
+    extern "RustQt" {
+        /// Ntfly was quit from the tray.
+        #[qsignal]
+        fn quitting(self: Pin<&mut Backend>);
+    }
+
     impl cxx_qt::Threading for Backend {}
 }
 
@@ -118,6 +124,7 @@ impl qobject::Backend {
                 self.mode_changed();
             }
             News::Changed => self.changed(),
+            News::Quit => self.quitting(),
             News::Reply(id, Ok(json)) => self.replied(id, true, QString::from(&json)),
             News::Reply(id, Err(problem)) => self.replied(id, false, QString::from(&problem)),
             News::Called { server, topic, token } => {

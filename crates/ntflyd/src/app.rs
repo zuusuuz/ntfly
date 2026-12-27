@@ -125,7 +125,11 @@ pub async fn run(config_path: PathBuf, history: &Path) -> Result<()> {
                         }
                         Some(Command::MarkRead { server, topic }) => app.log(app.mark_read(&server, &topic).await),
                         Some(Command::TogglePause) => app.clone().toggle_pause().await,
-                        Some(Command::Quit) => break,
+                        Some(Command::Quit) => {
+                            // An unresponsive window must not keep the service from ending.
+                            let _ = tokio::time::timeout(Duration::from_secs(2), bus::close_window(&app.bus)).await;
+                            break;
+                        }
                         // The tray could not start, so no command will ever come.
                         None => std::future::pending().await,
                     },
@@ -164,6 +168,10 @@ impl App {
     fn topic(&self, server: &str, topic: &str) -> Option<Topic> {
         let config = self.config.borrow();
         config.servers.iter().find(|s| s.url == server)?.topics.iter().find(|t| t.name == topic).cloned()
+    }
+
+    fn label(&self, server: &str, topic: &str) -> String {
+        self.topic(server, topic).map_or_else(|| topic.to_owned(), |t| t.label().to_owned())
     }
 
     async fn handle(self: Rc<Self>, request: Request) -> Result<String> {
@@ -271,7 +279,12 @@ impl App {
         let relevant = |server: &Server| {
             let mut server = server.clone();
             for topic in &mut server.topics {
-                *topic = Topic { name: std::mem::take(&mut topic.name), muted: false, min_priority: 1 };
+                *topic = Topic {
+                    name: std::mem::take(&mut topic.name),
+                    display_name: String::new(),
+                    muted: false,
+                    min_priority: 1,
+                };
             }
             server
         };
@@ -383,7 +396,7 @@ impl App {
         }
         if self.record(server, m, false).await? {
             // A broken notification service must not end the connection.
-            self.log(self.popups.show(server, m).await.context("cannot show a popup"));
+            self.log(self.popups.show(server, m, &self.label(server, &m.topic)).await.context("cannot show a popup"));
         }
         self.refresh().await;
         Ok(())
@@ -404,10 +417,10 @@ impl App {
         }
         self.store.borrow().mark_fetched(server, topic)?;
         if show.len() > MAX_MISSED_POPUPS {
-            self.log(self.popups.show_summary(server, topic, show.len()).await);
+            self.log(self.popups.show_summary(server, topic, &self.label(server, topic), show.len()).await);
         } else {
             for m in show {
-                self.log(self.popups.show(server, m).await);
+                self.log(self.popups.show(server, m, &self.label(server, topic)).await);
             }
         }
         self.refresh().await;
@@ -432,6 +445,7 @@ impl App {
             problems.extend(problem.map(|_| format!("Not connected to {}", server.url)));
             topics.extend(list.into_iter().map(|t| TopicLine {
                 server: server.url.clone(),
+                label: t.topic.label().to_owned(),
                 topic: t.topic.name,
                 unread: t.unread,
             }));

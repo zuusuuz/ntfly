@@ -8,6 +8,7 @@ QtObject {
 
     readonly property Backend backend: Backend {
         onReplied: (id, ok, json) => app.finish(id, ok, json)
+        onQuitting: Qt.quit()
         onChanged: refresher.restart()
         onConnectedChanged: if (connected) app.tellViewing()
         onCalled: (server, topic) => {
@@ -33,6 +34,7 @@ QtObject {
         const server = current ? servers.find((s) => s.server.url === current.server) : undefined
         return server?.topics.find((t) => t.name === current.topic) ?? null
     }
+    readonly property string currentLabel: currentTopic ? label(currentTopic) : ""
     property string search: ""
     property bool windowActive: false
     readonly property ListModel messages: ListModel {}
@@ -177,6 +179,16 @@ QtObject {
         const all = Object.assign({}, prefs.own)
         delete all[Theme.slot]
         setPref("own", all)
+    }
+
+    function label(topic) {
+        return topic.display_name || topic.name
+    }
+    /// Changes a topic's own settings.
+    function changeTopic(server, topic, change) {
+        ask({ do: "save_topic", server: server, topic: Object.assign({
+            name: topic.name, display_name: topic.display_name ?? "", muted: topic.muted, min_priority: topic.min_priority
+        }, change) })
     }
 
     function openLink(url) {

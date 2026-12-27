@@ -15,7 +15,7 @@ Window {
     minimumWidth: 420
     minimumHeight: 480
     visible: true
-    title: inTopic ? `${App.current.topic} – Ntfly` : "Ntfly"
+    title: inTopic ? `${App.currentLabel} – Ntfly` : "Ntfly"
     color: Theme.page.bg
 
     onActiveChanged: App.windowActive = active
@@ -97,7 +97,7 @@ Window {
                     }
                     Text {
                         Layout.fillWidth: true
-                        text: App.view === "settings" ? "Settings" : App.view === "add" ? "Add topic" : App.current?.topic ?? ""
+                        text: App.view === "settings" ? "Settings" : App.view === "add" ? "Add topic" : App.currentLabel
                         color: Theme.head.text
                         font.family: Theme.font
                         font.pixelSize: 20
@@ -129,10 +129,7 @@ Window {
                         visible: window.inTopic
                         on: Theme.head
                         text: App.currentTopic?.muted ? "Unmute" : "Mute"
-                        onClicked: App.ask({
-                            do: "save_topic", server: App.current.server,
-                            topic: { name: App.current.topic, muted: !App.currentTopic.muted, min_priority: App.currentTopic.min_priority }
-                        })
+                        onClicked: App.changeTopic(App.current.server, App.currentTopic, { muted: !App.currentTopic.muted })
                     }
                     Btn {
                         on: Theme.head

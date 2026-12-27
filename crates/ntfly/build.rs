@@ -20,6 +20,8 @@ fn main() {
         "SettingsPage",
         "Sidebar",
         "TagPicker",
+        "Flyout",
+        "Pill",
         "Toggle",
     ]
     .map(|name| QmlFile::from(format!("qml/{name}.qml")));

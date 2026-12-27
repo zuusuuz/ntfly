@@ -27,6 +27,8 @@ Item {
         function onCurrentChanged() { bar.changeTopic() }
     }
     Component.onCompleted: changeTopic()
+    // Ready to type after coming back from the settings.
+    onVisibleChanged: if (visible) area.forceActiveFocus()
 
     function changeTopic() {
         drafts[draftOf] = { text: area.text, title: titleField.text, tags: tags, priority: priority, file: file, when: whenField.text }
@@ -38,14 +40,11 @@ Item {
     function fill(draft) {
         area.text = draft?.text ?? ""
         titleField.text = draft?.title ?? ""
-        titleField.open = titleField.text !== ""
         tags = draft?.tags ?? []
         priority = draft?.priority ?? 3
-        priorityChoice.open = false
         file = draft?.file ?? ""
         whenField.text = draft?.when ?? ""
-        whenField.open = whenField.text !== ""
-        picker.close()
+        for (const flyout of [titleFlyout, picker, priorityFlyout, whenFlyout]) flyout.close()
     }
 
     function wrap(before, after, sample) {
@@ -78,6 +77,7 @@ Item {
         }, (ok, answer) => {
             sending = false
             failed = !ok
+            if (at === App.current && App.view === "topic") area.forceActiveFocus()
             // The text stays when it was not sent.
             if (!ok) note = answer
             else {
@@ -109,21 +109,6 @@ Item {
         Column {
             id: column
             width: parent.width
-
-            Item {
-                visible: bar.file !== ""
-                width: parent.width
-                height: 44
-                Btn {
-                    x: 12
-                    y: 12
-                    width: Math.min(implicitWidth, parent.width - 24)
-                    height: 32
-                    text: `${bar.file.split("/").pop()}   ×`
-                    tip: "Remove the file"
-                    onClicked: bar.file = ""
-                }
-            }
 
             Flickable {
                 id: scroll
@@ -177,11 +162,83 @@ Item {
                         x: 16
                         y: 14
                         visible: area.length === 0 && area.preeditText === ""
-                        text: `Message ${App.current?.topic ?? ""}`
+                        text: `Message ${App.currentLabel}`
                         color: Theme.card.muted
                         font: area.font
                         textFormat: Text.PlainText
                     }
+                }
+            }
+
+            Text {
+                visible: text !== ""
+                x: 16
+                width: parent.width - 32
+                topPadding: 4
+                bottomPadding: 4
+                text: bar.note
+                color: bar.failed ? Theme.colors.hot : Theme.card.muted
+                font.family: Theme.font
+                font.pixelSize: Theme.smallSize
+                wrapMode: Text.Wrap
+                textFormat: Text.PlainText
+            }
+
+            // Above the buttons, so that these stay where they are when something is added. What
+            // is being set already has its place here, so that its panel stays in place as well.
+            Flow {
+                visible: [titlePill, tagsPill, priorityPill, whenPill, filePill].some((pill) => pill.used)
+                x: 12
+                width: parent.width - 24
+                topPadding: 4
+                bottomPadding: 2
+                spacing: 6
+
+                Pill {
+                    id: titlePill
+                    what: "title"
+                    used: titleFlyout.opened || titleField.text.trim() !== ""
+                    text: `Title: ${titleField.text.trim()}`
+                    onClicked: titleFlyout.toggle()
+                    onRemoved: { titleField.clear(); titleFlyout.close() }
+                }
+                Pill {
+                    id: tagsPill
+                    readonly property var first: bar.tags.slice(0, 5)
+                    readonly property string names: first.filter((t) => picker.iconOf(t) === "").join(", ")
+                    readonly property string more: bar.tags.length > 5 ? ` +${bar.tags.length - 5}` : ""
+                    what: "tags"
+                    used: picker.opened || bar.tags.length > 0
+                    emoji: first.map((t) => picker.iconOf(t)).filter((icon) => icon !== "").join(" ")
+                    tail: (names.length > 24 ? `${names.slice(0, 23)}…` : names) + more
+                    text: emoji === "" ? `Tags: ${tail}` : "Tags:"
+                    onClicked: picker.toggle()
+                    onRemoved: { bar.tags = []; picker.close() }
+                }
+                Pill {
+                    id: priorityPill
+                    what: "priority"
+                    used: priorityFlyout.opened || bar.priority !== 3
+                    text: `Priority: ${bar.names[bar.priority - 1]}`
+                    ink: bar.priority > 3 ? Theme.colors.hot : Theme.card.text
+                    onClicked: priorityFlyout.toggle()
+                    onRemoved: { bar.priority = 3; priorityFlyout.close() }
+                }
+                Pill {
+                    id: whenPill
+                    what: "schedule"
+                    used: whenFlyout.opened || whenField.text.trim() !== ""
+                    text: `Send: ${whenField.text.trim()}`
+                    onClicked: whenFlyout.toggle()
+                    onRemoved: { whenField.clear(); whenFlyout.close() }
+                }
+                Pill {
+                    id: filePill
+                    what: "file"
+                    used: bar.file !== ""
+                    text: `File: ${bar.file.split("/").pop()}`
+                    onClicked: fileDialog.open()
+                    onRemoved: { bar.file = ""; area.forceActiveFocus() }
                 }
             }
 
@@ -196,100 +253,84 @@ Item {
                     width: parent.width - 20 - sendButton.width - 6
                     spacing: 6
 
-                    Repeater {
-                        model: [
-                            { tip: "Bold", stroke: 2.4, path: "M5 3h4.500a3 3 0 0 1 0 6H5zM5 9h5.500a3 3 0 0 1 0 6H5z", run: () => bar.wrap("**", "**", "bold") },
-                            { tip: "Italic", stroke: 1.8, path: "M8 3h6M4 15h6M11 3 7 15", run: () => bar.wrap("*", "*", "italic") },
-                            { tip: "Link", stroke: 1.8, path: "M7.500 10.500a3 3 0 0 0 4.300 0l2.400-2.400a3 3 0 0 0-4.300-4.300l-1 1M10.500 7.500a3 3 0 0 0-4.300 0L3.800 9.900a3 3 0 0 0 4.300 4.300l1-1", run: () => bar.wrap("[", "](https://)", "link text") },
-                            { tip: "Code", stroke: 1.8, path: "M6 5 2 9l4 4M12 5l4 4-4 4", run: () => bar.wrap("`", "`", "code") },
-                            { tip: "List", stroke: 1.8, path: "M7 4.500h8M7 9h8M7 13.500h8M3 4.500h.01M3 9h.01M3 13.500h.01", run: () => bar.list() }
-                        ]
+                    Row {
+                        spacing: 6
+                        Repeater {
+                            model: [
+                                { tip: "Bold", stroke: 2.4, path: "M5 3h4.500a3 3 0 0 1 0 6H5zM5 9h5.500a3 3 0 0 1 0 6H5z", run: () => bar.wrap("**", "**", "bold") },
+                                { tip: "Italic", stroke: 1.8, path: "M8 3h6M4 15h6M11 3 7 15", run: () => bar.wrap("*", "*", "italic") },
+                                { tip: "Link", stroke: 1.8, path: "M7.500 10.500a3 3 0 0 0 4.300 0l2.400-2.400a3 3 0 0 0-4.300-4.300l-1 1M10.500 7.500a3 3 0 0 0-4.300 0L3.800 9.900a3 3 0 0 0 4.300 4.300l1-1", run: () => bar.wrap("[", "](https://)", "link text") },
+                                { tip: "Code", stroke: 1.8, path: "M6 5 2 9l4 4M12 5l4 4-4 4", run: () => bar.wrap("`", "`", "code") },
+                                { tip: "List", stroke: 1.8, path: "M7 4.500h8M7 9h8M7 13.500h8M3 4.500h.01M3 9h.01M3 13.500h.01", run: () => bar.list() }
+                            ]
+                            Btn {
+                                required property var modelData
+                                plain: true
+                                path: modelData.path
+                                stroke: modelData.stroke
+                                tip: modelData.tip
+                                ink: Theme.card.muted
+                                onClicked: modelData.run()
+                            }
+                        }
+                        Item {
+                            // Only between two groups on the same line.
+                            opacity: options.y === 0 ? 1 : 0
+                            width: 13
+                            height: Theme.control
+                            Rectangle {
+                                anchors.centerIn: parent
+                                width: 1
+                                height: 22
+                                color: Theme.card.line
+                            }
+                        }
+                    }
+
+                    Flow {
+                        id: options
+                        readonly property int pad: bar.width < 560 ? 9 : 14
+                        // On one line where that fits.
+                        readonly property real whole: [titleButton, tagsButton, priorityButton, whenButton, fileButton]
+                            .reduce((sum, button) => sum + button.implicitWidth, 4 * spacing)
+                        width: Math.min(Math.ceil(whole), tools.width)
+                        spacing: 6
+
+                        // These never change, so that everything stays where it is.
                         Btn {
-                            required property var modelData
-                            plain: true
-                            path: modelData.path
-                            stroke: modelData.stroke
-                            tip: modelData.tip
-                            ink: Theme.card.muted
-                            onClicked: modelData.run()
+                            id: titleButton
+                            text: "Title"
+                            pad: options.pad
+                            selected: titleFlyout.opened
+                            onClicked: titleFlyout.toggle()
                         }
-                    }
-                    Item {
-                        width: 13
-                        height: Theme.control
-                        Rectangle {
-                            anchors.centerIn: parent
-                            width: 1
-                            height: 22
-                            color: Theme.card.line
+                        Btn {
+                            id: tagsButton
+                            text: "Tags"
+                            pad: options.pad
+                            selected: picker.opened
+                            onClicked: picker.toggle()
                         }
-                    }
-
-                    // Each of these turns into its field, right where the button was.
-                    Btn {
-                        visible: !titleField.open
-                        text: "Title"
-                        onClicked: { titleField.open = true; titleField.forceActiveFocus() }
-                    }
-                    Field {
-                        id: titleField
-                        property bool open: false
-                        visible: open
-                        width: 200
-                        implicitHeight: Theme.control
-                        label: "Title"
-                        onAccepted: area.forceActiveFocus()
-                        onActiveFocusChanged: if (!activeFocus && text === "") open = false
-                    }
-
-                    Btn {
-                        id: tagsButton
-                        selected: picker.opened
-                        readonly property var shown: bar.tags.slice(0, 4)
-                        readonly property string names: shown.filter((t) => picker.iconOf(t) === "").join(", ")
-                        readonly property string more: bar.tags.length > 4 ? ` +${bar.tags.length - 4}` : ""
-                        emoji: shown.map((t) => picker.iconOf(t)).filter((icon) => icon !== "").join(" ")
-                        tail: names + more
-                        text: bar.tags.length === 0 ? "Tags" : emoji === "" ? `Tags: ${tail}` : "Tags:"
-                        onClicked: picker.opened ? picker.close() : picker.open()
-                    }
-
-                    Btn {
-                        visible: !priorityChoice.open
-                        text: bar.priority === 3 ? "Priority" : `Priority: ${bar.names[bar.priority - 1]}`
-                        ink: bar.priority > 3 ? Theme.colors.hot : Theme.card.text
-                        onClicked: priorityChoice.open = true
-                    }
-                    Segments {
-                        id: priorityChoice
-                        property bool open: false
-                        visible: open
-                        even: false
-                        choices: bar.names.map((name, i) => ({ value: i + 1, name: name }))
-                        value: bar.priority
-                        onPicked: (value) => { bar.priority = value; open = false; area.forceActiveFocus() }
-                    }
-
-                    Btn {
-                        visible: !whenField.open
-                        text: "Schedule"
-                        onClicked: { whenField.open = true; whenField.forceActiveFocus() }
-                    }
-                    Field {
-                        id: whenField
-                        property bool open: false
-                        visible: open
-                        width: 200
-                        implicitHeight: Theme.control
-                        label: "Send"
-                        placeholderText: "tomorrow, 10am"
-                        onAccepted: area.forceActiveFocus()
-                        onActiveFocusChanged: if (!activeFocus && text === "") open = false
-                    }
-
-                    Btn {
-                        text: "File"
-                        onClicked: fileDialog.open()
+                        Btn {
+                            id: priorityButton
+                            text: "Priority"
+                            pad: options.pad
+                            selected: priorityFlyout.opened
+                            onClicked: priorityFlyout.toggle()
+                        }
+                        Btn {
+                            id: whenButton
+                            text: "Schedule"
+                            pad: options.pad
+                            selected: whenFlyout.opened
+                            onClicked: whenFlyout.toggle()
+                        }
+                        Btn {
+                            id: fileButton
+                            text: "File"
+                            pad: options.pad
+                            onClicked: fileDialog.open()
+                        }
                     }
                 }
 
@@ -306,35 +347,84 @@ Item {
                 }
             }
 
-            Text {
-                visible: text !== ""
-                x: 16
-                width: parent.width - 32
-                bottomPadding: 12
-                text: bar.note
-                color: bar.failed ? Theme.colors.hot : Theme.card.muted
-                font.family: Theme.font
-                font.pixelSize: Theme.smallSize
-                wrapMode: Text.Wrap
-                textFormat: Text.PlainText
-            }
         }
     }
 
+    Flyout {
+        id: titleFlyout
+        button: titleButton
+        pill: titlePill
+        within: box
+        width: Math.min(360, box.width)
+        onOpenedChanged: if (opened) Qt.callLater(titleField.forceActiveFocus)
+        onClosed: area.forceActiveFocus()
+        Field {
+            id: titleField
+            width: parent.width
+            placeholderText: "Title"
+            onAccepted: titleFlyout.close()
+        }
+    }
     TagPicker {
         id: picker
-        x: box.x
-        y: -height - 8
+        button: tagsButton
+        pill: tagsPill
+        within: box
         width: Math.min(520, box.width)
         tags: bar.tags
         onChosen: (tags) => bar.tags = tags
         onClosed: area.forceActiveFocus()
     }
+    Flyout {
+        id: priorityFlyout
+        button: priorityButton
+        pill: priorityPill
+        within: box
+        width: Math.min(380, box.width)
+        onClosed: area.forceActiveFocus()
+        Segments {
+            width: parent.width
+            choices: bar.names.map((name, i) => ({ value: i + 1, name: name }))
+            value: bar.priority
+            onPicked: (value) => { bar.priority = value; priorityFlyout.close() }
+        }
+    }
+    Flyout {
+        id: whenFlyout
+        button: whenButton
+        pill: whenPill
+        within: box
+        width: Math.min(360, box.width)
+        onOpenedChanged: if (opened) Qt.callLater(whenField.forceActiveFocus)
+        onClosed: area.forceActiveFocus()
+        Field {
+            id: whenField
+            width: parent.width
+            label: "Send"
+            placeholderText: "tomorrow, 10am"
+            onAccepted: whenFlyout.close()
+        }
+        Flow {
+            width: parent.width
+            spacing: 6
+            Repeater {
+                model: [{ name: "In 30 minutes", when: "30m" }, { name: "In 2 hours", when: "2h" }, { name: "Tomorrow 9am", when: "tomorrow, 9am" }]
+                Btn {
+                    required property var modelData
+                    implicitHeight: 30
+                    pad: 10
+                    text: modelData.name
+                    font.pixelSize: Theme.smallSize
+                    onClicked: { whenField.text = modelData.when; whenFlyout.close() }
+                }
+            }
+        }
+    }
 
     FileDialog {
         id: fileDialog
         title: "Attach a file"
-        onAccepted: bar.file = decodeURIComponent(selectedFile.toString().replace(/^file:\/\//, ""))
+        onAccepted: { bar.file = decodeURIComponent(selectedFile.toString().replace(/^file:\/\//, "")); area.forceActiveFocus() }
     }
     DropArea {
         width: parent.width

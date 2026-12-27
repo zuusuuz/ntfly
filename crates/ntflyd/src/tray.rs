@@ -13,6 +13,7 @@ pub enum Command {
 pub struct TopicLine {
     pub server: String,
     pub topic: String,
+    pub label: String,
     pub unread: u32,
 }
 
@@ -84,7 +85,7 @@ impl ksni::Tray for Tray {
             items.push(
                 StandardItem {
                     // An underscore marks a shortcut key in menus, so it is doubled.
-                    label: format!("Mark {} as read ({})", line.topic.replace('_', "__"), line.unread),
+                    label: format!("Mark {} as read ({})", line.label.replace('_', "__"), line.unread),
                     activate: Box::new(move |tray: &mut Self, _| {
                         let _ = tray.commands.send(Command::MarkRead { server: server.clone(), topic: topic.clone() });
                     }),

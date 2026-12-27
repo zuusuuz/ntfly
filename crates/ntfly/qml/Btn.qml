@@ -73,6 +73,7 @@ T.AbstractButton {
                     required property string modelData
                     required property int index
                     visible: text !== ""
+                    anchors.verticalCenter: parent.verticalCenter
                     text: modelData
                     color: control.ink
                     font.family: index === 1 ? "Noto Color Emoji" : control.font.family

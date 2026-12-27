@@ -301,25 +301,47 @@ Flickable {
                             id: topic
                             required property var modelData
                             property bool sure: false
+                            property bool naming: false
                             function save(change) {
-                                App.ask({ do: "save_topic", server: entry.server.url, topic: Object.assign(
-                                    { name: modelData.name, muted: modelData.muted, min_priority: modelData.min_priority }, change) })
+                                App.changeTopic(entry.server.url, modelData, change)
                             }
                             width: entry.width
                             height: 44
                             Rectangle { width: parent.width; height: 1; color: Theme.card.line }
                             Words {
                                 anchors.verticalCenter: parent.verticalCenter
+                                visible: !topic.naming
                                 width: parent.width - buttons.width - 12
-                                text: topic.modelData.name
+                                text: topic.modelData.display_name ? `${topic.modelData.display_name} (${topic.modelData.name})` : topic.modelData.name
                                 elide: Text.ElideRight
                                 wrapMode: Text.NoWrap
+                            }
+                            Field {
+                                id: friendly
+                                visible: topic.naming
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: parent.width - buttons.width - 12
+                                implicitHeight: 34
+                                placeholderText: topic.modelData.name
+                                Keys.onEscapePressed: topic.naming = false
+                                onAccepted: { topic.save({ display_name: text.trim() }); topic.naming = false }
                             }
                             Row {
                                 id: buttons
                                 anchors.right: parent.right
                                 anchors.verticalCenter: parent.verticalCenter
                                 spacing: 4
+                                Btn {
+                                    plain: true
+                                    pad: 10
+                                    text: topic.naming ? "Save" : "Rename"
+                                    onClicked: {
+                                        if (topic.naming) return friendly.accepted()
+                                        friendly.text = topic.modelData.display_name ?? ""
+                                        topic.naming = true
+                                        friendly.forceActiveFocus()
+                                    }
+                                }
                                 Btn {
                                     readonly property int least: topic.modelData.min_priority
                                     plain: true
@@ -378,7 +400,7 @@ Flickable {
                 name: "Format markdown in popups"
                 Segments {
                     width: parent.width
-                    choices: [{ value: "auto", name: "When marked as markdown" }, { value: "always", name: "Always" }, { value: "never", name: "Never" }]
+                    choices: [{ value: "auto", name: "When marked" }, { value: "always", name: "Always" }, { value: "never", name: "Never" }]
                     value: App.popups.markdown
                     onPicked: (value) => App.ask({ do: "save_popups", popups: Object.assign({}, App.popups, { markdown: value }) })
                 }

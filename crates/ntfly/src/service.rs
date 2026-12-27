@@ -38,6 +38,7 @@ pub enum News {
         topic: String,
         token: String,
     },
+    Quit,
 }
 
 type Tell = Arc<dyn Fn(News) + Send + Sync>;
@@ -82,6 +83,10 @@ struct Window(UnboundedSender<News>);
 impl Window {
     fn show(&self, server: String, topic: String, token: String) {
         let _ = self.0.send(News::Called { server, topic, token });
+    }
+
+    fn quit(&self) {
+        let _ = self.0.send(News::Quit);
     }
 }
 
@@ -161,7 +166,19 @@ async fn run(
     loop {
         tokio::select! {
             Some(change) = owners.next() => {
-                tell(News::Connected(change.args()?.new_owner.is_some(), String::new()));
+                let is_there = change.args()?.new_owner.is_some();
+                tell(News::Connected(is_there, if is_there { "" } else { "It stopped, and is starting again." }.into()));
+                if !is_there {
+                    // Not at once, so that a service that keeps failing does not keep us busy.
+                    let (names, tell) = (names.clone(), tell.clone());
+                    tokio::spawn(async move {
+                        tokio::time::sleep(Duration::from_secs(2)).await;
+                        let name = APP_ID.try_into().expect("a valid name");
+                        if !names.name_has_owner(name).await.unwrap_or(false) {
+                            start_service(tell);
+                        }
+                    });
+                }
             }
             Some(_) = changes.next() => {
                 tell(News::Changed);

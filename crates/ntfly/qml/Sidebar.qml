@@ -114,7 +114,7 @@ Rectangle {
                             required property var modelData
                             readonly property bool icons: Theme.shape.icons !== undefined
                             readonly property bool tiled: Theme.shape.icons === "tile"
-                            text: modelData.name
+                            text: App.label(modelData)
                             open: App.view === "topic" && App.current?.server === group.server.url
                                 && App.current?.topic === modelData.name
                             onClicked: App.open(group.server.url, modelData.name)
@@ -144,7 +144,7 @@ Rectangle {
                                     anchors.leftMargin: topic.icons ? 42 : Theme.shape.mark ? 12 : 8
                                     anchors.rightMargin: 8
                                     height: parent.height
-                                    text: topic.modelData.name
+                                    text: topic.text
                                     font.weight: topic.open || topic.modelData.unread > 0 ? Font.DemiBold : Font.Normal
                                 }
                                 Row {

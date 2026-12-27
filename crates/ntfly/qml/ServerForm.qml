@@ -12,7 +12,8 @@ Column {
     property string caFile: server?.ca_file ?? ""
     property string clientCert: server?.client_cert ?? ""
     property string trust: clientCert !== "" ? "client" : caFile !== "" ? "ca" : "system"
-    readonly property bool openLogin: auth !== "none" && /^http:\/\//.test(address.text.trim())
+    readonly property bool openLogin: auth !== "none"
+        && /^http:\/\/(?!(localhost|127\.0\.0\.1|\[::1\])(:|\/|$))/.test(address.text.trim())
 
     readonly property bool complete: /^https?:\/\/[^\/\s]+/.test(address.text.trim())
         && (auth !== "password" || user.text.trim() !== "") && (auth === "none" || secret.text !== "" || server?.auth === auth)

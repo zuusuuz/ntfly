@@ -68,7 +68,7 @@ impl Popups {
         })
     }
 
-    pub async fn show(&self, server: &str, m: &Message) -> Result<()> {
+    pub async fn show(&self, server: &str, m: &Message, label: &str) -> Result<()> {
         // Asked each time, because the desktop's notification service can be replaced while we run.
         let abilities = self.proxy.get_capabilities().await?;
         let can = |what: &str| abilities.iter().any(|a| a == what);
@@ -81,7 +81,7 @@ impl Popups {
         };
 
         let (icons, tags) = emoji::split(&m.tags);
-        let title = if m.title.is_empty() { &m.topic } else { &m.title };
+        let title = if m.title.is_empty() { label } else { &m.title };
         let mut summary = icons.join(" ");
         if !summary.is_empty() {
             summary.push(' ');
@@ -115,7 +115,7 @@ impl Popups {
             5 => 2,
             _ => 1,
         };
-        let mut hints = hints(&m.topic, urgency);
+        let mut hints = hints(label, urgency);
         if priority <= 2 {
             hints.insert("suppress-sound", true.into());
         } else if priority >= 4 && options.sound && can("sound") {
@@ -139,11 +139,11 @@ impl Popups {
     }
 
     /// One popup for many messages, after a time without connection.
-    pub async fn show_summary(&self, server: &str, topic: &str, count: usize) -> Result<()> {
-        let summary = format!("{count} new messages in {topic}");
+    pub async fn show_summary(&self, server: &str, topic: &str, label: &str, count: usize) -> Result<()> {
+        let summary = format!("{count} new messages in {label}");
         let id = self
             .proxy
-            .notify("Ntfly", 0, "mail-message-new", &summary, "", &["default", "Open"], hints(topic, 1), -1)
+            .notify("Ntfly", 0, "mail-message-new", &summary, "", &["default", "Open"], hints(label, 1), -1)
             .await?;
         let shown = Shown {
             server: server.to_owned(),

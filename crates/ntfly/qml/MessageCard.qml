@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Templates as T
 import io.github.zuusuuz.ntfly
 
 Item {
@@ -117,38 +118,51 @@ Item {
             }
         }
 
-        TextEdit {
-            id: body
+        // Wide code and tables scroll sideways inside the message.
+        Flickable {
+            id: scroll
             visible: item.message.html !== ""
             width: parent.width
             // The last paragraph ends with a space that only belongs between paragraphs.
-            height: implicitHeight - 6
-            text: `<style>
-                p, pre, ul, ol, table, blockquote { margin-top: 0; margin-bottom: 6px }
-                p, li { line-height: 122% }
-                ul, ol { margin-left: -20px }
-                h1, h2, h3, h4, h5, h6 { font-size: 17px; font-weight: 600; margin-top: 0; margin-bottom: 6px }
-                a { color: ${Theme.colors.link} }
-                code { font-family: monospace; background-color: ${Theme.card.line} }
-                pre { background-color: ${Theme.page.bg} }
-                blockquote { color: ${Theme.card.muted}; font-style: italic; margin-left: 12px; margin-right: 0 }
-                td, th { padding: 4px 10px }
-                </style>` + item.message.html.replace(/<pre><code[^>]*>/g, "<pre>").replace(/\n?<\/code><\/pre>/g, "</pre>")
-            textFormat: TextEdit.RichText
-            readOnly: true
-            selectByMouse: true
-            activeFocusOnPress: true
-            color: Theme.card.text
-            selectionColor: Theme.accent
-            selectedTextColor: Theme.colors.onAccent
-            font.family: Theme.font
-            font.pixelSize: Theme.textSize
-            wrapMode: TextEdit.Wrap
-            onLinkActivated: (link) => App.openLink(link)
-            onActiveFocusChanged: if (!activeFocus) deselect()
-            HoverHandler {
-                enabled: body.hoveredLink !== ""
-                cursorShape: Qt.PointingHandCursor
+            height: body.implicitHeight - 6 + (interactive ? 14 : 0)
+            contentWidth: Math.max(width, body.contentWidth)
+            contentHeight: height
+            interactive: body.contentWidth > width + 1
+            flickableDirection: Flickable.HorizontalFlick
+            boundsBehavior: Flickable.StopAtBounds
+            clip: interactive
+            T.ScrollBar.horizontal: ScrollBar { on: Theme.card }
+
+            TextEdit {
+                id: body
+                width: scroll.width
+                text: `<style>
+                    p, pre, ul, ol, table, blockquote { margin-top: 0; margin-bottom: 6px }
+                    p, li { line-height: 122% }
+                    ul, ol { margin-left: -20px }
+                    h1, h2, h3, h4, h5, h6 { font-size: 17px; font-weight: 600; margin-top: 0; margin-bottom: 6px }
+                    a { color: ${Theme.colors.link} }
+                    code { font-family: monospace; background-color: ${Theme.card.line} }
+                    pre { background-color: ${Theme.page.bg} }
+                    blockquote { color: ${Theme.card.muted}; font-style: italic; margin-left: 12px; margin-right: 0 }
+                    td, th { padding: 4px 10px }
+                    </style>` + item.message.html.replace(/<pre><code[^>]*>/g, "<pre>").replace(/\n?<\/code><\/pre>/g, "</pre>")
+                textFormat: TextEdit.RichText
+                readOnly: true
+                selectByMouse: true
+                activeFocusOnPress: true
+                color: Theme.card.text
+                selectionColor: Theme.accent
+                selectedTextColor: Theme.colors.onAccent
+                font.family: Theme.font
+                font.pixelSize: Theme.textSize
+                wrapMode: TextEdit.Wrap
+                onLinkActivated: (link) => App.openLink(link)
+                onActiveFocusChanged: if (!activeFocus) deselect()
+                HoverHandler {
+                    enabled: body.hoveredLink !== ""
+                    cursorShape: Qt.PointingHandCursor
+                }
             }
         }
 

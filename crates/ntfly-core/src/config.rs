@@ -53,11 +53,20 @@ pub enum Auth {
 #[serde(deny_unknown_fields)]
 pub struct Topic {
     pub name: String,
+    /// What to call it in the window and in popups. Empty means its name.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub display_name: String,
     #[serde(default)]
     pub muted: bool,
     /// Messages below this priority are kept but show no popup.
     #[serde(default = "lowest")]
     pub min_priority: u8,
+}
+
+impl Topic {
+    pub fn label(&self) -> &str {
+        if self.display_name.is_empty() { &self.name } else { &self.display_name }
+    }
 }
 
 fn lowest() -> u8 {

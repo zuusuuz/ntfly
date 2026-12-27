@@ -7,12 +7,14 @@ T.ScrollBar {
     property var on: Theme.page
 
     implicitWidth: 10
+    implicitHeight: 10
     padding: 2
     policy: size < 1 ? T.ScrollBar.AlwaysOn : T.ScrollBar.AlwaysOff
     visible: policy === T.ScrollBar.AlwaysOn
     minimumSize: 0.06
     contentItem: Rectangle {
         implicitWidth: 6
+        implicitHeight: 6
         radius: 3
         color: bar.pressed || bar.hovered ? bar.on.muted : bar.on.line
     }

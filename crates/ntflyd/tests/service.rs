@@ -265,7 +265,9 @@ async fn shows_updates_and_survives_a_restart() {
 
     // Subscribing to a topic brings its messages. Leaving it removes them.
     setup.publish(json!({"topic": "later", "message": "already there"})).await;
-    ask(json!({"do": "save_topic", "server": setup.url, "topic": {"name": "later"}})).await.unwrap();
+    ask(json!({"do": "save_topic", "server": setup.url, "topic": {"name": "later", "display_name": "Later on"}}))
+        .await
+        .unwrap();
     wait_for("the new topic", async || list("later", "").await.get(0).cloned()).await;
     assert!(ask(json!({"do": "save_topic", "server": setup.url, "topic": {"name": "a/b"}})).await.is_err());
     let config = fs::read_to_string(setup.dir.join("ntfly/config.toml")).unwrap();

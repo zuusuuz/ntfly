@@ -2,7 +2,7 @@
 
 A native [ntfy](https://ntfy.sh) client for Linux: small, quick, and at home in the system tray. Not Electron.
 
-**Status:** early. The background service works. The window, more ntfy features and packages come next.
+**Status:** early. The background service and the window work. More ntfy features and packages come next.
 
 ## What works now
 
@@ -12,21 +12,33 @@ A native [ntfy](https://ntfy.sh) client for Linux: small, quick, and at home in 
 - Fetches messages missed while offline, and sums them up when there are many
 - Tray icon with unread counts, "mark as read" and a one-hour pause
 - Password, access token, private certificate authority and client certificate support
-- Local history
+- Local history, with search
+- A window to read, send (title, tags, priority, schedule, file, with markdown shown as you type) and change settings
+- Friendly names for topics
+- Six themes, light and dark, with colours you can change. It follows the desktop's look unless you pick one.
 
 ## Build and run
 
-You need Rust 1.89 or newer and a C compiler.
+You need Rust 1.89 or newer, a C++ compiler, and Qt 6.4 or newer with Qt Quick:
+
+| Distribution | Packages |
+| --- | --- |
+| Arch | `qt6-base qt6-declarative qt6-svg noto-fonts-emoji` |
+| Fedora | `qt6-qtbase-devel qt6-qtdeclarative-devel qt6-qtsvg google-noto-color-emoji-fonts` |
+| Debian, Ubuntu | `qt6-base-dev qt6-declarative-dev qt6-svg-dev qml6-module-qtquick qml6-module-qtquick-window qml6-module-qtquick-layouts qml6-module-qtquick-templates qml6-module-qtquick-dialogs qml6-module-qtquick-controls fonts-noto-color-emoji` |
+
+Only the Ubuntu 24.04 list has been tried so far.
 
 ```sh
 cargo build --release
-mkdir -p ~/.config/ntfly
-cp config.example.toml ~/.config/ntfly/config.toml   # then edit it
-./target/release/ntflyd check
-./target/release/ntflyd
+./target/release/ntfly
 ```
 
-For a server with a login, set `auth` in the configuration file, then run `ntflyd login https://ntfy.example.com`.
+The window starts the background service, which stays in the tray after the window closes. Keep both programs in the same folder.
+
+To use the service without the window, build it alone with `cargo build --release -p ntflyd`. That needs no Qt. Copy `config.example.toml` to `~/.config/ntfly/config.toml`, edit it, then run `./target/release/ntflyd check` and `./target/release/ntflyd`. For a server with a login, set `auth` in the file and run `ntflyd login https://ntfy.example.com`.
+
+Changing something in the window rewrites `config.toml`, without any comments you put in it.
 
 If ntfy is behind a proxy, turn on the proxy's WebSocket support (in Nginx Proxy Manager: "Websockets Support" on the proxy host). Without it, many proxies hold messages back.
 
@@ -41,6 +53,7 @@ If ntfy is behind a proxy, turn on the proxy's WebSocket support (in Nginx Proxy
 
 - `crates/ntfly-core`: messages, markdown, configuration and history. No desktop code.
 - `crates/ntflyd`: the background service. It does not use Qt.
+- `crates/ntfly`: the window, in Rust and QML. It talks to the service over the session bus, and all its memory is freed when it closes. The themes are in `qml/themes.js`.
 
 ## Tests
 

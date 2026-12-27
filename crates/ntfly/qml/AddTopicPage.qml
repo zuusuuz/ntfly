@@ -22,7 +22,7 @@ Flickable {
         busy = true
         problem = ""
         const topic = name.text.trim()
-        const finish = (url) => App.ask({ do: "save_topic", server: url, topic: { name: topic } }, (ok, why) => {
+        const finish = (url) => App.ask({ do: "save_topic", server: url, topic: { name: topic, display_name: label.text.trim() } }, (ok, why) => {
             busy = false
             if (ok) App.open(url, topic)
             else problem = why
@@ -72,6 +72,16 @@ Flickable {
                         maximumLength: 64
                         onAccepted: page.add()
                         Component.onCompleted: forceActiveFocus()
+                    }
+                }
+                Labelled {
+                    width: parent.width
+                    name: "Friendly name"
+                    Field {
+                        id: label
+                        width: parent.width
+                        placeholderText: name.text.trim() === "" ? "Optional" : name.text.trim()
+                        onAccepted: page.add()
                     }
                 }
                 Labelled {
