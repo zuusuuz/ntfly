@@ -125,17 +125,13 @@ pub async fn run(config_path: PathBuf, history: &Path) -> Result<()> {
                         }
                         Some(Command::MarkRead { server, topic }) => app.log(app.mark_read(&server, &topic).await),
                         Some(Command::TogglePause) => app.clone().toggle_pause().await,
-                        Some(Command::Quit) => {
-                            // An unresponsive window must not keep the service from ending.
-                            let _ = tokio::time::timeout(Duration::from_secs(2), bus::close_window(&app.bus)).await;
-                            break;
-                        }
+                        Some(Command::Quit) => break app.close_window().await,
                         // The tray could not start, so no command will ever come.
                         None => std::future::pending().await,
                     },
                     Some((request, answer)) = asked.recv() => {
                         if matches!(request, Request::Quit) {
-                            break;
+                            break app.close_window().await;
                         }
                         let app = app.clone();
                         // On its own, so that sending a large file holds nothing up.
@@ -244,6 +240,12 @@ impl App {
         self.update_connections();
         self.refresh().await;
         Ok("null".into())
+    }
+
+    /// Quitting means all of Ntfly. A window that stays open would start the service again.
+    async fn close_window(&self) {
+        // One that does not respond must not keep the service from ending.
+        let _ = tokio::time::timeout(Duration::from_secs(2), bus::close_window(&self.bus)).await;
     }
 
     fn state(&self) -> State {

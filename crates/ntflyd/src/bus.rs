@@ -36,7 +36,6 @@ pub async fn window_is_open(bus: &Connection) -> bool {
     proxy.name_has_owner(WINDOW_NAME.try_into().expect("a valid name")).await.unwrap_or(false)
 }
 
-/// Quitting from the tray means all of Ntfly.
 pub async fn close_window(bus: &Connection) {
     if window_is_open(bus).await {
         let _ = bus.call_method(Some(WINDOW_NAME), WINDOW_PATH, Some(WINDOW_NAME), "Quit", &()).await;
