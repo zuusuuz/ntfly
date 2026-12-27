@@ -35,5 +35,6 @@ fn main() -> ExitCode {
         return ExitCode::FAILURE;
     }
     let code = app.as_mut().map_or(1, |app| app.exec());
+    service::finish();
     ExitCode::from(code.clamp(0, 255) as u8)
 }

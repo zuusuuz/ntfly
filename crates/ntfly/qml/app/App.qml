@@ -34,7 +34,9 @@ QtObject {
         const server = current ? servers.find((s) => s.server.url === current.server) : undefined
         return server?.topics.find((t) => t.name === current.topic) ?? null
     }
-    readonly property string currentLabel: currentTopic ? label(currentTopic) : ""
+    /// The view of all topics together is a place without a topic.
+    readonly property bool all: current !== null && current.topic === ""
+    readonly property string currentLabel: all ? "All notifications" : currentTopic ? label(currentTopic) : ""
     property string search: ""
     property bool windowActive: false
     readonly property ListModel messages: ListModel {}
@@ -42,6 +44,13 @@ QtObject {
     property bool mayHaveOlder: false
     /// Whether the messages of the current topic have arrived.
     property bool loaded: false
+
+    /// What the user deleted, for as long as it can be undone: { server, topic, sequence, until }.
+    property var removed: null
+    readonly property Timer removal: Timer {
+        interval: 7000
+        onTriggered: app.finishRemoval()
+    }
 
     signal raised()
     /// The list should show its newest message.
@@ -95,14 +104,15 @@ QtObject {
             servers = state.servers
             popups = state.popups
             ready = true
-            if (!currentTopic) openAny()
+            if (!currentTopic && !all) openAny()
             loadMessages()
         })
     }
     function openAny() {
-        const all = [].concat(...servers.map((s) => s.topics.map((t) => ({ server: s.server.url, topic: t.name }))))
-        const last = all.find((t) => t.server === prefs.last?.server && t.topic === prefs.last?.topic)
-        const next = last ?? all[0]
+        const places = [].concat(...servers.map((s) => s.topics.map((t) => ({ server: s.server.url, topic: t.name }))))
+        const last = places.find((t) => t.server === prefs.last?.server && t.topic === prefs.last?.topic)
+        const together = prefs.last?.topic === "" && places.length > 1
+        const next = together ? prefs.last : last ?? places[0]
         if (next) {
             const stay = view
             open(next.server, next.topic)
@@ -127,7 +137,7 @@ QtObject {
     }
     /// The service shows no popups for the topic on screen, and marks it as read.
     function tellViewing() {
-        const visible = windowActive && view === "topic" && current
+        const visible = windowActive && view === "topic" && current && !all
         ask({ do: "viewing", at: visible ? [current.server, current.topic] : null })
     }
 
@@ -150,21 +160,48 @@ QtObject {
         limit += 100
         loadMessages()
     }
+    /// Which message it is, among all topics.
+    function keyOf(m) {
+        return `${m.server} ${m.topic} ${m.sequence}`
+    }
+    /// Deletes a message, or all that the topic has now.
+    function remove(server, topic, sequence) {
+        finishRemoval()
+        const until = messages.count > 0 ? JSON.parse(messages.get(0).json).time : 0
+        removed = { server: server, topic: topic, sequence: sequence, until: sequence === null ? until : null }
+        removal.restart()
+        loadMessages()
+    }
+    function undoRemoval() {
+        removal.stop()
+        removed = null
+        loadMessages()
+    }
+    function finishRemoval() {
+        removal.stop()
+        if (removed) ask(Object.assign({ do: "delete" }, removed), () => { removed = null })
+    }
+    function isRemoved(m) {
+        return removed !== null && m.server === removed.server && m.topic === removed.topic
+            && (removed.sequence === null ? m.time <= removed.until : m.sequence === removed.sequence)
+    }
+
     /// Changes only what differs, so that the list neither jumps nor flickers.
-    function showMessages(list) {
-        const wanted = new Set(list.map((m) => m.sequence))
+    function showMessages(everything) {
+        const list = everything.filter((m) => !isRemoved(m))
+        const wanted = new Set(list.map(keyOf))
         for (let i = messages.count - 1; i >= 0; i--) {
-            if (!wanted.has(messages.get(i).sequence)) messages.remove(i)
+            if (!wanted.has(messages.get(i).key)) messages.remove(i)
         }
         list.forEach((m, i) => {
-            const json = JSON.stringify(m)
+            const json = JSON.stringify(m), key = keyOf(m)
             for (let at = i; at < messages.count; at++) {
-                if (messages.get(at).sequence !== m.sequence) continue
+                if (messages.get(at).key !== key) continue
                 if (at !== i) messages.move(at, i, 1)
                 if (messages.get(i).json !== json) messages.setProperty(i, "json", json)
                 return
             }
-            messages.insert(i, { sequence: m.sequence, json: json })
+            messages.insert(i, { key: key, json: json })
         })
     }
 

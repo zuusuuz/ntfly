@@ -3,6 +3,7 @@
 
 mod app;
 mod bus;
+mod images;
 mod popup;
 mod server;
 mod tray;
@@ -48,7 +49,7 @@ async fn run() -> Result<()> {
     let args: Vec<String> = env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     match args[..] {
-        [] => app::run(config_path()?, &data_dir()?.join("history.db")).await,
+        [] => app::run(config_path()?, &data_dir()?).await,
         ["check"] => {
             let config = load_config()?;
             let topics: usize = config.servers.iter().map(|s| s.topics.len()).sum();

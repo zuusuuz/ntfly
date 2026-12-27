@@ -13,6 +13,7 @@ pub struct Store {
 
 /// A message from the history.
 pub struct Stored {
+    pub server: String,
     pub message: Message,
     pub unread: bool,
     /// It was sent from here.
@@ -148,23 +149,47 @@ impl Store {
         Ok(())
     }
 
-    /// The newest messages of a topic whose title or text contains `search`, newest first.
+    /// The newest messages whose title or text contains `search`, newest first.
+    /// They are from one topic, or from all of them if `topic` is empty.
     pub fn recent(&self, server: &str, topic: &str, search: &str, limit: u32) -> Result<Vec<Stored>> {
-        let mut query = self.db.prepare_cached(
+        let place = if topic.is_empty() { "?1 IS NOT NULL AND ?2 = ''" } else { "server = ?1 AND topic = ?2" };
+        let mut query = self.db.prepare_cached(&format!(
             "SELECT json, unread, EXISTS (
                  SELECT 1 FROM sent s WHERE s.server = m.server AND s.topic = m.topic AND s.sequence = m.sequence
-             ) FROM message m
-             WHERE server = ?1 AND topic = ?2 AND (?3 = '' OR
+             ), server FROM message m
+             WHERE {place} AND (?3 = '' OR
                  instr(lower(coalesce(json ->> 'title', '') || char(10) || coalesce(json ->> 'message', '')), lower(?3)))
              ORDER BY time DESC, arrival DESC LIMIT ?4",
-        )?;
-        let rows = query
-            .query_map(params![server, topic, search, limit], |r| Ok((r.get::<_, String>(0)?, r.get(1)?, r.get(2)?)))?;
+        ))?;
+        let rows = query.query_map(params![server, topic, search, limit], |r| {
+            Ok((r.get::<_, String>(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+        })?;
         rows.map(|row| {
-            let (json, unread, sent) = row?;
-            Ok(Stored { message: serde_json::from_str(&json)?, unread, sent })
+            let (json, unread, sent, server) = row?;
+            Ok(Stored { server, message: serde_json::from_str(&json)?, unread, sent })
         })
         .collect()
+    }
+
+    /// The addresses of the files that came with a message, or with all of a topic's messages up to a time.
+    pub fn files(&self, server: &str, topic: &str, sequence: Option<&str>, until: Option<i64>) -> Result<Vec<String>> {
+        let mut query = self.db.prepare(
+            "SELECT json ->> '$.attachment.url' AS url FROM message
+             WHERE server = ?1 AND topic = ?2 AND (?3 IS NULL OR sequence = ?3)
+                 AND (?4 IS NULL OR time <= ?4) AND url IS NOT NULL",
+        )?;
+        let rows = query.query_map(params![server, topic, sequence, until], |r| r.get(0))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// Removes a message, or all of a topic's messages up to a time. They stay away when the server sends them again.
+    pub fn delete(&self, server: &str, topic: &str, sequence: Option<&str>, until: Option<i64>) -> Result<()> {
+        self.db.execute(
+            "DELETE FROM message WHERE server = ?1 AND topic = ?2 AND (?3 IS NULL OR sequence = ?3)
+                 AND (?4 IS NULL OR time <= ?4)",
+            params![server, topic, sequence, until],
+        )?;
+        Ok(())
     }
 
     pub fn find(&self, server: &str, topic: &str, sequence: &str) -> Result<Option<Message>> {
@@ -280,6 +305,26 @@ mod tests {
         assert_eq!((found(&s, ""), s.cursor(S, "t").unwrap()), (0, None));
         // Subscribing again brings the messages back.
         assert_eq!(s.apply(S, &msg("Disk full", 1, "message", None), true).unwrap(), Change::New);
+    }
+
+    #[test]
+    fn deletes_and_lists_everything() {
+        let mut s = Store::in_memory().unwrap();
+        for (server, id) in [(S, "a"), ("https://other", "b"), (S, "c")] {
+            s.apply(server, &msg(id, 1, "message", None), true).unwrap();
+        }
+        let all = |s: &Store| -> Vec<String> {
+            s.recent("", "", "", 9).unwrap().into_iter().map(|m| format!("{} {}", m.server, m.message.id)).collect()
+        };
+        assert_eq!(all(&s), ["https://s c", "https://other b", "https://s a"]);
+        s.delete(S, "t", Some("a"), None).unwrap();
+        assert_eq!(all(&s), ["https://s c", "https://other b"]);
+        // It does not come back when the server repeats it.
+        assert_eq!(s.apply(S, &msg("a", 1, "message", None), true).unwrap(), Change::Nothing);
+        s.delete(S, "t", None, Some(0)).unwrap();
+        assert_eq!(all(&s).len(), 2);
+        s.delete(S, "t", None, Some(1)).unwrap();
+        assert_eq!(all(&s), ["https://other b"]);
     }
 
     #[test]

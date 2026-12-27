@@ -27,9 +27,11 @@ pub const WINDOW_PATH: &str = "/io/github/zuusuuz/Ntfly/Window";
 pub enum Request {
     /// Answers with [`State`].
     State,
-    /// Answers with a list of [`MessageView`], newest first.
+    /// Answers with a list of [`MessageView`], newest first. Without a topic, of all topics.
     Messages {
+        #[serde(default)]
         server: String,
+        #[serde(default)]
         topic: String,
         #[serde(default)]
         search: String,
@@ -37,9 +39,29 @@ pub enum Request {
     },
     /// Answers with the time the server will deliver the message at.
     Publish(Publish),
+    /// Without a topic, all of them.
     MarkRead {
+        #[serde(default)]
+        server: String,
+        #[serde(default)]
+        topic: String,
+    },
+    /// Removes a message from the history, or all of a topic's messages up to a time.
+    /// The server keeps them.
+    Delete {
         server: String,
         topic: String,
+        sequence: Option<String>,
+        until: Option<i64>,
+    },
+    /// Answers with the path of a local copy of the image that came with a message.
+    Image {
+        server: String,
+        topic: String,
+        sequence: String,
+        /// Fetch it even if it is not on the ntfy server.
+        #[serde(default)]
+        anywhere: bool,
     },
     /// Presses an `http` button of a message.
     Act {
@@ -114,6 +136,8 @@ pub struct TopicState {
 /// A message, ready to be shown.
 #[derive(Debug, Serialize)]
 pub struct MessageView {
+    pub server: String,
+    pub topic: String,
     pub sequence: String,
     pub time: i64,
     /// The icons of the message's tags.
@@ -136,6 +160,10 @@ pub struct FileView {
     pub size: Option<u64>,
     pub expires: Option<i64>,
     pub url: Option<String>,
+    /// The format, if it can be shown as a picture.
+    pub image: Option<&'static str>,
+    /// The ntfy server keeps it, so that showing it tells nobody else.
+    pub on_server: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -150,26 +178,33 @@ pub struct ActionView {
 }
 
 impl From<Stored> for MessageView {
-    fn from(Stored { message: m, unread, sent }: Stored) -> Self {
+    fn from(Stored { server, message: m, unread, sent }: Stored) -> Self {
         let (icons, tags) = emoji::split(&m.tags);
+        // What ntfy writes when a file came without a message. The file itself says as much.
+        let only_names_file =
+            m.attachment.as_ref().is_some_and(|a| m.message == format!("You received a file: {}", a.name));
         Self {
             icons: icons.join(" "),
             tags: tags.into_iter().map(str::to_owned).collect(),
             priority: m.priority(),
-            html: render::page(&m.message, m.is_markdown()),
+            html: if only_names_file { String::new() } else { render::page(&m.message, m.is_markdown()) },
             sent,
             unread,
             sequence: m.sequence().to_owned(),
             time: m.time,
             title: m.title,
+            topic: m.topic,
             click: m.click.filter(|url| is_safe_link(url)),
             file: m.attachment.map(|a| FileView {
+                image: a.image_kind(),
+                on_server: a.on_server(&server).is_some(),
                 name: a.name,
                 size: a.size,
                 expires: a.expires,
                 url: Some(a.url).filter(|url| is_safe_link(url)),
             }),
             actions: m.actions.into_iter().enumerate().filter_map(|(i, a)| action_view(i, a)).collect(),
+            server,
         }
     }
 }

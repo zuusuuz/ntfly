@@ -28,6 +28,7 @@ use tokio::{
 
 use crate::{
     bus::{self, Api},
+    images::Images,
     popup::{Popups, Shown},
     server,
     tray::{Command, TopicLine, Tray},
@@ -58,6 +59,7 @@ pub struct App {
     config_path: PathBuf,
     store: RefCell<Store>,
     popups: Popups,
+    images: Images,
     tray: Option<ksni::Handle<Tray>>,
     /// The running connections by server address, with the settings they were made with.
     connections: RefCell<HashMap<String, (Server, AbortHandle)>>,
@@ -71,7 +73,7 @@ pub struct App {
     pub resumed: Notify,
 }
 
-pub async fn run(config_path: PathBuf, history: &Path) -> Result<()> {
+pub async fn run(config_path: PathBuf, data: &Path) -> Result<()> {
     let config = Config::load(&config_path)?;
     let bus = zbus::Connection::session().await.context("no desktop session was found")?;
     let (requests, mut asked) = mpsc::unbounded_channel();
@@ -84,7 +86,8 @@ pub async fn run(config_path: PathBuf, history: &Path) -> Result<()> {
         Err(e) => return Err(e.into()),
     }
 
-    let store = Store::open(history).with_context(|| format!("cannot open {}", history.display()))?;
+    let history = data.join("history.db");
+    let store = Store::open(&history).with_context(|| format!("cannot open {}", history.display()))?;
     let (commands, mut inbox) = mpsc::unbounded_channel();
     let tray = Tray { commands, topics: Vec::new(), problems: Vec::new(), paused: false };
     let tray = match tray.assume_sni_available(true).spawn().await {
@@ -96,6 +99,7 @@ pub async fn run(config_path: PathBuf, history: &Path) -> Result<()> {
     };
     let app = Rc::new(App {
         popups: Popups::new(&bus, config.popups.clone()).await?,
+        images: Images::new(data.join("images")),
         bus,
         config: RefCell::new(config),
         config_path,
@@ -179,7 +183,28 @@ impl App {
                 return Ok(serde_json::to_string(&views)?);
             }
             Request::Publish(p) => return Ok(self.publish(p).await?.to_string()),
-            Request::MarkRead { server, topic } => self.mark_read(&server, &topic).await?,
+            Request::MarkRead { server, topic } if !topic.is_empty() => self.mark_read(&server, &topic).await?,
+            Request::MarkRead { .. } => {
+                let servers = self.config.borrow().servers.clone();
+                for (server, topic) in servers.iter().flat_map(|s| s.topics.iter().map(move |t| (s, t))) {
+                    self.mark_read(&server.url, &topic.name).await?;
+                }
+            }
+            Request::Delete { server, topic, sequence, until } => {
+                let sequence = sequence.as_deref();
+                self.images.forget(&server, &self.store.borrow().files(&server, &topic, sequence, until)?);
+                self.store.borrow().delete(&server, &topic, sequence, until)?;
+                match sequence {
+                    Some(sequence) => self.popups.close(&server, &topic, sequence).await,
+                    None => self.popups.close_topic(&server, &topic).await,
+                }
+            }
+            Request::Image { server, topic, sequence, anywhere } => {
+                let message = self.store.borrow().find(&server, &topic, &sequence)?.context("the message is gone")?;
+                let file = message.attachment.context("the message has no file")?;
+                let path = self.images.get(&self.server(&server)?, &file, anywhere).await?;
+                return Ok(serde_json::to_string(&path)?);
+            }
             Request::Act { server, topic, sequence, index } => {
                 let message = self.store.borrow().find(&server, &topic, &sequence)?.context("the message is gone")?;
                 let action = message.actions.get(index).filter(|a| a.action == "http").context("no such button")?;
@@ -311,6 +336,7 @@ impl App {
 
     async fn forget(&self, server: &str, topic: &str) -> Result<()> {
         self.popups.close_topic(server, topic).await;
+        self.images.forget(server, &self.store.borrow().files(server, topic, None, None)?);
         self.store.borrow_mut().forget_topic(server, topic)
     }
 
@@ -372,12 +398,15 @@ impl App {
     }
 
     /// Stores a message. Returns whether it should be shown.
-    async fn record(&self, server: &str, m: &Message, first_fetch: bool) -> Result<bool> {
+    async fn record(self: &Rc<Self>, server: &str, m: &Message, first_fetch: bool) -> Result<bool> {
         // A server must not be able to write into topics that were never subscribed to.
         let Some(topic) = self.topic(server, &m.topic) else {
             return Ok(false);
         };
         let quiet = first_fetch || self.is_own(server, m)? || self.is_on_screen(server, &m.topic).await;
+        if m.event == Event::MessageDelete {
+            self.images.forget(server, &self.store.borrow().files(server, &m.topic, Some(m.sequence()), None)?);
+        }
         let change = self.store.borrow_mut().apply(server, m, !quiet)?;
         match change {
             Change::Nothing => Ok(false),
@@ -386,13 +415,27 @@ impl App {
                 Ok(false)
             }
             Change::New | Change::Updated => {
+                if !first_fetch {
+                    self.keep_image(server, m);
+                }
                 Ok(!quiet && !topic.muted && m.priority() >= topic.min_priority && !self.is_paused())
             }
         }
     }
 
+    /// Servers delete attachments after a while, so an image is fetched as soon as it is known.
+    fn keep_image(self: &Rc<Self>, server: &str, m: &Message) {
+        let Some(file) = m.attachment.clone().filter(|file| file.image_kind().is_some()) else { return };
+        let Ok(server) = self.server(server) else { return };
+        if file.on_server(&server.url).is_some() {
+            let app = self.clone();
+            // Without it, the window tries again and shows the reason.
+            spawn_local(async move { app.images.get(&server, &file, false).await.ok() });
+        }
+    }
+
     /// Handles a live message.
-    pub async fn receive(&self, server: &str, m: &Message) -> Result<()> {
+    pub async fn receive(self: &Rc<Self>, server: &str, m: &Message) -> Result<()> {
         if !matches!(m.event, Event::Message | Event::MessageClear | Event::MessageDelete) {
             return Ok(());
         }
@@ -405,7 +448,13 @@ impl App {
     }
 
     /// Handles what arrived while disconnected. The first fetch of a new topic only fills the history.
-    pub async fn receive_missed(&self, server: &str, topic: &str, all: &[Message], first_fetch: bool) -> Result<()> {
+    pub async fn receive_missed(
+        self: &Rc<Self>,
+        server: &str,
+        topic: &str,
+        all: &[Message],
+        first_fetch: bool,
+    ) -> Result<()> {
         let mut show: Vec<&Message> = Vec::new();
         for m in all.iter().filter(|m| m.topic == topic) {
             // Only the last state of a sequence matters.
@@ -479,7 +528,9 @@ impl App {
     async fn prune_daily(self: Rc<Self>) {
         loop {
             let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
-            self.log(self.store.borrow().prune(now, self.config.borrow().history.days));
+            let days = self.config.borrow().history.days;
+            self.log(self.store.borrow().prune(now, days));
+            self.images.prune(days);
             tokio::time::sleep(Duration::from_secs(24 * 60 * 60)).await;
         }
     }

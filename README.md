@@ -14,7 +14,9 @@ A native [ntfy](https://ntfy.sh) client for Linux: small, quick, and at home in 
 - Password, access token, private certificate authority and client certificate support
 - Local history, with search
 - A window to read, send (title, tags, priority, schedule, file, with markdown shown as you type) and change settings
-- Friendly names for topics
+- Friendly names for topics, and a view of all topics together
+- Images and GIFs shown inside messages, and kept after the server has deleted them
+- Deleting messages, with undo
 - Six themes, light and dark, with colours you can change. It follows the desktop's look unless you pick one.
 
 ## Build and run
@@ -48,6 +50,7 @@ If ntfy is behind a proxy, turn on the proxy's WebSocket support (in Nginx Proxy
 - Messages cannot open anything but `http`, `https` and `mailto` links, and HTML in them is shown as text.
 - The request of an `http` button never carries a server's login or client certificate.
 - Redirects from an ntfy server are refused.
+- Images load by themselves only from the ntfy server. For others there is a button, because loading them tells their server that you read the message. Only PNG, JPEG, GIF and WebP files up to 10 MB are accepted.
 
 ## Layout
 

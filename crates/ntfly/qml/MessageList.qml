@@ -12,7 +12,10 @@ Item {
         id: list
         // Few messages start at the top. More of them fill the area and stay at the newest.
         width: parent.width
-        height: Math.min(parent.height, Math.max(parent.height / 3, contentHeight))
+        height: Math.min(parent.height, Math.max(112, wanted))
+        // Set a moment later, because the height decides in turn which messages are made.
+        property real wanted: 0
+        function fit() { wanted = contentHeight }
         clip: true
         verticalLayoutDirection: ListView.BottomToTop
         boundsBehavior: Flickable.StopAtBounds
@@ -26,7 +29,10 @@ Item {
         property bool atNewest: true
         onMovementEnded: atNewest = atYEnd
         onAtYBeginningChanged: if (atYBeginning && count > 0 && !atYEnd) App.loadOlder()
-        onContentHeightChanged: if (atNewest) Qt.callLater(positionViewAtBeginning)
+        onContentHeightChanged: {
+            Qt.callLater(fit)
+            if (atNewest) Qt.callLater(positionViewAtBeginning)
+        }
         onHeightChanged: if (atNewest) Qt.callLater(positionViewAtBeginning)
 
         delegate: MessageCard {
@@ -35,6 +41,8 @@ Item {
             x: Math.max(area.side, (list.width - width) / 2)
             width: Math.min(820, list.width - 2 * area.side)
             message: JSON.parse(json)
+            readonly property bool isOnScreen: y + height > list.contentY && y < list.contentY + list.height
+            playing: isOnScreen && App.windowActive
             first: index === list.count - 1
             last: index === 0
         }
@@ -59,8 +67,50 @@ Item {
         }
     }
 
-    Btn {
+    Rectangle {
+        id: undo
         anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: 10 }
+        visible: App.removal.running
+        z: 1
+        width: undoText.width + undoButton.width + 24
+        height: 44
+        radius: Math.min(Theme.shape.rb, 22)
+        color: Theme.page.text
+        Text {
+            id: undoText
+            x: 18
+            anchors.verticalCenter: parent.verticalCenter
+            text: App.removed?.sequence === null ? "All messages deleted" : "Message deleted"
+            color: Theme.page.bg
+            font.family: Theme.font
+            font.pixelSize: Theme.textSize
+            Accessible.role: Accessible.AlertMessage
+        }
+        T.AbstractButton {
+            id: undoButton
+            anchors { right: parent.right; rightMargin: 6 }
+            width: undoLabel.implicitWidth + 28
+            height: parent.height
+            hoverEnabled: true
+            focusPolicy: Qt.TabFocus
+            Accessible.name: "Undo"
+            onClicked: App.undoRemoval()
+            contentItem: Text {
+                id: undoLabel
+                text: "Undo"
+                color: Theme.page.bg
+                font.family: Theme.font
+                font.pixelSize: Theme.textSize
+                font.weight: Font.Bold
+                font.underline: undoButton.hovered || undoButton.visualFocus
+                horizontalAlignment: Text.AlignHCenter
+                verticalAlignment: Text.AlignVCenter
+            }
+        }
+    }
+
+    Btn {
+        anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: undo.visible ? 64 : 10 }
         visible: !list.atNewest && !list.atYEnd
         text: "Newest"
         on: Theme.page

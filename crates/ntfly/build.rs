@@ -5,6 +5,7 @@ fn main() {
     let singletons = ["app/App", "theme/Theme"].map(|name| QmlFile::from(format!("qml/{name}.qml")).singleton(true));
     let files = [
         "AddTopicPage",
+        "Attachment",
         "Btn",
         "Card",
         "Field",

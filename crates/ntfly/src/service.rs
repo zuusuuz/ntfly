@@ -24,6 +24,7 @@ use zbus::{Connection, OwnedVariant, Variant, fdo, interface, proxy};
 pub enum Ask {
     Request(i32, String),
     StoreLogin(i32, String, String),
+    Finish(std::sync::mpsc::Sender<()>),
 }
 
 pub enum News {
@@ -127,6 +128,13 @@ pub fn ask(ask: Ask) {
     }
 }
 
+/// Waits until everything that was asked for has been answered, but not for long.
+pub fn finish() {
+    let (done, wait) = std::sync::mpsc::channel();
+    ask(Ask::Finish(done));
+    let _ = wait.recv_timeout(Duration::from_secs(3));
+}
+
 /// Whether the window has loaded far enough to call [`start`].
 pub fn is_started() -> bool {
     PREPARED.lock().unwrap().is_none()
@@ -163,8 +171,10 @@ async fn run(
     } else {
         start_service(tell.clone());
     }
+    let mut pending = tokio::task::JoinSet::new();
     loop {
         tokio::select! {
+            Some(_) = pending.join_next() => {}
             Some(change) = owners.next() => {
                 let is_there = change.args()?.new_owner.is_some();
                 tell(News::Connected(is_there, if is_there { "" } else { "It stopped, and is starting again." }.into()));
@@ -191,10 +201,14 @@ async fn run(
             Some(ask) = asks.recv() => match ask {
                 Ask::Request(id, json) => {
                     let (service, tell) = (service.clone(), tell.clone());
-                    tokio::spawn(async move {
+                    pending.spawn(async move {
+                        // Only the explanation, without the bus's name for the error.
                         let reply = service.call(&json).await.map_err(|e| match e {
-                            // Only the explanation, without the bus's name for the error.
                             zbus::Error::MethodError(_, Some(why), _) => why,
+                            zbus::Error::FDO(e) => match *e {
+                                fdo::Error::Failed(why) => why,
+                                e => e.to_string(),
+                            },
                             e => e.to_string(),
                         });
                         tell(News::Reply(id, reply));
@@ -202,10 +216,14 @@ async fn run(
                 }
                 Ask::StoreLogin(id, server, secret) => {
                     let tell = tell.clone();
-                    tokio::spawn(async move {
+                    pending.spawn(async move {
                         let done = keyring::store(&server, &secret).await;
                         tell(News::Reply(id, done.map(|()| "null".into()).map_err(|e| format!("{e:#}"))));
                     });
+                }
+                Ask::Finish(done) => {
+                    while pending.join_next().await.is_some() {}
+                    let _ = done.send(());
                 }
             },
             else => return Ok(()),

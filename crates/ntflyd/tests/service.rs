@@ -91,6 +91,8 @@ impl Setup {
             .args(["serve", "--listen-http", self.url.strip_prefix("http://").unwrap(), "--base-url", &self.url])
             .arg("--cache-file")
             .arg(self.dir.join("cache.db"))
+            .arg("--attachment-cache-dir")
+            .arg(self.dir.join("attachments"))
             .stderr(Stdio::null())
             .spawn()
             .unwrap();
@@ -279,6 +281,49 @@ async fn shows_updates_and_survives_a_restart() {
     })
     .await;
     assert_eq!(setup.popup_count(), base);
+
+    // A picture is kept here, and only if it really is one. A picture elsewhere waits for the user.
+    let image = async |sequence: &serde_json::Value| {
+        ask(json!({"do": "image", "server": setup.url, "topic": "quiet", "sequence": sequence})).await
+    };
+    let newest = async |name: &str| {
+        wait_for("the file", async || list("quiet", "").await.get(0).filter(|m| m["file"]["name"] == name).cloned())
+            .await
+    };
+    let upload = async |name: &str, body: &'static [u8]| {
+        let request = setup.http.put(format!("{}/quiet", setup.url)).header("Filename", name);
+        assert!(request.body(body).send().await.unwrap().status().is_success());
+        newest(name).await
+    };
+    const PICTURE: &[u8] = b"\x89PNG\r\n\x1a\n and the rest";
+    let picture = upload("cat.png", PICTURE).await;
+    assert_eq!((&picture["html"], &picture["file"]["image"]), (&json!(""), &json!("png")));
+    let copy = PathBuf::from(image(&picture["sequence"]).await.unwrap().as_str().unwrap());
+    assert_eq!(fs::read(&copy).unwrap(), PICTURE);
+    let fake = upload("fake.png", b"<svg onload='bad()'></svg>").await;
+    assert_eq!(fake["file"]["on_server"], true);
+    // ntfy looks at the content as well, so this may not even be offered as a picture.
+    assert!(image(&fake["sequence"]).await.is_err());
+    setup
+        .publish(json!({"topic": "quiet", "message": "x", "attach": "http://127.0.0.1:9/a.gif", "filename": "a.gif"}))
+        .await;
+    let elsewhere = newest("a.gif").await;
+    assert_eq!((&elsewhere["file"]["on_server"], &elsewhere["file"]["image"]), (&json!(false), &json!("gif")));
+    let refusal = image(&elsewhere["sequence"]).await.unwrap_err().to_string();
+    assert!(refusal.contains("another server"), "{refusal}");
+
+    // All topics together, and deleting.
+    let all = async || ask(json!({"do": "messages", "limit": 100})).await.unwrap().as_array().unwrap().clone();
+    let topics: Vec<_> = all().await.iter().map(|m| m["topic"].as_str().unwrap().to_owned()).collect();
+    assert!(topics.contains(&"home".into()) && topics.contains(&"quiet".into()));
+    let delete = json!({"do": "delete", "server": setup.url, "topic": "quiet", "sequence": picture["sequence"]});
+    ask(delete).await.unwrap();
+    assert!(!copy.exists() && all().await.len() == topics.len() - 1);
+    ask(json!({"do": "delete", "server": setup.url, "topic": "quiet"})).await.unwrap();
+    assert_eq!(list("quiet", "").await, json!([]));
+    ask(json!({"do": "mark_read"})).await.unwrap();
+    let state = ask(json!({"do": "state"})).await.unwrap();
+    assert!(state["servers"][0]["topics"].as_array().unwrap().iter().all(|t| t["unread"] == 0));
 
     // The server restarts. A message sent meanwhile is shown once, and nothing is shown twice.
     tokio::time::sleep(Duration::from_millis(1500)).await; // ntfy writes its cache in batches

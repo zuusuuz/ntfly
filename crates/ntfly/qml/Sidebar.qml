@@ -62,6 +62,26 @@ Rectangle {
             width: flick.width - 24
             spacing: 20
 
+            Entry {
+                visible: App.servers.reduce((sum, s) => sum + s.topics.length, 0) > 1
+                text: "All notifications"
+                open: App.view === "topic" && App.all
+                onClicked: App.open("", "")
+                contentItem: Label {
+                    leftPadding: Theme.shape.icons !== undefined ? 42 : Theme.shape.mark ? 12 : 8
+                    text: "All notifications"
+                    font.weight: parent.open ? Font.DemiBold : Font.Normal
+                    Icon {
+                        visible: Theme.shape.icons !== undefined
+                        x: 12
+                        anchors.verticalCenter: parent.verticalCenter
+                        size: 16
+                        color: Theme.side.muted
+                        path: "M9 2.500a4.500 4.500 0 0 0-4.500 4.500c0 4-1.500 5.500-1.500 5.500h12s-1.500-1.500-1.500-5.500A4.500 4.500 0 0 0 9 2.500zM7.500 15a1.700 1.700 0 0 0 3 0"
+                    }
+                }
+            }
+
             Repeater {
                 model: App.servers
                 Column {

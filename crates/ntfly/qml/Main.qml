@@ -8,7 +8,7 @@ Window {
 
     readonly property bool narrow: width < 760
     property bool drawer: false
-    readonly property bool inTopic: App.view === "topic" && App.currentTopic !== null
+    readonly property bool inTopic: App.view === "topic" && (App.all || App.currentTopic !== null)
 
     width: App.prefs.width ?? 1080
     height: App.prefs.height ?? 720
@@ -25,6 +25,7 @@ Window {
             App.setPref("width", width)
             App.setPref("height", height)
         }
+        App.finishRemoval()
         if (!App.prefs.tray) App.ask({ do: "quit" })
     }
     Component.onCompleted: App.backend.start()
@@ -126,7 +127,26 @@ Window {
                         }
                     }
                     Btn {
-                        visible: window.inTopic
+                        visible: window.inTopic && App.all
+                        enabled: App.servers.some((s) => s.topics.some((t) => t.unread > 0))
+                        on: Theme.head
+                        text: window.narrow ? "" : "Mark all as read"
+                        path: window.narrow ? "M1.500 9.500l3.500 3.500 7-8M8.500 12l1 1 7-8" : ""
+                        tip: window.narrow ? "Mark all as read" : ""
+                        onClicked: App.ask({ do: "mark_read" })
+                    }
+                    Btn {
+                        visible: window.inTopic && !App.all
+                        enabled: App.messages.count > 0
+                        on: Theme.head
+                        path: "M3 4.500h12M7 4.500V3h4v1.500M4.500 4.500l.7 10.500h7.600l.7-10.500M7.500 7.500v4.500M10.500 7.500v4.500"
+                        stroke: 1.5
+                        tip: "Delete all messages"
+                        onClicked: App.remove(App.current.server, App.current.topic, null)
+                    }
+                    Btn {
+                        // A narrow window has no room for it, but the settings have it as well.
+                        visible: window.inTopic && !App.all && !window.narrow
                         on: Theme.head
                         text: App.currentTopic?.muted ? "Unmute" : "Mute"
                         onClicked: App.changeTopic(App.current.server, App.currentTopic, { muted: !App.currentTopic.muted })
@@ -173,7 +193,7 @@ Window {
                 Layout.fillHeight: true
             }
             ReplyBar {
-                visible: window.inTopic
+                visible: window.inTopic && !App.all
                 Layout.fillWidth: true
                 Layout.leftMargin: window.narrow ? 12 : 24
                 Layout.rightMargin: window.narrow ? 12 : 24

@@ -58,7 +58,7 @@ pub async fn run(app: Rc<App>, server: Rc<Server>) {
     }
 }
 
-async fn connect(app: &App, server: &Server, connected: &mut bool) -> Result<()> {
+async fn connect(app: &Rc<App>, server: &Server, connected: &mut bool) -> Result<()> {
     let session = Session::new(server).await?;
     let names: Vec<&str> = server.topics.iter().map(|t| t.name.as_str()).collect();
     let opening = async {
@@ -90,7 +90,7 @@ async fn connect(app: &App, server: &Server, connected: &mut bool) -> Result<()>
     Ok(())
 }
 
-async fn catch_up(app: &App, server: &Server, session: &Session<'_>, topic: &str) -> Result<()> {
+async fn catch_up(app: &Rc<App>, server: &Server, session: &Session<'_>, topic: &str) -> Result<()> {
     let cursor = app.cursor(&server.url, topic)?;
     let since = cursor.filter(|&t| t > 0).map_or("all".to_owned(), |t| t.to_string());
     let mut lines = Lines::new(session.get(&format!("{topic}/json?poll=1&since={since}")).await?);
@@ -152,6 +152,17 @@ pub async fn publish(server: &Server, p: &Publish) -> Result<Message> {
         check(status, StatusCode::OK)?;
     }
     parse(&answer)
+}
+
+/// Asks for a file that the server keeps.
+pub async fn download(server: &Server, path: &str) -> Result<Response> {
+    let session = Session::new(server).await?;
+    let response = session.request(Method::GET, path).send().await.map_err(reqwest::Error::without_url)?;
+    if response.status() == StatusCode::NOT_FOUND {
+        bail!("the server no longer has it");
+    }
+    check(response.status(), StatusCode::OK)?;
+    Ok(response)
 }
 
 pub fn file_name(path: &Path) -> &str {

@@ -77,6 +77,31 @@ pub struct Attachment {
     pub expires: Option<i64>,
 }
 
+impl Attachment {
+    /// The format, if it is one that can be shown as a picture.
+    pub fn image_kind(&self) -> Option<&'static str> {
+        let known = ["png", "jpg", "jpeg", "gif", "webp"];
+        match &self.mime {
+            Some(mime) => mime.strip_prefix("image/").and_then(|kind| known.into_iter().find(|k| *k == kind)),
+            // Servers do not know the type of a file that is somewhere else.
+            None => [&self.name, &self.url].iter().find_map(|name| {
+                let name = name.split(['?', '#']).next().unwrap_or_default();
+                let (_, end) = name.rsplit_once('.')?;
+                known.into_iter().find(|k| k.eq_ignore_ascii_case(end))
+            }),
+        }
+    }
+
+    /// The path on the ntfy server, if the server keeps the file itself.
+    pub fn on_server(&self, server: &str) -> Option<&str> {
+        let path = self.url.strip_prefix(server)?.strip_prefix('/')?;
+        let name = path.strip_prefix("file/")?;
+        // Nothing that leads to another place on the server.
+        let plain = name.chars().all(|c| c.is_ascii_alphanumeric() || "._-".contains(c)) && !name.starts_with('.');
+        (plain && !name.is_empty()).then_some(path)
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Action {
     #[serde(default)]
@@ -114,6 +139,32 @@ pub fn is_safe_link(url: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn knows_its_images() {
+        let file = |name: &str, url: &str, mime: Option<&str>| Attachment {
+            name: name.into(),
+            url: url.into(),
+            mime: mime.map(Into::into),
+            size: None,
+            expires: None,
+        };
+        assert_eq!(file("a", "https://s/file/a", Some("image/png")).image_kind(), Some("png"));
+        assert_eq!(file("x", "https://e.example/Cat.GIF?size=2", None).image_kind(), Some("gif"));
+        assert_eq!(file("a.png", "https://s/file/a", Some("image/svg+xml")).image_kind(), None);
+        assert_eq!(file("notes.txt", "https://s/file/a.txt", None).image_kind(), None);
+        let place = |url| file("a", url, None).on_server("https://s").map(str::to_owned);
+        assert_eq!(place("https://s/file/abc.png").as_deref(), Some("file/abc.png"));
+        for other in [
+            "https://s.evil/file/a",
+            "https://s/file/../topic",
+            "https://s/file/a?x=1",
+            "https://s/file/",
+            "https://s/t",
+        ] {
+            assert_eq!(place(other), None, "{other}");
+        }
+    }
 
     #[test]
     fn reads_a_full_message() {
