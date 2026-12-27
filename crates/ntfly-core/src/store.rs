@@ -67,6 +67,10 @@ impl Store {
                  PRIMARY KEY (server, topic, sequence)
              ) WITHOUT ROWID;",
         )?;
+        // Added later: the order in which messages of the same second arrived.
+        if db.prepare("SELECT arrival FROM message").is_err() {
+            db.execute_batch("ALTER TABLE message ADD COLUMN arrival INTEGER NOT NULL DEFAULT 0")?;
+        }
         Ok(Self { db })
     }
 
@@ -112,7 +116,8 @@ impl Store {
                     |r| r.get(0),
                 )?;
                 tx.execute(
-                    "INSERT OR REPLACE INTO message VALUES (?, ?, ?, ?, ?, ?)",
+                    "INSERT OR REPLACE INTO message (server, topic, sequence, time, unread, json, arrival)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, (SELECT coalesce(max(arrival), 0) + 1 FROM message))",
                     params![server, m.topic, m.sequence(), m.time, unread, serde_json::to_string(m)?],
                 )?;
                 if existed { Change::Updated } else { Change::New }
@@ -151,7 +156,7 @@ impl Store {
              ) FROM message m
              WHERE server = ?1 AND topic = ?2 AND (?3 = '' OR
                  instr(lower(coalesce(json ->> 'title', '') || char(10) || coalesce(json ->> 'message', '')), lower(?3)))
-             ORDER BY time DESC LIMIT ?4",
+             ORDER BY time DESC, arrival DESC LIMIT ?4",
         )?;
         let rows = query
             .query_map(params![server, topic, search, limit], |r| Ok((r.get::<_, String>(0)?, r.get(1)?, r.get(2)?)))?;
@@ -275,6 +280,16 @@ mod tests {
         assert_eq!((found(&s, ""), s.cursor(S, "t").unwrap()), (0, None));
         // Subscribing again brings the messages back.
         assert_eq!(s.apply(S, &msg("Disk full", 1, "message", None), true).unwrap(), Change::New);
+    }
+
+    #[test]
+    fn keeps_the_order_within_a_second() {
+        let mut s = Store::in_memory().unwrap();
+        for id in ["b", "c", "a"] {
+            s.apply(S, &msg(id, 1, "message", None), true).unwrap();
+        }
+        let ids: Vec<String> = s.recent(S, "t", "", 9).unwrap().into_iter().map(|m| m.message.id).collect();
+        assert_eq!(ids, ["a", "c", "b"]);
     }
 
     #[test]

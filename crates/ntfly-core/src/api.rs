@@ -116,7 +116,8 @@ pub struct TopicState {
 pub struct MessageView {
     pub sequence: String,
     pub time: i64,
-    /// With the icons of the message's tags.
+    /// The icons of the message's tags.
+    pub icons: String,
     pub title: String,
     /// Tags that have no icon.
     pub tags: Vec<String>,
@@ -151,9 +152,8 @@ pub struct ActionView {
 impl From<Stored> for MessageView {
     fn from(Stored { message: m, unread, sent }: Stored) -> Self {
         let (icons, tags) = emoji::split(&m.tags);
-        let title = icons.into_iter().chain(Some(m.title.as_str()).filter(|t| !t.is_empty())).collect::<Vec<_>>();
         Self {
-            title: title.join(" "),
+            icons: icons.join(" "),
             tags: tags.into_iter().map(str::to_owned).collect(),
             priority: m.priority(),
             html: render::page(&m.message, m.is_markdown()),
@@ -161,6 +161,7 @@ impl From<Stored> for MessageView {
             unread,
             sequence: m.sequence().to_owned(),
             time: m.time,
+            title: m.title,
             click: m.click.filter(|url| is_safe_link(url)),
             file: m.attachment.map(|a| FileView {
                 name: a.name,

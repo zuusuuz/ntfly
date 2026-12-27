@@ -1,0 +1,177 @@
+//! The object through which the QML window reaches Rust.
+
+use std::pin::Pin;
+
+use cxx_qt::Threading;
+use cxx_qt_lib::QString;
+use ntfly_core::{emoji, message::is_safe_link};
+
+use crate::{
+    prefs,
+    service::{self, Ask, News},
+};
+
+#[cxx_qt::bridge]
+pub mod qobject {
+    unsafe extern "C++" {
+        include!("cxx-qt-lib/qstring.h");
+        type QString = cxx_qt_lib::QString;
+
+        include!("highlighter.h");
+        unsafe fn highlight_markdown(document: *mut QObject, quiet: &QString, link: &QString, code: &QString);
+    }
+
+    extern "RustQt" {
+        #[qobject]
+        #[qml_element]
+        /// Whether the background service is there.
+        #[qproperty(bool, connected, READ, NOTIFY)]
+        /// Why the background service did not start.
+        #[qproperty(QString, problem, READ, NOTIFY)]
+        /// The desktop's light or dark setting: "dark", "light", or empty if it has none.
+        #[qproperty(QString, mode, READ, NOTIFY)]
+        type Backend = super::BackendRust;
+
+        /// Starts to talk to the background service.
+        #[qinvokable]
+        fn start(self: Pin<&mut Self>);
+
+        /// Sends a request to the service. `replied` brings the answer, with the same id.
+        #[qinvokable]
+        fn request(self: &Self, id: i32, json: &QString);
+
+        /// Puts a server's password or token into the keyring. Also answered by `replied`.
+        #[qinvokable]
+        #[cxx_name = "storeLogin"]
+        fn store_login(self: &Self, id: i32, server: &QString, secret: &QString);
+
+        /// Every tag that has an icon, as JSON: [[name, icon, group], ...].
+        #[qinvokable]
+        fn tags(self: &Self) -> QString;
+
+        /// The desktop's name: kde, gnome or other.
+        #[qinvokable]
+        fn desktop(self: &Self) -> QString;
+
+        #[qinvokable]
+        #[cxx_name = "loadPrefs"]
+        fn load_prefs(self: &Self) -> QString;
+
+        #[qinvokable]
+        #[cxx_name = "savePrefs"]
+        fn save_prefs(self: &Self, json: &QString);
+
+        #[qinvokable]
+        #[cxx_name = "isSafeLink"]
+        fn is_safe_link(self: &Self, url: &QString) -> bool;
+
+        /// Shows markdown while it is typed into a text area.
+        #[qinvokable]
+        unsafe fn highlight(self: &Self, document: *mut QObject, quiet: &QString, link: &QString, code: &QString);
+
+        #[qsignal]
+        fn replied(self: Pin<&mut Self>, id: i32, ok: bool, json: QString);
+
+        /// Something that the window shows may have changed.
+        #[qsignal]
+        fn changed(self: Pin<&mut Self>);
+
+        /// The window should come to the front, at a topic unless it is empty.
+        #[qsignal]
+        fn called(self: Pin<&mut Self>, server: QString, topic: QString);
+    }
+
+    impl cxx_qt::Threading for Backend {}
+}
+
+#[derive(Default)]
+pub struct BackendRust {
+    connected: bool,
+    problem: QString,
+    mode: QString,
+}
+
+impl qobject::Backend {
+    fn start(self: Pin<&mut Self>) {
+        let thread = self.qt_thread();
+        service::start(move |news| {
+            // This fails only when the window is already gone.
+            let _ = thread.queue(move |backend| backend.receive(news));
+        });
+    }
+
+    fn receive(mut self: Pin<&mut Self>, news: News) {
+        use cxx_qt::CxxQtType;
+        match news {
+            News::Connected(now, problem) => {
+                {
+                    let mut rust = self.as_mut().rust_mut();
+                    rust.connected = now;
+                    rust.problem = QString::from(&problem);
+                }
+                self.as_mut().connected_changed();
+                self.as_mut().problem_changed();
+                self.changed();
+            }
+            News::Mode(mode) => {
+                self.as_mut().rust_mut().mode = QString::from(mode);
+                self.mode_changed();
+            }
+            News::Changed => self.changed(),
+            News::Reply(id, Ok(json)) => self.replied(id, true, QString::from(&json)),
+            News::Reply(id, Err(problem)) => self.replied(id, false, QString::from(&problem)),
+            News::Called { server, topic, token } => {
+                if !token.is_empty() {
+                    // Qt takes it from here when the window asks to come to the front.
+                    // SAFETY: Qt reads it on this same thread, and no other thread uses the environment.
+                    unsafe { std::env::set_var("XDG_ACTIVATION_TOKEN", token) };
+                }
+                self.called(QString::from(&server), QString::from(&topic));
+            }
+        }
+    }
+
+    fn request(&self, id: i32, json: &QString) {
+        service::ask(Ask::Request(id, json.to_string()));
+    }
+
+    fn store_login(&self, id: i32, server: &QString, secret: &QString) {
+        service::ask(Ask::StoreLogin(id, server.to_string(), secret.to_string()));
+    }
+
+    fn tags(&self) -> QString {
+        let all: Vec<_> = emoji::all().collect();
+        QString::from(&serde_json::to_string(&all).unwrap_or_default())
+    }
+
+    fn desktop(&self) -> QString {
+        let names = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default().to_ascii_lowercase();
+        let has = |name| names.split(':').any(|n| n == name);
+        QString::from(if has("kde") {
+            "kde"
+        } else if has("gnome") {
+            "gnome"
+        } else {
+            "other"
+        })
+    }
+
+    fn load_prefs(&self) -> QString {
+        QString::from(&prefs::load())
+    }
+
+    fn save_prefs(&self, json: &QString) {
+        if let Err(e) = prefs::save(&json.to_string()) {
+            eprintln!("ntfly: cannot save the window's settings: {e}");
+        }
+    }
+
+    fn is_safe_link(&self, url: &QString) -> bool {
+        is_safe_link(&url.to_string())
+    }
+
+    unsafe fn highlight(&self, document: *mut qobject::QObject, quiet: &QString, link: &QString, code: &QString) {
+        // SAFETY: QML passes a live object or null, and the C++ side checks its type.
+        unsafe { qobject::highlight_markdown(document, quiet, link, code) }
+    }
+}

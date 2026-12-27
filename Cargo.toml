@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/ntfly-core", "crates/ntflyd"]
+members = ["crates/ntfly-core", "crates/ntfly", "crates/ntflyd"]
 
 [workspace.package]
 version = "0.1.0"

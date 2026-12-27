@@ -1,0 +1,21 @@
+[package]
+name = "ntfly"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow = "1.0.105"
+cxx = "1.0.176"
+cxx-qt = "0.10.0"
+cxx-qt-lib = { version = "0.10.0", features = ["qt_gui", "qt_qml"] }
+futures-util = { version = "0.3.34", default-features = false }
+ntfly-core = { version = "0.1.0", path = "../ntfly-core", features = ["keyring"] }
+serde_json = "1.0.157"
+tokio = { version = "1.55.0", default-features = false, features = ["rt", "macros", "time", "sync", "process", "io-util"] }
+zbus = { version = "6.9.0", default-features = false, features = ["proxy", "service", "tokio"] }
+
+[build-dependencies]
+cxx-qt-build = "0.10.0"

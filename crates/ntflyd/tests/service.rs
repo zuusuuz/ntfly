@@ -253,7 +253,8 @@ async fn shows_updates_and_survives_a_restart() {
         "message": "from *here*", "tags": ["tada", "own"], "priority": 4});
     ask(message).await.unwrap();
     let sent = wait_for("the own message", async || list("home", "HERE").await.get(0).cloned()).await;
-    assert_eq!((&sent["title"], &sent["html"]), (&json!("🎉 Grüße"), &json!("<p>from <em>here</em></p>\n")));
+    assert_eq!((&sent["icons"], &sent["title"]), (&json!("🎉"), &json!("Grüße")));
+    assert_eq!(sent["html"], "<p>from <em>here</em></p>\n");
     assert_eq!((&sent["sent"], &sent["unread"], &sent["tags"]), (&json!(true), &json!(false), &json!(["own"])));
     assert_eq!(unread().await, 0);
 

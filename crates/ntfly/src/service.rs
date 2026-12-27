@@ -1,0 +1,245 @@
+//! Talks to the background service, on a thread of its own so that the window never waits.
+
+use std::{
+    env,
+    path::PathBuf,
+    process::Stdio,
+    sync::{Arc, Mutex, OnceLock},
+    time::Duration,
+};
+
+use anyhow::{Context, Result};
+use futures_util::StreamExt;
+use ntfly_core::{
+    api::{APP_ID, WINDOW_NAME, WINDOW_PATH},
+    keyring,
+};
+use tokio::{
+    process::Command,
+    runtime::Runtime,
+    sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel},
+};
+use zbus::{Connection, OwnedVariant, Variant, fdo, interface, proxy};
+
+pub enum Ask {
+    Request(i32, String),
+    StoreLogin(i32, String, String),
+}
+
+pub enum News {
+    /// Whether the service is there and, if not, why.
+    Connected(bool, String),
+    /// "dark", "light" or empty.
+    Mode(&'static str),
+    Changed,
+    Reply(i32, Result<String, String>),
+    Called {
+        server: String,
+        topic: String,
+        token: String,
+    },
+}
+
+type Tell = Arc<dyn Fn(News) + Send + Sync>;
+
+/// What [`first_window`] prepares and [`start`] takes over.
+struct Prepared {
+    runtime: Runtime,
+    bus: Connection,
+    asks: UnboundedReceiver<Ask>,
+    calls: UnboundedReceiver<News>,
+}
+
+static PREPARED: Mutex<Option<Prepared>> = Mutex::new(None);
+static ASKS: OnceLock<UnboundedSender<Ask>> = OnceLock::new();
+
+#[proxy(
+    interface = "io.github.zuusuuz.Ntfly1",
+    default_service = "io.github.zuusuuz.Ntfly",
+    default_path = "/io/github/zuusuuz/Ntfly"
+)]
+trait Service {
+    fn call(&self, request: &str) -> zbus::Result<String>;
+    #[zbus(signal)]
+    fn changed(&self) -> zbus::Result<()>;
+}
+
+#[proxy(
+    interface = "org.freedesktop.portal.Settings",
+    default_service = "org.freedesktop.portal.Desktop",
+    default_path = "/org/freedesktop/portal/desktop"
+)]
+trait Settings {
+    fn read(&self, namespace: &str, key: &str) -> zbus::Result<OwnedVariant>;
+    #[zbus(signal)]
+    fn setting_changed(&self, namespace: String, key: String, value: OwnedVariant) -> zbus::Result<()>;
+}
+
+/// Lets other programs bring this window to the front.
+struct Window(UnboundedSender<News>);
+
+#[interface(name = "io.github.zuusuuz.Ntfly.Window")]
+impl Window {
+    fn show(&self, server: String, topic: String, token: String) {
+        let _ = self.0.send(News::Called { server, topic, token });
+    }
+}
+
+/// Makes this the only window. If there is one already, it is brought to the front instead.
+pub fn first_window(server: &str, topic: &str) -> Result<bool> {
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
+    let (called, calls) = unbounded_channel();
+    let bus = runtime.block_on(async {
+        let bus = Connection::session().await.context("no desktop session was found")?;
+        if !topic.is_empty() {
+            let _ = called.send(News::Called { server: server.into(), topic: topic.into(), token: String::new() });
+        }
+        bus.object_server().at(WINDOW_PATH, Window(called)).await?;
+        match bus.request_name_with_flags(WINDOW_NAME, fdo::RequestNameFlags::DO_NOT_QUEUE).await {
+            Ok(fdo::RequestNameReply::PrimaryOwner) => Ok(Some(bus)),
+            Ok(_) | Err(zbus::Error::NameTaken) => {
+                let token = env::var("XDG_ACTIVATION_TOKEN").unwrap_or_default();
+                let arguments = (server, topic, token);
+                let show = bus.call_method(Some(WINDOW_NAME), WINDOW_PATH, Some(WINDOW_NAME), "Show", &arguments);
+                tokio::time::timeout(Duration::from_secs(5), show)
+                    .await
+                    .context("the open window does not answer")??;
+                Ok(None)
+            }
+            Err(e) => Err(anyhow::Error::from(e)),
+        }
+    })?;
+    let Some(bus) = bus else { return Ok(false) };
+    let (asked, asks) = unbounded_channel();
+    let _ = ASKS.set(asked);
+    *PREPARED.lock().unwrap() = Some(Prepared { runtime, bus, asks, calls });
+    Ok(true)
+}
+
+pub fn ask(ask: Ask) {
+    if let Some(asks) = ASKS.get() {
+        let _ = asks.send(ask);
+    }
+}
+
+/// Whether the window has loaded far enough to call [`start`].
+pub fn is_started() -> bool {
+    PREPARED.lock().unwrap().is_none()
+}
+
+pub fn start(tell: impl Fn(News) + Send + Sync + 'static) {
+    let Some(prepared) = PREPARED.lock().unwrap().take() else { return };
+    let tell: Tell = Arc::new(tell);
+    std::thread::spawn(move || {
+        let Prepared { runtime, bus, asks, calls } = prepared;
+        runtime.block_on(async {
+            let (service, mode) = tokio::join!(run(&bus, asks, calls, tell.clone()), follow_mode(&bus, tell.clone()));
+            // Without a portal, the window goes by the colours that Qt gives it.
+            let _ = mode;
+            if let Err(e) = service {
+                tell(News::Connected(false, format!("{e:#}")));
+            }
+        });
+    });
+}
+
+async fn run(
+    bus: &Connection,
+    mut asks: UnboundedReceiver<Ask>,
+    mut calls: UnboundedReceiver<News>,
+    tell: Tell,
+) -> Result<()> {
+    let service = ServiceProxy::builder(bus).cache_properties(zbus::proxy::CacheProperties::No).build().await?;
+    let mut changes = service.receive_changed().await?;
+    let names = fdo::DBusProxy::new(bus).await?;
+    let mut owners = names.receive_name_owner_changed_with_args(&[(0, APP_ID)]).await?;
+    if names.name_has_owner(APP_ID.try_into()?).await? {
+        tell(News::Connected(true, String::new()));
+    } else {
+        start_service(tell.clone());
+    }
+    loop {
+        tokio::select! {
+            Some(change) = owners.next() => {
+                tell(News::Connected(change.args()?.new_owner.is_some(), String::new()));
+            }
+            Some(_) = changes.next() => {
+                tell(News::Changed);
+                // Many messages at once are one change to the window.
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                while futures_util::FutureExt::now_or_never(changes.next()).flatten().is_some() {}
+                tell(News::Changed);
+            }
+            Some(call) = calls.recv() => tell(call),
+            Some(ask) = asks.recv() => match ask {
+                Ask::Request(id, json) => {
+                    let (service, tell) = (service.clone(), tell.clone());
+                    tokio::spawn(async move {
+                        let reply = service.call(&json).await.map_err(|e| match e {
+                            // Only the explanation, without the bus's name for the error.
+                            zbus::Error::MethodError(_, Some(why), _) => why,
+                            e => e.to_string(),
+                        });
+                        tell(News::Reply(id, reply));
+                    });
+                }
+                Ask::StoreLogin(id, server, secret) => {
+                    let tell = tell.clone();
+                    tokio::spawn(async move {
+                        let done = keyring::store(&server, &secret).await;
+                        tell(News::Reply(id, done.map(|()| "null".into()).map_err(|e| format!("{e:#}"))));
+                    });
+                }
+            },
+            else => return Ok(()),
+        }
+    }
+}
+
+/// Starts the background service, which stays when the window closes.
+fn start_service(tell: Tell) {
+    let beside = env::current_exe().ok().map(|exe| exe.with_file_name("ntflyd")).filter(|p| p.exists());
+    let program = beside.unwrap_or_else(|| PathBuf::from("ntflyd"));
+    tokio::spawn(async move {
+        let mut command = Command::new(&program);
+        command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).process_group(0);
+        let ended = match command.spawn() {
+            Ok(mut service) => service.wait().await.is_ok_and(|status| !status.success()),
+            Err(e) => return tell(News::Connected(false, format!("{} could not start: {e}", program.display()))),
+        };
+        if ended {
+            // Most likely a mistake in the configuration file, which this explains.
+            let check = Command::new(&program).arg("check").output().await;
+            let why = check.map(|o| String::from_utf8_lossy(&o.stderr).trim().to_owned()).unwrap_or_default();
+            tell(News::Connected(false, why));
+        }
+    });
+}
+
+async fn follow_mode(bus: &Connection, tell: Tell) -> zbus::Result<()> {
+    const WHERE: (&str, &str) = ("org.freedesktop.appearance", "color-scheme");
+    let name = |value: &OwnedVariant| match number(value) {
+        Some(1) => "dark",
+        Some(2) => "light",
+        _ => "",
+    };
+    let settings = SettingsProxy::new(bus).await?;
+    let mut changes = settings.receive_setting_changed().await?;
+    tell(News::Mode(name(&settings.read(WHERE.0, WHERE.1).await?)));
+    while let Some(change) = changes.next().await {
+        let args = change.args()?;
+        if (args.namespace.as_str(), args.key.as_str()) == WHERE {
+            tell(News::Mode(name(&args.value)));
+        }
+    }
+    Ok(())
+}
+
+/// The portal wraps the number in one or two variants.
+fn number(value: &Variant<'_>) -> Option<u32> {
+    match value {
+        Variant::U32(n) => Some(*n),
+        Variant::Variant(inner) => number(inner),
+        _ => None,
+    }
+}

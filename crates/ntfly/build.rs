@@ -1,0 +1,34 @@
+use cxx_qt_build::{CxxQtBuilder, QmlFile, QmlModule};
+
+fn main() {
+    // In folders of their own: beside the other files, QML would take them for ordinary components.
+    let singletons = ["app/App", "theme/Theme"].map(|name| QmlFile::from(format!("qml/{name}.qml")).singleton(true));
+    let files = [
+        "AddTopicPage",
+        "Btn",
+        "Card",
+        "Field",
+        "Icon",
+        "Labelled",
+        "Main",
+        "MessageCard",
+        "MessageList",
+        "ReplyBar",
+        "ScrollBar",
+        "Segments",
+        "ServerForm",
+        "SettingsPage",
+        "Sidebar",
+        "TagPicker",
+        "Toggle",
+    ]
+    .map(|name| QmlFile::from(format!("qml/{name}.qml")));
+    let module = QmlModule::new("io.github.zuusuuz.ntfly").qml_files(singletons).qml_files(files);
+    CxxQtBuilder::new_qml_module(module)
+        .qt_module("Quick")
+        .qrc("qml/scripts.qrc")
+        .file("src/backend.rs")
+        .cpp_file("cpp/highlighter.cpp")
+        .include_dir("cpp")
+        .build();
+}
