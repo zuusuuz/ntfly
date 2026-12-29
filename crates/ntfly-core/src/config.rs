@@ -9,13 +9,93 @@ use std::{
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 
+use crate::message::Message;
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct Config {
     pub popups: Popups,
     pub history: History,
+    pub quiet: Quiet,
+    #[serde(rename = "rule", skip_serializing_if = "Vec::is_empty")]
+    pub rules: Vec<Rule>,
     #[serde(rename = "server")]
     pub servers: Vec<Server>,
+}
+
+/// Hours of every day in which only important messages show a popup.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct Quiet {
+    pub on: bool,
+    /// Like `22:00`. The end may be on the next morning.
+    pub from: String,
+    pub to: String,
+    /// Messages from this priority on are shown as always.
+    pub priority: u8,
+    /// Show the other popups as well, but without a sound.
+    pub silent: bool,
+}
+
+impl Default for Quiet {
+    fn default() -> Self {
+        Self { on: false, from: "22:00".into(), to: "07:00".into(), priority: 5, silent: false }
+    }
+}
+
+impl Quiet {
+    /// Whether these are quiet hours for a message, `minute` minutes after midnight.
+    pub fn holds(&self, minute: u16, priority: u8) -> bool {
+        let (Some(from), Some(to)) = (minutes(&self.from), minutes(&self.to)) else { return false };
+        let within = if from <= to { (from..to).contains(&minute) } else { minute >= from || minute < to };
+        self.on && within && priority < self.priority
+    }
+}
+
+/// The minutes after midnight of a time like `7:30`.
+fn minutes(time: &str) -> Option<u16> {
+    let (hour, minute) = time.split_once(':')?;
+    let (hour, minute): (u16, u16) = (hour.parse().ok()?, minute.parse().ok()?);
+    (hour < 24 && minute < 60).then_some(hour * 60 + minute)
+}
+
+/// What to do with messages that contain certain words.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Rule {
+    /// Separated by commas. Any of them in the title, the text or the tags is enough, in any case.
+    pub words: String,
+    #[serde(rename = "do")]
+    pub effect: Effect,
+    /// Only in this topic. Empty for all.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub server: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub topic: String,
+    /// The colour for `highlight`, as `#rrggbb`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub color: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Effect {
+    /// Mark the message with a colour.
+    Highlight,
+    /// Show no popup, and do not count it as unread.
+    Mute,
+    /// Show a popup whatever the priority, also when its topic is muted and in quiet hours.
+    Always,
+}
+
+impl Rule {
+    pub fn fits(&self, server: &str, m: &Message) -> bool {
+        if !self.topic.is_empty() && (self.topic != m.topic || self.server != server) {
+            return false;
+        }
+        let text = format!("{}\n{}\n{}", m.title, m.message, m.tags.join("\n")).to_lowercase();
+        self.words.to_lowercase().split(',').map(str::trim).any(|word| !word.is_empty() && text.contains(word))
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -67,6 +147,16 @@ pub struct Topic {
     /// Like [`Popups::sound`], for this topic alone. Empty means the same as for the others.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub sound: String,
+    /// Which icon the window draws for it: the name of one of ours, `text:` and up to two characters,
+    /// or `image` for `icon_image` itself. Empty means the usual one.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub icon: String,
+    /// The icon's colour, as `#rrggbb`. Empty leaves it to the theme.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub icon_color: String,
+    /// The icon as a picture file, for popups.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon_image: Option<PathBuf>,
 }
 
 impl Topic {
@@ -78,6 +168,9 @@ impl Topic {
             muted_until: 0,
             min_priority: lowest(),
             sound: String::new(),
+            icon: String::new(),
+            icon_color: String::new(),
+            icon_image: None,
         }
     }
 
@@ -207,8 +300,22 @@ impl Config {
             .with_context(|| format!("cannot write {}", path.display()))
     }
 
+    /// With this server added, or changed if there is one with the same address. Its topics stay.
+    pub fn with_server(mut self, server: Server) -> Result<Self> {
+        let url = server.url.trim_end_matches('/').to_owned();
+        match self.servers.iter_mut().find(|s| s.url == url) {
+            Some(old) => *old = Server { topics: std::mem::take(&mut old.topics), ..server },
+            None => self.servers.push(server),
+        }
+        self.check()
+    }
+
     pub fn parse(text: &str) -> Result<Self> {
-        let mut config: Self = toml::from_str(text)?;
+        toml::from_str::<Self>(text)?.check()
+    }
+
+    fn check(mut self) -> Result<Self> {
+        let config = &mut self;
         for server in &mut config.servers {
             server.normalize()?;
         }
@@ -217,7 +324,15 @@ impl Config {
                 bail!("{} is listed twice", server.url);
             }
         }
-        Ok(config)
+        for time in [&config.quiet.from, &config.quiet.to] {
+            if minutes(time).is_none() {
+                bail!("{time:?} is not a time like 22:00");
+            }
+        }
+        if let Some(rule) = config.rules.iter().find(|r| r.words.split(',').all(|word| word.trim().is_empty())) {
+            bail!("a rule to {:?} messages names no words", rule.effect);
+        }
+        Ok(self)
     }
 }
 
@@ -288,6 +403,36 @@ mod tests {
         assert!(!topic.is_muted(100));
         topic.muted_until = 101;
         assert!(topic.is_muted(100) && !topic.is_muted(101));
+    }
+
+    #[test]
+    fn knows_quiet_hours() {
+        let quiet = Quiet { on: true, ..Quiet::default() };
+        let held = [21 * 60 + 59, 22 * 60, 0, 6 * 60 + 59, 7 * 60].map(|minute| quiet.holds(minute, 4));
+        assert_eq!(held, [false, true, true, true, false]);
+        assert!(!quiet.holds(0, 5) && !Quiet::default().holds(0, 1));
+        let noon = Quiet { from: "12:00".into(), to: "13:30".into(), ..quiet };
+        assert!(noon.holds(12 * 60, 3) && !noon.holds(13 * 60 + 30, 3) && !noon.holds(0, 3));
+        assert!(Config::parse("[quiet]\nfrom = \"25:00\"").is_err());
+    }
+
+    #[test]
+    fn rules_find_words() {
+        let rule = |extra: &str| {
+            let text = format!("[[rule]]\nwords = \"FAILED, Fehler ,\"\ndo = \"mute\"\n{extra}");
+            Config::parse(&text).unwrap().rules.remove(0)
+        };
+        let message = |text: &str| -> Message {
+            serde_json::from_value(serde_json::json!({
+                "id": "1", "time": 1, "event": "message", "topic": "t", "title": text, "message": "x"
+            }))
+            .unwrap()
+        };
+        assert!(rule("").fits("s", &message("Backup failed")) && rule("").fits("s", &message("fehler!")));
+        assert!(!rule("").fits("s", &message("Backup complete")));
+        let one = rule("server = \"s\"\ntopic = \"t\"");
+        assert!(one.fits("s", &message("failed")) && !one.fits("other", &message("failed")));
+        assert!(Config::parse("[[rule]]\nwords = \" , \"\ndo = \"mute\"").is_err());
     }
 
     #[test]

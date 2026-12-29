@@ -39,6 +39,7 @@ Window {
         }
         function onViewChanged() { window.drawer = false }
         function onConfirm(question) { confirm.ask(question) }
+        function onChooseTopic(file) { sendTo.ask(file) }
         function onPickHere(title, done) {
             files.done = done
             files.title = title
@@ -69,6 +70,7 @@ Window {
     readonly property bool ownLook: inTopic && (topicLook.name !== Theme.name || topicLook.dark !== Theme.dark)
 
     Confirm { id: confirm }
+    SendTo { id: sendTo }
     // Only for desktops without a portal, which is the usual way to the desktop's own dialog.
     Loader {
         id: files
@@ -147,6 +149,15 @@ Window {
                         tip: "Show topics"
                         onClicked: window.drawer = true
                     }
+                    TopicIcon {
+                        visible: !window.narrow && window.inTopic && !App.all && (App.currentTopic?.icon ?? "") !== ""
+                        on: Theme.head
+                        size: 28
+                        name: App.currentTopic?.name ?? ""
+                        kind: App.currentTopic?.icon ?? ""
+                        color: App.currentTopic?.icon_color ?? ""
+                        picture: App.currentTopic?.icon_image ?? ""
+                    }
                     Text {
                         Layout.fillWidth: true
                         text: ({
@@ -167,6 +178,25 @@ Window {
                         on: Theme.head
                         Layout.preferredWidth: window.narrow ? 130 : 220
                         placeholderText: "Search"
+                        rightPadding: 40
+                        Btn {
+                            id: searchMore
+                            anchors { right: parent.right; rightMargin: 4; verticalCenter: parent.verticalCenter }
+                            on: Theme.head
+                            plain: true
+                            implicitHeight: 30
+                            selected: searchMenu.visible
+                            ink: App.when ? Theme.colors.headAccent : Theme.head.muted
+                            stroke: 1.5
+                            path: "M3 4.500h12v10.500H3zM3 8h12M6 2.500v3.500M12 2.500v3.500M7 11.500l2 2 2-2"
+                            tip: searchMenu.visible ? "" : "Search by date and time, and sort"
+                            onClicked: searchMenu.visible ? searchMenu.close() : searchMenu.open()
+                            SearchMenu {
+                                id: searchMenu
+                                x: parent.width - width
+                                y: parent.height + 8
+                            }
+                        }
                         onTextChanged: searchDelay.restart()
                         Keys.onEscapePressed: clear()
                         Timer {

@@ -13,11 +13,11 @@ use anyhow::{Context, Result, bail};
 use futures_util::StreamExt;
 use ksni::TrayMethods;
 use ntfly_core::{
-    api::{APP_ID, MessageView, Publish, Request, SERVICE_PATH, ServerState, State, TopicState},
-    config::{Auth, Config, Server, Topic},
+    api::{APP_ID, MessageView, Publish, Request, SERVICE_PATH, ServerState, State, TopicState, pending_login},
+    config::{Auth, Config, Effect, Server, Topic},
     keyring,
     message::{Action, Event, Message, is_safe_link},
-    store::{Change, Store},
+    store::{Change, Filter, Store},
 };
 use tokio::{
     signal::unix::{SignalKind, signal},
@@ -71,6 +71,8 @@ pub struct App {
     bus: zbus::Connection,
     config: RefCell<Config>,
     config_path: PathBuf,
+    /// Where the window keeps pictures of topic icons.
+    icons: PathBuf,
     store: RefCell<Store>,
     popups: Popups,
     files: Files,
@@ -123,6 +125,7 @@ pub async fn run(config_path: PathBuf, data: &Path) -> Result<()> {
         bus,
         config: RefCell::new(config),
         config_path,
+        icons: data.join("icons"),
         store: RefCell::new(store),
         tray,
         connections: RefCell::default(),
@@ -139,6 +142,10 @@ pub async fn run(config_path: PathBuf, data: &Path) -> Result<()> {
             app.update_connections();
             app.refresh().await;
             app.clone().unmute_later();
+            // The program may have moved, or another file manager may be there now.
+            if desktop::sends_from_files() {
+                app.log(desktop::set_send_from_files(true));
+            }
             spawn_local(app.clone().listen_to_popups());
             spawn_local(app.clone().prune_hourly());
             spawn_local(app.clone().watch_sleep());
@@ -198,14 +205,11 @@ impl App {
     async fn handle(self: Rc<Self>, request: Request) -> Result<String> {
         match request {
             Request::State => return Ok(serde_json::to_string(&self.state())?),
-            Request::Messages { server, topic, search, limit, deleted } => {
-                let store = self.store.borrow();
-                let found = if deleted {
-                    store.deleted(&server, &topic, &search, limit)?
-                } else {
-                    store.recent(&server, &topic, &search, limit)?
-                };
-                let views: Vec<MessageView> = found.into_iter().map(MessageView::from).collect();
+            Request::Messages { server, topic, search, limit, deleted, from, to, clock } => {
+                let filter = Filter { server: &server, topic: &topic, search: &search, from, to, clock, deleted };
+                let found = self.store.borrow().list(&filter, limit)?;
+                let rules = &self.config.borrow().rules;
+                let views: Vec<MessageView> = found.into_iter().map(|m| MessageView::new(m, rules)).collect();
                 return Ok(serde_json::to_string(&views)?);
             }
             Request::Publish(p) => return Ok(self.publish(p).await?.to_string()),
@@ -252,22 +256,47 @@ impl App {
                 }
                 self.viewing.replace(at);
             }
-            Request::SaveServer { server } => {
-                let url = server.url.trim_end_matches('/').to_owned();
-                self.change_config(|config| match config.servers.iter_mut().find(|s| s.url == url) {
-                    Some(old) => *old = Server { topics: std::mem::take(&mut old.topics), ..server },
-                    None => config.servers.push(server),
-                })?;
-                // Also when nothing changed here, because the login may have.
-                self.disconnect(&url);
+            Request::SaveServer { server } => self.save_server(server)?,
+            Request::SignIn { server } => {
+                let pending = pending_login(&server.url);
+                let secret = keyring::load(&pending).await;
+                keyring::remove(&pending).await?;
+                // Before anything goes to the server, this refuses a login over an open connection.
+                self.config.borrow().clone().with_server(server.clone())?;
+                let before = self.server(&server.url).ok();
+                let (server, secret, account) = server::sign_in(server, secret?).await?;
+                // A token that was made for this app is of no use anymore once it is replaced.
+                let ours = before.filter(|old| old.auth == Auth::Token);
+                if let Some(old) = ours
+                    && keyring::load(&old.url).await.is_ok_and(|old| old != secret)
+                {
+                    server::sign_out(&old).await.ok();
+                }
+                keyring::store(&server.url, &secret).await?;
+                self.save_server(server)?;
+                self.update_connections();
+                self.refresh().await;
+                return Ok(serde_json::to_string(&account)?);
+            }
+            Request::SignOut { url } => {
+                let server = self.server(&url)?;
+                // Without a connection, the token stays on the server, but nobody has it.
+                server::sign_out(&server).await.ok();
+                self.save_server(Server { auth: Auth::None, username: None, allow_insecure_login: false, ..server })?;
+                keyring::remove(&url).await?;
+            }
+            Request::Account { url } => {
+                return Ok(serde_json::to_string(&server::account(&self.server(&url)?).await?)?);
             }
             Request::RemoveServer { url } => {
                 let server = self.server(&url)?;
                 self.change_config(|config| config.servers.retain(|s| s.url != url))?;
                 for topic in &server.topics {
+                    self.forget_icon(topic.icon_image.clone());
                     self.forget(&url, &topic.name).await?;
                 }
                 if server.auth != Auth::None {
+                    server::sign_out(&server).await.ok();
                     keyring::remove(&url).await?;
                 }
             }
@@ -278,6 +307,8 @@ impl App {
                 }
                 self.server(&server)?;
                 let (name, old_name) = (topic.name.clone(), renamed.as_ref().unwrap_or(&topic.name).clone());
+                let old_icon = self.topic(&server, &old_name).and_then(|old| old.icon_image);
+                let old_icon = old_icon.filter(|old| Some(old) != topic.icon_image.as_ref());
                 self.change_config(|config| {
                     let Some(server) = config.servers.iter_mut().find(|s| s.url == server) else { return };
                     match server.topics.iter_mut().find(|t| t.name == old_name) {
@@ -285,6 +316,7 @@ impl App {
                         None => server.topics.push(topic),
                     }
                 })?;
+                self.forget_icon(old_icon);
                 if renamed.is_some() {
                     // Nothing may arrive under the old name anymore.
                     self.disconnect(&server);
@@ -294,6 +326,7 @@ impl App {
                 self.clone().unmute_later();
             }
             Request::RemoveTopic { server, topic } => {
+                self.forget_icon(self.topic(&server, &topic).and_then(|topic| topic.icon_image));
                 self.change_config(|config| {
                     for s in config.servers.iter_mut().filter(|s| s.url == server) {
                         s.topics.retain(|t| t.name != topic);
@@ -309,6 +342,9 @@ impl App {
                 self.change_config(|config| config.history = history)?;
                 self.prune()?;
             }
+            Request::SaveQuiet { quiet } => self.change_config(|config| config.quiet = quiet)?,
+            Request::SaveRules { rules } => self.change_config(|config| config.rules = rules)?,
+            Request::SendFromFiles { on } => desktop::set_send_from_files(on)?,
             Request::PlaySound { sound } => self.popups.play(&sound).await?,
             Request::StartAtLogin { on } => desktop::set_start_at_login(&self.bus, on).await?,
             Request::Quit => {}
@@ -341,6 +377,9 @@ impl App {
             servers: servers.collect(),
             popups: config.popups.clone(),
             history: config.history.clone(),
+            quiet: config.quiet.clone(),
+            rules: config.rules.clone(),
+            send_from_files: desktop::sends_from_files(),
             starts_at_login: desktop::starts_at_login(),
             deleted: store.count_deleted().unwrap_or(0),
         }
@@ -351,6 +390,16 @@ impl App {
         change(&mut config);
         config.save(&self.config_path)?;
         self.config.replace(config);
+        Ok(())
+    }
+
+    /// Adds a server, or changes the one with the same address, but not its topics.
+    fn save_server(&self, server: Server) -> Result<()> {
+        let url = server.url.trim_end_matches('/').to_owned();
+        let changed = self.config.borrow().clone().with_server(server)?;
+        self.change_config(|config| *config = changed)?;
+        // Also when nothing changed here, because the login may have.
+        self.disconnect(&url);
         Ok(())
     }
 
@@ -387,6 +436,14 @@ impl App {
                 let task = spawn_local(server::run(self.clone(), Rc::new(server.clone())));
                 self.connections.borrow_mut().insert(server.url.clone(), (server, task.abort_handle()));
             }
+        }
+    }
+
+    /// Removes the picture of an icon, if it is one that the window made.
+    fn forget_icon(&self, image: Option<PathBuf>) {
+        if let Some(image) = image.filter(|image| image.parent() == Some(&self.icons)) {
+            // It may be gone already.
+            std::fs::remove_file(image).ok();
         }
     }
 
@@ -459,6 +516,19 @@ impl App {
         self.store.borrow().cursor(server, topic)
     }
 
+    /// What a rule says about popups for a message, if there is one.
+    fn ruling(&self, server: &str, m: &Message) -> Option<Effect> {
+        let config = self.config.borrow();
+        let rule = config.rules.iter().find(|rule| rule.effect != Effect::Highlight && rule.fits(server, m));
+        rule.map(|rule| rule.effect)
+    }
+
+    /// Whether quiet hours are over a message right now.
+    fn is_quiet_time(&self, m: &Message) -> bool {
+        let minute = self.store.borrow().minute_of_day(now()).unwrap_or(0);
+        self.config.borrow().quiet.holds(minute, m.priority())
+    }
+
     /// Stores a message. Returns whether it should be shown.
     async fn record(self: &Rc<Self>, server: &str, m: &Message, first_fetch: bool) -> Result<bool> {
         // A server must not be able to write into topics that were never subscribed to.
@@ -472,7 +542,8 @@ impl App {
         {
             self.files.forget(&[(server.to_owned(), url)]);
         }
-        let change = self.store.borrow_mut().apply(server, m, !quiet)?;
+        let ruling = self.ruling(server, m);
+        let change = self.store.borrow_mut().apply(server, m, !quiet && ruling != Some(Effect::Mute))?;
         match change {
             Change::Nothing => Ok(false),
             Change::Cleared | Change::Deleted => {
@@ -484,8 +555,13 @@ impl App {
                     self.keep_file(server, m);
                 }
                 let least = topic.min_priority.max(self.config.borrow().popups.min_priority);
-                let wanted = !quiet && !topic.is_muted(now()) && m.priority() >= least && !self.is_paused();
-                Ok(wanted || origin == Origin::Test)
+                let held = !self.config.borrow().quiet.silent && self.is_quiet_time(m);
+                let wanted = match ruling {
+                    Some(Effect::Always) => true,
+                    Some(_) => false,
+                    None => !topic.is_muted(now()) && m.priority() >= least && !held,
+                };
+                Ok(wanted && !quiet && !self.is_paused() || origin == Origin::Test)
             }
         }
     }
@@ -516,7 +592,8 @@ impl App {
 
     async fn show(&self, server: &str, m: &Message) -> Result<()> {
         let topic = self.topic(server, &m.topic).unwrap_or_else(|| Topic::new(&m.topic));
-        self.popups.show(server, m, topic.label(), &topic.sound).await.context("cannot show a popup")
+        let silent = self.is_quiet_time(m) && self.ruling(server, m) != Some(Effect::Always);
+        self.popups.show(server, m, &topic, silent).await.context("cannot show a popup")
     }
 
     /// Handles what arrived while disconnected. The first fetch of a new topic only fills the history.

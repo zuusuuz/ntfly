@@ -1,7 +1,6 @@
 import QtQuick
 import QtQuick.Templates as T
 import io.github.zuusuuz.ntfly
-import "qrc:/ntfly/themes.js" as Themes
 
 /// The servers with their topics.
 Rectangle {
@@ -63,6 +62,7 @@ Rectangle {
             { name: "Send test notification", path: "M2.500 9L15.500 3l-4 12.500-3-5zM8.500 10.500L15.500 3", run: () => App.sendTest(server, topic.name) },
             null,
             { name: "Change friendly name", path: "M3 15l.8-3.500L12 3.300l2.700 2.700-8.200 8.200zM10.500 4.800l2.700 2.700", run: () => App.showOptions(server, topic.name, "label") },
+            { name: "Change icon", path: "M3 3h5v5H3zM12.500 3a2.500 2.500 0 1 0 0 5 2.500 2.500 0 0 0 0-5zM5.500 10.500L8.500 15.500h-6zM10.500 10.500h4.500v4.500h-4.500z", run: () => App.showOptions(server, topic.name, "icon") },
             { name: "Edit topic", path: "M7 3L5.500 15M12.500 3L11 15M3.500 7h12M2.500 11h12", run: () => App.showOptions(server, topic.name, "name") },
             topic.quiet
                 ? { name: "Unmute", path: "M9 2.500a4.500 4.500 0 0 0-4.500 4.500c0 4-1.500 5.500-1.500 5.500h12s-1.500-1.500-1.500-5.500A4.500 4.500 0 0 0 9 2.500zM7.500 15a1.700 1.700 0 0 0 3 0", run: () => App.mute(server, topic, 0) }
@@ -163,7 +163,6 @@ Rectangle {
                             id: topic
                             required property var modelData
                             readonly property bool icons: Theme.shape.icons !== undefined
-                            readonly property bool tiled: Theme.shape.icons === "tile"
                             text: App.label(modelData)
                             open: App.view === "topic" && App.current?.server === group.server.url
                                 && App.current?.topic === modelData.name
@@ -189,23 +188,14 @@ Rectangle {
                             }
 
                             contentItem: Item {
-                                Rectangle {
-                                    id: tile
+                                TopicIcon {
                                     visible: topic.icons
                                     x: 8
                                     anchors.verticalCenter: parent.verticalCenter
-                                    width: 24
-                                    height: 24
-                                    radius: 7
-                                    color: topic.tiled ? Themes.tile(topic.modelData.name) : "transparent"
-                                    Icon {
-                                        anchors.centerIn: parent
-                                        size: 16
-                                        box: 16
-                                        stroke: 1.7
-                                        color: topic.tiled ? "#ffffff" : Theme.side.muted
-                                        path: "M2.500 3.500h11v7.500H7.500L4.500 13.500V11h-2z"
-                                    }
+                                    name: topic.modelData.name
+                                    kind: topic.modelData.icon ?? ""
+                                    color: topic.modelData.icon_color ?? ""
+                                    picture: topic.modelData.icon_image ?? ""
                                 }
                                 Label {
                                     anchors.left: parent.left

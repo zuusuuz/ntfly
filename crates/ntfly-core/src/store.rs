@@ -20,6 +20,23 @@ pub struct Stored {
     pub sent: bool,
 }
 
+/// Which messages to list.
+#[derive(Default)]
+pub struct Filter<'a> {
+    pub server: &'a str,
+    /// Empty for all topics of all servers.
+    pub topic: &'a str,
+    /// Must be in the title or the text.
+    pub search: &'a str,
+    /// Seconds since 1970, from the first and before the second.
+    pub from: Option<i64>,
+    pub to: Option<i64>,
+    /// Between these times of any day, in minutes since midnight. It may run past midnight.
+    pub clock: Option<(u16, u16)>,
+    /// Those that were deleted, instead of the others.
+    pub deleted: bool,
+}
+
 /// What a message changed.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Change {
@@ -80,6 +97,13 @@ impl Store {
     }
 
     /// Server time to continue from, or None if this topic was never fetched.
+    /// The time of day on the user's clock, in minutes since midnight.
+    pub fn minute_of_day(&self, time: i64) -> Result<u16> {
+        let query = "SELECT strftime('%H', ?1, 'unixepoch', 'localtime') * 60
+            + strftime('%M', ?1, 'unixepoch', 'localtime')";
+        Ok(self.db.query_row(query, [time], |r| r.get(0))?)
+    }
+
     pub fn cursor(&self, server: &str, topic: &str) -> Result<Option<i64>> {
         Ok(self
             .db
@@ -154,31 +178,28 @@ impl Store {
         Ok(())
     }
 
-    /// The newest messages whose title or text contains `search`, newest first.
-    /// They are from one topic, or from all of them if `topic` is empty.
-    pub fn recent(&self, server: &str, topic: &str, search: &str, limit: u32) -> Result<Vec<Stored>> {
-        self.list(server, topic, search, limit, false)
-    }
-
-    /// The same for messages that were deleted.
-    pub fn deleted(&self, server: &str, topic: &str, search: &str, limit: u32) -> Result<Vec<Stored>> {
-        self.list(server, topic, search, limit, true)
-    }
-
-    fn list(&self, server: &str, topic: &str, search: &str, limit: u32, deleted: bool) -> Result<Vec<Stored>> {
-        let place = if topic.is_empty() { "?1 IS NOT NULL AND ?2 = ''" } else { "server = ?1 AND topic = ?2" };
-        let state = if deleted { "NOT NULL" } else { "NULL" };
+    /// The newest messages that match, newest first.
+    pub fn list(&self, filter: &Filter<'_>, limit: u32) -> Result<Vec<Stored>> {
+        let place = if filter.topic.is_empty() { "?1 IS NOT NULL AND ?2 = ''" } else { "server = ?1 AND topic = ?2" };
+        let state = if filter.deleted { "NOT NULL" } else { "NULL" };
+        let (start, end) = filter.clock.unzip();
         let mut query = self.db.prepare_cached(&format!(
             "SELECT json, unread, EXISTS (
                  SELECT 1 FROM sent s WHERE s.server = m.server AND s.topic = m.topic AND s.sequence = m.sequence
-             ), server FROM message m
+             ), server FROM (
+                 SELECT *, strftime('%H', time, 'unixepoch', 'localtime') * 60
+                     + strftime('%M', time, 'unixepoch', 'localtime') AS minute FROM message
+             ) m
              WHERE {place} AND deleted IS {state} AND (?3 = '' OR
                  instr(lower(coalesce(json ->> 'title', '') || char(10) || coalesce(json ->> 'message', '')), lower(?3)))
-             ORDER BY time DESC, arrival DESC LIMIT ?4",
+             AND (?4 IS NULL OR time >= ?4) AND (?5 IS NULL OR time < ?5)
+             AND (?6 IS NULL OR CASE WHEN ?6 <= ?7 THEN minute BETWEEN ?6 AND ?7 ELSE minute >= ?6 OR minute <= ?7 END)
+             ORDER BY time DESC, arrival DESC LIMIT ?8",
         ))?;
-        let rows = query.query_map(params![server, topic, search, limit], |r| {
-            Ok((r.get::<_, String>(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
-        })?;
+        let rows = query.query_map(
+            params![filter.server, filter.topic, filter.search, filter.from, filter.to, start, end, limit],
+            |r| Ok((r.get::<_, String>(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )?;
         rows.map(|row| {
             let (json, unread, sent, server) = row?;
             Ok(Stored { server, message: serde_json::from_str(&json)?, unread, sent })
@@ -326,6 +347,12 @@ mod tests {
         .unwrap()
     }
 
+    impl Store {
+        fn recent(&self, server: &str, topic: &str, search: &str, limit: u32) -> Result<Vec<Stored>> {
+            self.list(&Filter { server, topic, search, ..Default::default() }, limit)
+        }
+    }
+
     #[test]
     fn follows_a_sequence() {
         let mut s = Store::in_memory().unwrap();
@@ -375,6 +402,28 @@ mod tests {
     }
 
     #[test]
+    fn filters_by_time() {
+        let mut s = Store::in_memory().unwrap();
+        // The same minute of three days, and one three hours later.
+        let times = [("a", 0), ("b", 86_400), ("c", 2 * 86_400), ("d", 2 * 86_400 + 3 * 3600)];
+        for (id, time) in times {
+            s.apply(S, &msg(id, 86_400 * 1000 + time, "message", None), true).unwrap();
+        }
+        let find = |from: Option<i64>, to: Option<i64>, clock| -> String {
+            let day = |t: i64| 86_400 * (1000 + t);
+            let filter = Filter { from: from.map(day), to: to.map(day), clock, ..Default::default() };
+            s.list(&filter, 9).unwrap().into_iter().map(|m| m.message.id).collect()
+        };
+        assert_eq!(find(None, None, None), "dcba");
+        assert_eq!(find(Some(1), None, None), "dcb");
+        assert_eq!(find(Some(1), Some(2), None), "b");
+        // Wherever this test runs, midnight there is some minute here.
+        let minute = s.minute_of_day(0).unwrap();
+        assert_eq!(find(None, None, Some((minute, minute))), "cba");
+        assert_eq!(find(None, None, Some(((minute + 1) % 1440, (minute + 1439) % 1440))), "d");
+    }
+
+    #[test]
     fn deletes_and_lists_everything() {
         let mut s = Store::in_memory().unwrap();
         for (server, id) in [(S, "a"), ("https://other", "b"), (S, "c")] {
@@ -390,7 +439,10 @@ mod tests {
         assert_eq!(s.apply(S, &msg("a", 1, "message", None), true).unwrap(), Change::Nothing);
         s.delete(S, "t", None, 2000).unwrap();
         assert_eq!((all(&s), s.unread(S, "t").unwrap()), (vec!["https://other b".into()], 0));
-        assert_eq!((s.count_deleted().unwrap(), s.deleted("", "", "", 9).unwrap().len()), (2, 2));
+        assert_eq!(
+            (s.count_deleted().unwrap(), s.list(&Filter { deleted: true, ..Default::default() }, 9).unwrap().len()),
+            (2, 2)
+        );
         // Taking back the second deletion leaves the first one.
         s.restore(S, "t", None, Some(2000)).unwrap();
         assert_eq!(all(&s), ["https://s c", "https://other b"]);

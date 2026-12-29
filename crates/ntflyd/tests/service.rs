@@ -351,10 +351,28 @@ async fn shows_updates_and_survives_a_restart() {
         ask(json!({"do": "state"})).await.unwrap()["servers"][0]["problem"].is_null().then_some(())
     })
     .await;
-    let base = setup.popup_count();
     ask(json!({"do": "mark_read"})).await.unwrap();
     let state = ask(json!({"do": "state"})).await.unwrap();
     assert!(state["servers"][0]["topics"].as_array().unwrap().iter().all(|t| t["unread"] == 0));
+
+    // Rules decide by words, and quiet hours by the clock. The last popup proves that the others were handled.
+    let base = setup.popup_count();
+    let rules = json!([{"words": "boring", "do": "mute"}, {"words": "fire, smoke", "do": "always"},
+        {"words": "dull", "do": "highlight", "color": "#123456"}]);
+    ask(json!({"do": "save_rules", "rules": rules})).await.unwrap();
+    setup.publish(json!({"topic": "home", "message": "Boring, dull"})).await;
+    setup.publish(json!({"topic": "quiet", "message": "Smoke!"})).await;
+    assert_eq!(setup.popup(base).await.body, "Smoke!");
+    assert_eq!(unread().await, 0);
+    assert_eq!(list("home", "").await[0]["highlight"], "#123456");
+    let quiet = |on| json!({"do": "save_quiet", "quiet": {"on": on, "from": "00:00", "to": "23:59", "priority": 5}});
+    ask(quiet(true)).await.unwrap();
+    setup.publish(json!({"topic": "home", "message": "sleep well"})).await;
+    setup.publish(json!({"topic": "home", "message": "wake up", "priority": 5})).await;
+    assert_eq!(setup.popup(base + 1).await.body, "wake up");
+    ask(quiet(false)).await.unwrap();
+    ask(json!({"do": "mark_read"})).await.unwrap();
+    let base = setup.popup_count();
 
     // The server restarts. A message sent meanwhile is shown once, and nothing is shown twice.
     tokio::time::sleep(Duration::from_millis(1500)).await; // ntfy writes its cache in batches

@@ -2,18 +2,43 @@ import QtQuick
 import QtQuick.Templates as T
 import io.github.zuusuuz.ntfly
 
-/// The messages of the open topic, with the newest at the bottom.
+/// The messages of the open topic, with the newest at the bottom or at the top.
 Item {
     id: area
     property Look look: Theme
 
     readonly property int side: width < 600 ? 12 : 24
+    /// Whether the newest message is at the top.
+    readonly property bool down: App.prefs.order === "down"
+    onDownChanged: App.jumpToNewest()
+
+    // What the search menu limits the list to.
+    Item {
+        id: span
+        visible: App.when !== null
+        width: parent.width
+        height: visible ? 44 : 0
+        Btn {
+            look: area.look
+            x: Math.round((parent.width - Math.min(820, parent.width - 2 * area.side)) / 2)
+            y: 12
+            implicitHeight: 30
+            pad: 12
+            on: look.page
+            line: look.page.line
+            font.pixelSize: look.smallSize
+            text: `${App.whenText}   ×`
+            Accessible.name: `Show all again, not only ${App.whenText}`
+            onClicked: App.when = null
+        }
+    }
 
     ListView {
         id: list
         // Few messages start at the top. More of them fill the area and stay at the newest.
+        y: span.height
         width: parent.width
-        height: Math.min(parent.height, Math.max(112, wanted))
+        height: Math.min(parent.height - y - (area.down ? 12 : 0), Math.max(112, wanted))
         // Set a moment later, because the height decides in turn which messages are made.
         property real wanted: 0
         function fit() { wanted = contentHeight }
@@ -22,18 +47,21 @@ Item {
             positionViewAtIndex(index, ListView.Contain)
         }
         clip: true
-        verticalLayoutDirection: ListView.BottomToTop
+        verticalLayoutDirection: area.down ? ListView.TopToBottom : ListView.BottomToTop
         boundsBehavior: Flickable.StopAtBounds
         model: App.messages
         spacing: look.shape.gap
-        header: Item { height: 20 }
-        footer: Item { height: 24 }
+        header: Item { height: area.down ? 24 : 20 }
+        footer: Item { height: area.down ? 20 : 24 }
+        section.property: "day"
         cacheBuffer: 400
         T.ScrollBar.vertical: ScrollBar { look: area.look }
 
         property bool atNewest: true
-        onMovementEnded: atNewest = atYEnd
-        onAtYBeginningChanged: if (atYBeginning && count > 0 && !atYEnd) App.loadOlder()
+        readonly property bool isAtNewest: area.down ? atYBeginning : atYEnd
+        readonly property bool isAtOldest: area.down ? atYEnd : atYBeginning
+        onMovementEnded: atNewest = isAtNewest
+        onIsAtOldestChanged: if (isAtOldest && count > 0 && !isAtNewest) App.loadOlder()
         onContentHeightChanged: {
             Qt.callLater(fit)
             if (atNewest) Qt.callLater(positionViewAtBeginning)
@@ -46,22 +74,42 @@ Item {
             required property int index
             required property string json
             readonly property bool isOnScreen: y + height > list.contentY && y < list.contentY + list.height
+            // Only the topmost message of a day has the day above it.
+            readonly property string above: area.down ? ListView.previousSection : ListView.nextSection
+            readonly property string below: area.down ? ListView.nextSection : ListView.previousSection
+            readonly property bool grouped: App.prefs.days === true
+            readonly property bool startsDay: grouped && ListView.section !== above
             width: list.width
-            height: message.height
+            height: message.y + message.height
             // Hints reach over the next card.
             z: hover.hovered ? 1 : 0
             HoverHandler { id: hover }
             // A player that opens would otherwise push itself out of view.
             onHeightChanged: if (App.watching !== "" && App.watching === message.message.server + message.message.topic + message.message.sequence) Qt.callLater(list.show, index)
+            Text {
+                visible: row.startsDay
+                x: message.x + 4
+                y: row.above === "" ? 0 : 14
+                height: 28
+                text: visible ? App.dayText(row.ListView.section) : ""
+                color: look.page.text
+                font.family: look.font
+                font.pixelSize: look.textSize
+                font.weight: Font.DemiBold
+                textFormat: Text.PlainText
+                Accessible.role: Accessible.Heading
+            }
             MessageCard {
                 id: message
+                y: !row.startsDay ? 0 : row.above === "" ? 30 : 44
+                underDay: row.grouped
                 look: area.look
                 x: Math.round((parent.width - width) / 2)
                 width: Math.min(820, parent.width - 2 * area.side)
                 message: JSON.parse(row.json)
                 playing: row.isOnScreen
-                first: row.index === list.count - 1
-                last: row.index === 0
+                first: row.startsDay || row.index === (area.down ? 0 : list.count - 1)
+                last: row.grouped && row.ListView.section !== row.below || row.index === (area.down ? list.count - 1 : 0)
             }
         }
 
@@ -81,14 +129,15 @@ Item {
             const step = event.pixelDelta.y !== 0 ? event.pixelDelta.y : event.angleDelta.y / 120 * 80
             const top = list.originY, bottom = list.originY + list.contentHeight - list.height
             list.contentY = Math.max(top, Math.min(Math.max(top, bottom), list.contentY - step))
-            list.atNewest = list.atYEnd
+            list.atNewest = list.isAtNewest
         }
     }
 
     Btn {
         look: area.look
-        anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: App.notice ? 64 : 10 }
-        visible: !list.atNewest && !list.atYEnd
+        anchors.horizontalCenter: parent.horizontalCenter
+        y: area.down ? list.y + 10 : parent.height - height - (App.notice ? 64 : 10)
+        visible: !list.atNewest && !list.isAtNewest
         text: "Newest"
         on: look.page
         line: look.page.line
@@ -99,7 +148,8 @@ Item {
         anchors.horizontalCenter: parent.horizontalCenter
         y: 72
         visible: App.loaded && App.messages.count === 0
-        text: App.search !== "" ? "No messages match your search." : "No messages yet."
+        text: App.when ? `No messages ${App.search !== "" ? `with “${App.search}” ` : ""}from this time.`
+            : App.search !== "" ? "No messages match your search." : "No messages yet."
         color: look.page.muted
         font.family: look.font
         font.pixelSize: look.textSize

@@ -8,11 +8,13 @@ fn main() {
         "Attachment",
         "Btn",
         "Card",
+        "Caret",
         "ColorPicker",
         "Confirm",
         "DeletedPage",
         "Field",
         "Icon",
+        "IconPicker",
         "Labelled",
         "theme/Look",
         "Main",
@@ -30,9 +32,15 @@ fn main() {
         "Setting",
         "Shadow",
         "SoundPicker",
+        "TopicIcon",
         "TopicPage",
         "Words",
+        "SearchMenu",
         "Segments",
+        "SendTo",
+        "Swatches",
+        "SignIn",
+        "RuleForm",
         "ServerForm",
         "SettingsPage",
         "Sidebar",
@@ -49,6 +57,7 @@ fn main() {
         .qrc("qml/resources.qrc")
         .file("src/backend.rs")
         .cpp_file("cpp/highlighter.cpp")
+        .cpp_file("cpp/icon.cpp")
         .include_dir("cpp")
         .build();
 }

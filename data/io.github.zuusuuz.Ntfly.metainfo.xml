@@ -14,7 +14,8 @@
     <ul>
       <li>Any number of servers and topics, with logins and private certificates</li>
       <li>Sending with title, tags, priority, schedule, files and GIFs</li>
-      <li>Six themes, light and dark</li>
+      <li>Quiet hours, and rules for messages with certain words</li>
+      <li>Six themes, light and dark, and an icon for every topic</li>
     </ul>
   </description>
   <launchable type="desktop-id">io.github.zuusuuz.Ntfly.desktop</launchable>

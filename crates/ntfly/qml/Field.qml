@@ -22,6 +22,7 @@ T.TextField {
     selectionColor: look.accent
     selectedTextColor: look.colors.onAccent
     selectByMouse: true
+    cursorDelegate: Caret { look: field.look }
     font.family: look.font
     font.pixelSize: look.textSize
     Accessible.name: label !== "" ? label : placeholderText

@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    config::{History, Popups, Server, Topic},
+    config::{Effect, History, Popups, Quiet, Rule, Server, Topic},
     emoji,
     message::{Action, Media, is_safe_link},
     render,
@@ -39,6 +39,14 @@ pub enum Request {
         /// Those that the user deleted, instead of the others.
         #[serde(default)]
         deleted: bool,
+        /// Only from this time on, and before that one, in seconds since 1970.
+        #[serde(default)]
+        from: Option<i64>,
+        #[serde(default)]
+        to: Option<i64>,
+        /// Only between these times of any day, in minutes since midnight.
+        #[serde(default)]
+        clock: Option<(u16, u16)>,
     },
     /// Answers with the time the server will deliver the message at.
     Publish(Publish),
@@ -95,6 +103,20 @@ pub enum Request {
     SaveServer {
         server: Server,
     },
+    /// Checks a login, then saves the server with it, like `SaveServer`. The secret waits in the keyring
+    /// at [`pending_login`]. A password is only used to get an access token, which is kept in its place.
+    /// Answers with an [`Account`].
+    SignIn {
+        server: Server,
+    },
+    /// Forgets the login of a server, there as well if it was made for this app.
+    SignOut {
+        url: String,
+    },
+    /// Asks the server about the user who is signed in. Answers with an [`Account`].
+    Account {
+        url: String,
+    },
     RemoveServer {
         url: String,
     },
@@ -114,6 +136,16 @@ pub enum Request {
     },
     SaveHistory {
         history: History,
+    },
+    SaveQuiet {
+        quiet: Quiet,
+    },
+    SaveRules {
+        rules: Vec<Rule>,
+    },
+    /// Adds "Send with Ntfly" to the menus of the file managers that are installed, or removes it.
+    SendFromFiles {
+        on: bool,
     },
     /// Lets the user hear a sound, named as in [`Popups::sound`].
     PlaySound {
@@ -150,12 +182,43 @@ pub struct Link {
     pub name: String,
 }
 
+/// Where in the keyring a login waits until the server has accepted it.
+pub fn pending_login(url: &str) -> String {
+    format!("{url} (signing in)")
+}
+
+/// What a server says about a user, as far as the window shows it.
+#[derive(Debug, Default, Serialize)]
+pub struct Account {
+    pub username: String,
+    /// The plan, on servers that sell some.
+    pub tier: Option<String>,
+    /// Messages sent today, and how many may be.
+    pub messages: u64,
+    pub messages_limit: u64,
+    /// Bytes of files that are on the server, and how many may be.
+    pub files: u64,
+    pub files_limit: u64,
+    /// The topics on this server that the user follows on other devices.
+    pub topics: Vec<AccountTopic>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct AccountTopic {
+    pub name: String,
+    pub display_name: String,
+}
+
 #[derive(Debug, Serialize)]
 pub struct State {
     pub servers: Vec<ServerState>,
     pub popups: Popups,
     pub history: History,
+    pub quiet: Quiet,
+    pub rules: Vec<Rule>,
     pub starts_at_login: bool,
+    /// Whether the file managers offer to send files.
+    pub send_from_files: bool,
     /// How many messages can be brought back.
     pub deleted: u32,
 }
@@ -186,6 +249,9 @@ pub struct Copy {
     pub moves: bool,
 }
 
+/// The colour of a highlight that names none.
+const MARK: &str = "#e5a50a";
+
 /// A message, ready to be shown.
 #[derive(Debug, Serialize)]
 pub struct MessageView {
@@ -202,6 +268,8 @@ pub struct MessageView {
     pub html: String,
     pub sent: bool,
     pub unread: bool,
+    /// The colour that a rule marks it with, or empty.
+    pub highlight: String,
     pub click: Option<String>,
     pub file: Option<FileView>,
     pub actions: Vec<ActionView>,
@@ -230,8 +298,10 @@ pub struct ActionView {
     pub value: Option<String>,
 }
 
-impl From<Stored> for MessageView {
-    fn from(Stored { server, message: m, unread, sent }: Stored) -> Self {
+impl MessageView {
+    pub fn new(Stored { server, message: m, unread, sent }: Stored, rules: &[Rule]) -> Self {
+        let marks = rules.iter().find(|rule| rule.effect == Effect::Highlight && rule.fits(&server, &m));
+        let highlight = marks.map(|rule| if rule.color.is_empty() { MARK.into() } else { rule.color.clone() });
         let (icons, tags) = emoji::split(&m.tags);
         // What ntfy writes when a file came without a message. The file itself says as much.
         let only_names_file =
@@ -243,6 +313,7 @@ impl From<Stored> for MessageView {
             html: if only_names_file { String::new() } else { render::page(&m.message, m.is_markdown()) },
             sent,
             unread,
+            highlight: highlight.unwrap_or_default(),
             sequence: m.sequence().to_owned(),
             time: m.time,
             title: m.title,

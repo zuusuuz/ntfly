@@ -22,6 +22,8 @@ name = "example-topic"
 # muted = false
 # min_priority = 1             # 1 to 5; lower messages show no popup
 # sound = "chime"              # instead of the sound below
+# icon = "server"              # the name of an icon in the window, or "text:NB" for letters
+# icon_color = "#3d86c6"
 
 [popups]
 markdown = "auto"              # "auto", "always" or "never"
@@ -33,3 +35,19 @@ hide_text = false              # true: popups only say which topic has a new mes
 [history]
 days = 90                      # 0 keeps everything
 deleted_days = 30              # how long deleted messages can be brought back
+
+[quiet]
+on = false                     # true: hold popups back at these hours, every day
+from = "22:00"
+to = "07:00"
+priority = 5                   # messages from this priority on are shown anyway
+silent = false                 # true: show the others as well, but without a sound
+
+# What to do with messages that contain certain words.
+#
+# [[rule]]
+# words = "failed, error"      # any of them, in the title, the text or the tags
+# do = "highlight"             # or "mute" (no popup, already read) or "always" (popup even when muted or quiet)
+# color = "#e5a50a"            # only for "highlight"
+# server = "https://ntfy.sh"   # only in this topic; leave both out for all
+# topic = "example-topic"

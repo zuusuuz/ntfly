@@ -1,6 +1,6 @@
 //! What Ntfly leaves with the desktop: its icon and the entry that starts it at login.
 
-use std::{collections::HashMap, env, fs, path::PathBuf};
+use std::{collections::HashMap, env, fs, os::unix::fs::PermissionsExt, path::PathBuf};
 
 use anyhow::{Context, Result, bail};
 use ntfly_core::{api::APP_ID, portal};
@@ -55,6 +55,76 @@ pub async fn set_start_at_login(bus: &Connection, on: bool) -> Result<()> {
         fs::write(&entry, text).with_context(|| format!("cannot write {}", entry.display()))?;
     } else if entry.exists() {
         fs::remove_file(&entry).with_context(|| format!("cannot remove {}", entry.display()))?;
+    }
+    Ok(())
+}
+
+const SEND: &str = "Send with Ntfly";
+
+/// The file managers whose menus can be extended by a file of ours: the program, the file, and its text.
+/// Each of them gets the way to our window, first as desktop entries want it and then as a shell does.
+type Extension = (&'static str, PathBuf, fn(&str, &str) -> String);
+
+fn file_menus() -> Result<Vec<Extension>> {
+    let data = base_dir("XDG_DATA_HOME", ".local/share")?;
+    let config = base_dir("XDG_CONFIG_HOME", ".config")?;
+    let script: fn(&str, &str) -> String =
+        |_, shell| format!("#!/bin/sh\n# Added by Ntfly's settings.\n[ -f \"$1\" ] && exec {shell} --send \"$1\"\n");
+    Ok(vec![
+        ("dolphin", data.join(format!("kio/servicemenus/{APP_ID}.desktop")), |entry, _| {
+            format!(
+                "[Desktop Entry]\nType=Service\nX-KDE-ServiceTypes=KonqPopupMenu/Plugin\n\
+                 MimeType=application/octet-stream;\nX-KDE-RequiredNumberOfUrls=1\nX-KDE-Protocol=file\n\
+                 X-KDE-Priority=TopLevel\nActions=send\n\n\
+                 [Desktop Action send]\nName={SEND}\nIcon={APP_ID}\nExec={entry} --send %f\n"
+            )
+        }),
+        ("thunar", data.join(format!("Thunar/sendto/{APP_ID}.desktop")), |entry, _| {
+            format!("[Desktop Entry]\nType=Application\nName=Ntfly\nIcon={APP_ID}\nExec={entry} --send %f\n")
+        }),
+        ("nautilus", data.join(format!("nautilus/scripts/{SEND}")), script),
+        ("caja", config.join(format!("caja/scripts/{SEND}")), script),
+        ("nemo", data.join(format!("nemo/actions/{APP_ID}.nemo_action")), |entry, _| {
+            format!(
+                "[Nemo Action]\nName={SEND}\nIcon-Name={APP_ID}\nExec={entry} --send %F\n\
+                 Selection=s\nExtensions=nodirs;\nQuote=double\n"
+            )
+        }),
+    ])
+}
+
+/// Whether the menus of file managers offer to send a file.
+pub fn sends_from_files() -> bool {
+    file_menus().is_ok_and(|menus| menus.iter().any(|(_, file, _)| file.exists()))
+}
+
+/// Adds that to the file managers that are installed, or removes it from all.
+pub fn set_send_from_files(on: bool) -> Result<()> {
+    if on && in_flatpak() {
+        bail!("inside a Flatpak, Ntfly cannot reach the file manager");
+    }
+    if !on {
+        for (_, file, _) in file_menus()?.iter().filter(|(_, file, _)| file.exists()) {
+            fs::remove_file(file).with_context(|| format!("cannot remove {}", file.display()))?;
+        }
+        return Ok(());
+    }
+    let window = env::current_exe()?.with_file_name("ntfly");
+    let window = window.to_str().context("the program is in a folder with an unusual name")?;
+    let (entry, shell) = (quote(window), format!("'{}'", window.replace('\'', r"'\''")));
+    let paths = env::var_os("PATH").unwrap_or_default();
+    let is_installed = |program: &str| env::split_paths(&paths).any(|dir| dir.join(program).is_file());
+    let mut found = false;
+    for (_, file, text) in file_menus()?.iter().filter(|(program, ..)| is_installed(program)) {
+        fs::create_dir_all(file.parent().context("no folder for the menu")?)?;
+        fs::write(file, text(&entry, &shell))
+            // KDE runs entries of the user only if they are marked as programs, and scripts need it anyway.
+            .and_then(|()| fs::set_permissions(file, fs::Permissions::from_mode(0o755)))
+            .with_context(|| format!("cannot write {}", file.display()))?;
+        found = true;
+    }
+    if !found {
+        bail!("this works with Dolphin, Files (Nautilus), Thunar, Nemo and Caja, and none of them is installed");
     }
     Ok(())
 }

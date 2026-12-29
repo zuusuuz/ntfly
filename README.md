@@ -12,9 +12,12 @@ A native [ntfy](https://ntfy.sh) client for Linux: small, quick, and at home in 
 - Fetches messages missed while offline, and sums them up when there are many
 - Tray icon with unread counts, "mark as read" and a one-hour pause
 - Password, access token, private certificate authority and client certificate support
-- Local history, with search
+- Signing in to your own server or ntfy.sh in the window. A password is swapped for an access token where the server allows it, and the topics of your account can be added with a click
+- Local history, with search by words, day and time of day, the latest first or last, and grouped by day if you like
 - A window to read, send (title, tags, priority, schedule, file, with markdown shown as you type) and change settings
-- Friendly names for topics, and a view of all topics together
+- Friendly names and icons for topics (208 to pick from, letters, or a picture of your own), and a view of all topics together
+- Quiet hours that let urgent messages through, and rules that highlight, mute or always show messages with certain words
+- "Send with Ntfly" in the menus of Dolphin, Files (Nautilus), Thunar, Nemo and Caja, if you turn it on
 - A menu for every topic: rename, edit, mute (also for a while), test notification, options, unsubscribe
 - Images, GIFs, videos and sounds shown inside messages, and kept after the server has deleted them
 - Deleting messages, with undo and a list of deleted ones, by topic, to bring back or remove for good
@@ -74,6 +77,10 @@ Build a deb or rpm on the distribution you want to use it on, or an older one: i
 - `crates/ntfly-core`: messages, markdown, configuration and history. No desktop code.
 - `crates/ntflyd`: the background service. It does not use Qt.
 - `crates/ntfly`: the window, in Rust and QML. It talks to the service over the session bus, and all its memory is freed when it closes. The themes are in `qml/themes.js`.
+
+## Icons
+
+Most topic icons are from [Lucide](https://lucide.dev) (ISC, see `data/icons-licence.txt`), and those of apps from [Simple Icons](https://simpleicons.org) (CC0). The logos are trademarks of their owners.
 
 ## Tests
 

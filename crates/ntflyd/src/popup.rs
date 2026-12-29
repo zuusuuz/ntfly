@@ -5,7 +5,7 @@ use std::{cell::RefCell, collections::HashMap, path::PathBuf};
 use anyhow::Result;
 use ntfly_core::{
     api::APP_ID,
-    config::{Markdown, Popups as Options},
+    config::{Markdown, Popups as Options, Topic},
     emoji,
     message::{Action, Message, is_safe_link},
     render::{self, Target},
@@ -78,8 +78,9 @@ impl Popups {
         sounds::play(sounds::file(sound, &self.sounds)?.as_deref()).await
     }
 
-    /// `sound` is what the topic wants, or empty.
-    pub async fn show(&self, server: &str, m: &Message, label: &str, sound: &str) -> Result<()> {
+    /// `silent` is for popups without a sound, whatever the settings say.
+    pub async fn show(&self, server: &str, m: &Message, topic: &Topic, silent: bool) -> Result<()> {
+        let label = topic.label();
         // Asked each time, because the desktop's notification service can be replaced while we run.
         let abilities = self.proxy.get_capabilities().await?;
         let can = |what: &str| abilities.iter().any(|a| a == what);
@@ -132,8 +133,11 @@ impl Popups {
             _ => 1,
         };
         let mut hints = hints(label, urgency);
-        let sound = if sound.is_empty() { &options.sound } else { sound };
-        if sound == "none" || priority < options.sound_priority {
+        if let Some(image) = topic.icon_image.as_ref().filter(|image| image.exists()) {
+            hints.insert("image-path", image.to_string_lossy().into_owned().into());
+        }
+        let sound = if topic.sound.is_empty() { &options.sound } else { &topic.sound };
+        if silent || sound == "none" || priority < options.sound_priority {
             hints.insert("suppress-sound", true.into());
         } else {
             match sounds::file(sound, &self.sounds) {

@@ -11,9 +11,17 @@ use cxx_qt_lib::{QGuiApplication, QQmlApplicationEngine, QString, QUrl};
 use ntfly_core::api::APP_ID;
 
 fn main() -> ExitCode {
-    let mut arguments = env::args().skip(1);
-    let (server, topic) = (arguments.next().unwrap_or_default(), arguments.next().unwrap_or_default());
-    match service::first_window(&server, &topic) {
+    let mut arguments = env::args_os().skip(1);
+    let first = arguments.next().unwrap_or_default();
+    let text = |argument: Option<std::ffi::OsString>| argument.unwrap_or_default().to_string_lossy().into_owned();
+    let (server, topic, file) = if first == "--send" {
+        // From a file manager. The window may be open already, in another folder.
+        let file = arguments.next().and_then(|file| std::path::absolute(file).ok());
+        (String::new(), String::new(), text(file.map(Into::into)))
+    } else {
+        (text(Some(first)), text(arguments.next()), String::new())
+    };
+    match service::first_window(&server, &topic, &file) {
         Ok(true) => {}
         Ok(false) => return ExitCode::SUCCESS,
         Err(e) => {

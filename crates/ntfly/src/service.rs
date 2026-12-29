@@ -42,6 +42,8 @@ pub enum News {
     Called {
         server: String,
         topic: String,
+        /// A file to send, or empty.
+        file: String,
         token: String,
     },
     Quit,
@@ -87,8 +89,8 @@ struct Window(UnboundedSender<News>);
 
 #[interface(name = "io.github.zuusuuz.Ntfly.Window")]
 impl Window {
-    fn show(&self, server: String, topic: String, token: String) {
-        let _ = self.0.send(News::Called { server, topic, token });
+    fn show(&self, server: String, topic: String, file: String, token: String) {
+        let _ = self.0.send(News::Called { server, topic, file, token });
     }
 
     fn quit(&self) {
@@ -97,20 +99,21 @@ impl Window {
 }
 
 /// Makes this the only window. If there is one already, it is brought to the front instead.
-pub fn first_window(server: &str, topic: &str) -> Result<bool> {
+pub fn first_window(server: &str, topic: &str, file: &str) -> Result<bool> {
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
     let (called, calls) = unbounded_channel();
     let bus = runtime.block_on(async {
         let bus = Connection::session().await.context("no desktop session was found")?;
-        if !topic.is_empty() {
-            let _ = called.send(News::Called { server: server.into(), topic: topic.into(), token: String::new() });
+        if !topic.is_empty() || !file.is_empty() {
+            let token = String::new();
+            let _ = called.send(News::Called { server: server.into(), topic: topic.into(), file: file.into(), token });
         }
         bus.object_server().at(WINDOW_PATH, Window(called)).await?;
         match bus.request_name_with_flags(WINDOW_NAME, fdo::RequestNameFlags::DO_NOT_QUEUE).await {
             Ok(fdo::RequestNameReply::PrimaryOwner) => Ok(Some(bus)),
             Ok(_) | Err(zbus::Error::NameTaken) => {
                 let token = env::var("XDG_ACTIVATION_TOKEN").unwrap_or_default();
-                let arguments = (server, topic, token);
+                let arguments = (server, topic, file, token);
                 let show = bus.call_method(Some(WINDOW_NAME), WINDOW_PATH, Some(WINDOW_NAME), "Show", &arguments);
                 tokio::time::timeout(Duration::from_secs(5), show)
                     .await

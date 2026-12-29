@@ -1,6 +1,7 @@
 pragma Singleton
 import QtQuick
 import io.github.zuusuuz.ntfly
+import "qrc:/ntfly/samples.js" as Samples
 
 /// What the window knows, and everything it can ask the background service for.
 QtObject {
@@ -11,9 +12,10 @@ QtObject {
         onQuitting: Qt.quit()
         onChanged: refresher.restart()
         onConnectedChanged: if (connected) app.tellViewing()
-        onCalled: (server, topic) => {
+        onCalled: (server, topic, file) => {
             if (topic !== "") app.open(server, topic)
             app.raised()
+            if (file !== "") app.sendFile(file)
         }
     }
     readonly property Timer refresher: Timer {
@@ -25,12 +27,18 @@ QtObject {
         theme: "auto", mode: "system", own: {}, tray: true, last: null,
         // Colours from KDE's settings, the looks of single topics, and pictures from other servers without a click.
         kde: true, looks: {}, elsewhere: false,
-        date: "", time: "", enter: "send"
+        date: "", time: "", enter: "send",
+        // The newest message last or first ("up" or "down"), headings for days, and dates beside
+        // times: of "older" messages, "always" or "never".
+        order: "up", days: false, dates: "older"
     }, stored())
     property var servers: []
     property var popups: ({ markdown: "auto", sound: "none", sound_priority: 1, min_priority: 1, hide_text: false })
     property var history: ({ days: 90, hours: 0, deleted_days: 30 })
+    property var quiet: ({ on: false, from: "22:00", to: "07:00", priority: 5, silent: false })
+    property var rules: []
     property bool startsAtLogin: false
+    property bool sendsFromFiles: false
     /// Whether the first state has arrived.
     property bool ready: false
 
@@ -45,6 +53,17 @@ QtObject {
     readonly property bool all: current !== null && current.topic === ""
     readonly property string currentLabel: all ? "All notifications" : currentTopic ? label(currentTopic) : ""
     property string search: ""
+    /// Which days and times to show, or null for all: { first, last, start, end }. The days are like
+    /// "2026-12-31" or empty, and the times of day are minutes, or -1.
+    property var when: null
+    /// Such a day. It changes at midnight, and with it whatever shows dates.
+    property string today: keyOfDay(new Date())
+    readonly property Timer midnight: Timer {
+        interval: 20000
+        running: true
+        repeat: true
+        onTriggered: app.today = app.keyOfDay(new Date())
+    }
     property bool windowActive: false
     /// The message whose video or sound was started last.
     property string watching
@@ -75,8 +94,8 @@ QtObject {
     /// The field there to start in: "label", "name" or empty.
     property string optionsAt: ""
     function showOptions(server, topic, at) {
-        optionsOf = { server: server, topic: topic }
         optionsAt = at ?? ""
+        optionsOf = { server: server, topic: topic }
         view = "options"
     }
 
@@ -85,6 +104,10 @@ QtObject {
     /// Shows a dialog to pick a file with, where the desktop offers none.
     signal pickHere(string title, var done)
     signal raised()
+    /// Puts a file into the reply bar.
+    signal attach(string file)
+    /// Asks which topic a file should go to.
+    signal chooseTopic(string file)
     /// The list should show its newest message.
     signal jumpToNewest()
 
@@ -92,6 +115,10 @@ QtObject {
     property var waiting: ({})
 
     onSearchChanged: loadMessages()
+    onWhenChanged: {
+        loaded = false
+        loadMessages()
+    }
     onWindowActiveChanged: tellViewing()
     onViewChanged: {
         tellViewing()
@@ -149,13 +176,30 @@ QtObject {
             servers = state.servers
             popups = state.popups
             history = state.history
+            quiet = state.quiet
+            rules = state.rules
+            sendsFromFiles = state.send_from_files
             deletedCount = state.deleted
             startsAtLogin = state.starts_at_login
+            const first = !ready
             ready = true
             if (!currentTopic && !all) openAny()
             loadMessages()
             if (view === "deleted") loadDeleted()
+            if (first && fileToSend !== "") sendFile(fileToSend)
         })
+    }
+    /// A file from a file manager that waits for the topics to be known.
+    property string fileToSend: ""
+    function sendFile(file) {
+        fileToSend = ready ? "" : file
+        if (!ready) return
+        if (!backend.isFile(file)) return say("Only single files can be sent.")
+        const places = [].concat(...servers.map((s) => s.topics.map((t) => [s.server.url, t.name])))
+        if (places.length === 0) return say("Add a topic first, and then send the file.")
+        if (places.length > 1) return chooseTopic(file)
+        open(places[0][0], places[0][1])
+        attach(file)
     }
     /// The part of the settings to scroll to.
     property string setting: ""
@@ -186,8 +230,11 @@ QtObject {
         loaded = false
         limit = 60
         messages.clear()
-        if (search !== "") search = ""
-        else loadMessages()
+        // Each of these loads the messages by itself.
+        const plain = search === "" && when === null
+        search = ""
+        when = null
+        if (plain) loadMessages()
         tellViewing()
     }
     /// The service shows no popups for the topic on screen, and marks it as read.
@@ -198,10 +245,17 @@ QtObject {
 
     function loadMessages() {
         if (!current) return
-        const at = current, text = search
-        ask({ do: "messages", server: at.server, topic: at.topic, search: text, limit: limit }, (ok, list) => {
+        const at = current, text = search, span = when
+        const range = {}
+        if (span && span.first !== "") {
+            const end = dayOf(span.last)
+            range.from = dayOf(span.first).getTime() / 1000
+            range.to = new Date(end.getFullYear(), end.getMonth(), end.getDate() + 1).getTime() / 1000
+        }
+        if (span && (span.start >= 0 || span.end >= 0)) range.clock = [Math.max(0, span.start), span.end >= 0 ? span.end : 1439]
+        ask(Object.assign({ do: "messages", server: at.server, topic: at.topic, search: text, limit: limit }, range), (ok, list) => {
             // The user may have gone elsewhere in the meantime.
-            if (!ok || at !== current || text !== search) return
+            if (!ok || at !== current || text !== search || span !== when) return
             const first = !loaded
             loaded = true
             mayHaveOlder = list.length === limit
@@ -263,15 +317,18 @@ QtObject {
     /// Sends something to a topic, so that the user sees whether and how it arrives.
     function sendTest(server, topic) {
         const some = (list) => list[Math.floor(Math.random() * list.length)]
-        const [title, message, tags] = some([
-            ["Backup finished", "Copied **48.2 GB** in *14 minutes*.", ["white_check_mark"]],
-            ["Somebody is at the door", "Seen by the `front` camera.", ["door"]],
-            ["Disk almost full", "Only **6%** is left on `/home`.", ["warning"]],
-            ["Your tea is ready", "It has had its *four minutes*.", ["tea"]]
-        ])
-        ask({ do: "publish", server: server, topic: topic, title: title, message: `${message} This is a test from Ntfly.`, tags: tags, test: true },
+        // Not the same ones again before all others had their turn.
+        const fresh = Samples.SAMPLES.filter((s) => !usedSamples.includes(s))
+        const sample = some(fresh.length > 0 ? fresh : Samples.SAMPLES)
+        usedSamples = fresh.length > 1 ? [...usedSamples, sample] : [sample]
+        const [title, message, tags, calm] = sample
+        // The lowest heading is shown as small print.
+        const text = `${message}\n\nThis is a test from Ntfly.${calm ? `\n\n###### ${calm}` : ""}`
+        ask({ do: "publish", server: server, topic: topic, title: title, message: text, tags: tags, test: true },
             (ok, why) => say(ok ? "Test notification sent" : `The test was not sent: ${why}`))
     }
+
+    property var usedSamples: []
 
     /// Changes only what differs, so that the list neither jumps nor flickers.
     function showMessages(list, messages) {
@@ -287,7 +344,7 @@ QtObject {
                 if (messages.get(i).json !== json) messages.setProperty(i, "json", json)
                 return
             }
-            messages.insert(i, { key: key, json: json, place: `${m.server} ${m.topic}` })
+            messages.insert(i, { key: key, json: json, place: `${m.server} ${m.topic}`, day: keyOfDay(new Date(m.time * 1000)) })
         })
     }
 
@@ -326,12 +383,43 @@ QtObject {
         setPref("looks", looks)
     }
 
-    /// The time of a message, as the user likes to read it.
-    function timeText(seconds) {
-        const at = new Date(seconds * 1000), now = new Date()
-        const days = Math.round((new Date(now).setHours(0, 0, 0, 0) - new Date(at).setHours(0, 0, 0, 0)) / 86400000)
-        const clock = clockText(at)
-        return days === 0 ? clock : days === 1 ? `Yesterday ${clock}` : `${dateText(at)} ${clock}`
+    function keyOfDay(date) {
+        const two = (n) => String(n).padStart(2, "0")
+        return `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())}`
+    }
+    function dayOf(key) {
+        const [year, month, day] = key.split("-").map(Number)
+        return new Date(year, month - 1, day)
+    }
+    /// "Today", "Yesterday" or empty.
+    function dayWord(key) {
+        const now = dayOf(today)
+        return key === today ? "Today" : key === keyOfDay(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1)) ? "Yesterday" : ""
+    }
+    /// The heading above the messages of a day.
+    function dayText(key) {
+        const date = dayOf(key)
+        return `${dayWord(key) || date.toLocaleDateString(Qt.locale(), "dddd")}, ${dateText(date)}`
+    }
+    /// The time of a message, as the user likes to read it. `under` is for those below their day.
+    function timeText(seconds, under) {
+        const at = new Date(seconds * 1000), clock = clockText(at), key = keyOfDay(at)
+        if (prefs.dates === "always") return `${dateText(at)}  ${clock}`
+        if (prefs.dates === "never" || under || key === today) return clock
+        return `${dayWord(key) || dateText(at)}  ${clock}`
+    }
+    /// A time of day in minutes, or nothing for -1.
+    function clockOf(minutes) {
+        return minutes < 0 ? "" : clockText(new Date(2026, 0, 1, Math.floor(minutes / 60), minutes % 60))
+    }
+    /// What the search is limited to, in words.
+    readonly property string whenText: {
+        if (!when) return ""
+        const days = when.first === "" ? "" : when.first === when.last ? dayWord(when.first) || dateText(dayOf(when.first))
+            : `${dateText(dayOf(when.first))} – ${dateText(dayOf(when.last))}`
+        const times = when.start < 0 && when.end < 0 ? "" : when.end < 0 ? `after ${clockOf(when.start)}`
+            : when.start < 0 ? `before ${clockOf(when.end)}` : `${clockOf(when.start)} – ${clockOf(when.end)}`
+        return [days, times].filter((t) => t !== "").join(", ")
     }
     function clockText(at, format) {
         return at.toLocaleTimeString(Qt.locale(), (format ?? prefs.time) || Qt.locale().timeFormat(Locale.ShortFormat).replace(":ss", ""))
@@ -346,7 +434,8 @@ QtObject {
     function ownSettings(topic, change) {
         return Object.assign({
             name: topic.name, display_name: topic.display_name ?? "", muted: topic.muted, muted_until: topic.muted_until ?? 0,
-            min_priority: topic.min_priority, sound: topic.sound ?? ""
+            min_priority: topic.min_priority, sound: topic.sound ?? "",
+            icon: topic.icon ?? "", icon_color: topic.icon_color ?? "", icon_image: topic.icon_image ?? null
         }, change)
     }
     /// Mutes a topic for some seconds, for good without a number, or no longer if that is 0.
@@ -362,6 +451,7 @@ QtObject {
                 const look = topicLook(server, topic.name)
                 setTopicLook(server, topic.name, null)
                 setTopicLook(server, name, look)
+                optionsAt = ""
                 if (optionsOf?.topic === topic.name) optionsOf = { server: server, topic: name }
                 if (current?.server === server && current.topic === topic.name) {
                     current = { server: server, topic: name }
@@ -373,6 +463,9 @@ QtObject {
     }
     function savePopups(change) {
         ask({ do: "save_popups", popups: Object.assign({}, popups, change) }, (ok, why) => { if (!ok) say(why) })
+    }
+    function saveQuiet(change) {
+        ask({ do: "save_quiet", quiet: Object.assign({}, quiet, change) }, (ok, why) => { if (!ok) say(why) })
     }
     function saveHistory(change) {
         ask({ do: "save_history", history: Object.assign({}, history, change) }, (ok, why) => { if (!ok) say(why) })
@@ -415,5 +508,9 @@ QtObject {
         const save = () => ask({ do: "save_server", server: server }, done)
         if (secret === "") return save()
         backend.storeLogin(wait((ok, why) => ok ? save() : done(false, why)), server.url, secret)
+    }
+    /// Tries a login. The service takes the secret from the keyring, so that it is never on the bus.
+    function signIn(server, secret, done) {
+        backend.storeLogin(wait((ok, why) => ok ? ask({ do: "sign_in", server: server }, done) : done(false, why)), `${server.url} (signing in)`, secret)
     }
 }

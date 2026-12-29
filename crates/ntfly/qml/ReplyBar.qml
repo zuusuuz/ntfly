@@ -29,6 +29,7 @@ Item {
     Connections {
         target: App
         function onCurrentChanged() { bar.changeTopic() }
+        function onAttach(file) { bar.file = file }
     }
     Component.onCompleted: changeTopic()
     // Ready to type after coming back from the settings.
@@ -113,7 +114,7 @@ Item {
         look: bar.look
         id: box
         readonly property int most: 820
-        x: Math.max(0, (parent.width - width) / 2)
+        x: Math.round(Math.max(0, (parent.width - width) / 2))
         width: Math.min(most, parent.width)
         height: column.height
         radius: look.shape.rb
@@ -167,6 +168,7 @@ Item {
                     selectionColor: look.accent
                     selectedTextColor: look.colors.onAccent
                     selectByMouse: true
+                    cursorDelegate: Caret { look: bar.look }
                     wrapMode: TextEdit.Wrap
                     textFormat: TextEdit.PlainText
                     font.family: look.font

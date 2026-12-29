@@ -17,6 +17,9 @@ pub mod qobject {
         include!("cxx-qt-lib/qstring.h");
         type QString = cxx_qt_lib::QString;
 
+        include!("icon.h");
+        fn make_icon(from: &QString, to: &QString) -> bool;
+
         include!("highlighter.h");
         unsafe fn highlight_markdown(document: *mut QObject, quiet: &QString, link: &QString, code: &QString);
     }
@@ -69,6 +72,21 @@ pub mod qobject {
         #[qinvokable]
         fn desktop(self: &Self) -> QString;
 
+        /// Where to put the picture of a topic's icon, which must be a new file each time.
+        #[qinvokable]
+        #[cxx_name = "newIcon"]
+        fn new_icon(self: &Self) -> QString;
+
+        /// Makes a topic's icon out of any picture. Returns the new file, or an empty text.
+        #[qinvokable]
+        #[cxx_name = "makeIcon"]
+        fn make_icon(self: &Self, picture: &QString) -> QString;
+
+        /// Whether there is a file, and not a folder, that can be sent.
+        #[qinvokable]
+        #[cxx_name = "isFile"]
+        fn is_file(self: &Self, path: &QString) -> bool;
+
         #[qinvokable]
         #[cxx_name = "loadPrefs"]
         fn load_prefs(self: &Self) -> QString;
@@ -92,9 +110,9 @@ pub mod qobject {
         #[qsignal]
         fn changed(self: Pin<&mut Self>);
 
-        /// The window should come to the front, at a topic unless it is empty.
+        /// The window should come to the front, at a topic or with a file to send unless these are empty.
         #[qsignal]
-        fn called(self: Pin<&mut Self>, server: QString, topic: QString);
+        fn called(self: Pin<&mut Self>, server: QString, topic: QString, file: QString);
     }
 
     extern "RustQt" {
@@ -143,13 +161,13 @@ impl qobject::Backend {
             News::Quit => self.quitting(),
             News::Reply(id, Ok(json)) => self.replied(id, true, QString::from(&json)),
             News::Reply(id, Err(problem)) => self.replied(id, false, QString::from(&problem)),
-            News::Called { server, topic, token } => {
+            News::Called { server, topic, file, token } => {
                 if !token.is_empty() {
                     // Qt takes it from here when the window asks to come to the front.
                     // SAFETY: Qt reads it on this same thread, and no other thread uses the environment.
                     unsafe { std::env::set_var("XDG_ACTIVATION_TOKEN", token) };
                 }
-                self.called(QString::from(&server), QString::from(&topic));
+                self.called(QString::from(&server), QString::from(&topic), QString::from(&file));
             }
         }
     }
@@ -190,6 +208,19 @@ impl qobject::Backend {
         } else {
             "other"
         })
+    }
+
+    fn new_icon(&self) -> QString {
+        QString::from(&prefs::new_icon().map(|path| path.to_string_lossy().into_owned()).unwrap_or_default())
+    }
+
+    fn make_icon(&self, picture: &QString) -> QString {
+        let to = self.new_icon();
+        if !to.is_empty() && qobject::make_icon(picture, &to) { to } else { QString::default() }
+    }
+
+    fn is_file(&self, path: &QString) -> bool {
+        std::path::Path::new(&path.to_string()).is_file()
     }
 
     fn load_prefs(&self) -> QString {

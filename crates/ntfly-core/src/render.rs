@@ -4,7 +4,7 @@
 //! and other desktops keep fewer, so the output uses `b`, `i` and `a` and plain
 //! line breaks. Everything else becomes the closest plain text.
 
-use pulldown_cmark::{CowStr, Event, Options, Parser, Tag, TagEnd};
+use pulldown_cmark::{CowStr, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 
 use crate::message::is_safe_link;
 
@@ -158,9 +158,10 @@ fn render_markdown(text: &str, target: Target) -> String {
                         w.line();
                     }
                 }
-                Tag::Heading { .. } => {
+                Tag::Heading { level, .. } => {
                     w.line();
-                    w.tag("<b>");
+                    // The lowest level is small print.
+                    w.tag(if level == HeadingLevel::H6 { "<i>" } else { "<b>" });
                 }
                 Tag::BlockQuote(_) | Tag::CodeBlock(_) => {
                     w.line();
@@ -201,8 +202,8 @@ fn render_markdown(text: &str, target: Target) -> String {
             },
             Event::End(tag) => match tag {
                 TagEnd::Paragraph | TagEnd::Item => w.line(),
-                TagEnd::Heading(_) => {
-                    w.tag("</b>");
+                TagEnd::Heading(level) => {
+                    w.tag(if level == HeadingLevel::H6 { "</i>" } else { "</b>" });
                     w.line();
                 }
                 TagEnd::BlockQuote(_) | TagEnd::CodeBlock => {
@@ -256,6 +257,11 @@ mod tests {
 
     fn md(text: &str) -> String {
         body(text, true, Target::Markup)
+    }
+
+    #[test]
+    fn keeps_small_print_quiet() {
+        assert_eq!(body("# Loud\ntext\n###### small", true, Target::Markup), "<b>Loud</b>\ntext\n<i>small</i>");
     }
 
     #[test]

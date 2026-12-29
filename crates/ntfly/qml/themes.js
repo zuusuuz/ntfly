@@ -37,8 +37,8 @@ const THEMES = {
         light: "#f9f9f9 #f3f3f3 #f9f9f9 #ffffff #fdfdfd #fbfbfb #e0e0e0 #1a1a1a #5d5d5d #0067c0 #eaeaea #c42b1c" },
     darkly: { name: "Darkly", fonts: ["Poppins"], r: 11, rc: 18, rb: 22, gap: 4, join: true, icons: "tile",
         row: 40, title: [20, 600],
-        dark: "#2f343f #2f343f #2f343f #3a404d #2a2f39 #464d5c #4a5161 #eceff4 #b9c1ce #88c0d0 #434b5b #f2ab96",
-        light: "#f3f5f8 #e8ebf1 #f3f5f8 #ffffff #f3f5f8 #e6eaf1 #d3d9e3 #2b303b #535d6f #2b6a82 #d2dbe8 #ad381f" },
+        dark: "#2e3440 #394050 #2e3440 #3b4252 #394050 #4a5262 #4c566a #eceff4 #b9c1ce #88c0d0 #4c566a #f2ab96",
+        light: "#e9edf3 #f8f9fb #f3f5f8 #ffffff #f3f5f8 #e6eaf1 #d3d9e3 #2b303b #535d6f #2b6a82 #d8e0ec #ad381f" },
     material: { name: "ntfy Material", fonts: ["Roboto"], r: 4, rc: 4, rb: 4, gap: 16, icons: "plain",
         raised: "both", caps: true, glassHeader: true, headEnd: { dark: "#203631", light: "#56bda8" },
         row: 40, title: [20, 500],
@@ -115,10 +115,13 @@ function fromDesktop(id, mode, kde) {
             chip: kde["Button/BackgroundNormal"] ?? window, line: mix(text, window, 0.2), soft: accent ? mix(accent, window, 0.3) : mix(text, window, 0.15)
         })
     }
-    // Darkly draws its windows in the colour of the title bar.
+    // Darkly draws its windows in the colour of the title bar, with lighter sidebars.
+    const dark = mode === "dark"
+    const raised = luminance(view) > luminance(title) ? view : mix(text, title, 0.06)
     return Object.assign(colors, {
-        bg: title, side: title, head: title, card: mode === "dark" ? mix(text, title, 0.06) : view, field: mode === "dark" ? mix("#000000", title, 0.1) : title,
-        chip: mix(text, title, 0.13), line: mix(text, title, 0.15), soft: accent ? mix(accent, title, 0.22) : mix(text, title, 0.15)
+        bg: dark ? title : mix(text, title, 0.05), side: dark ? raised : mix("#ffffff", title, 0.7), head: title,
+        card: dark ? mix(text, raised, 0.01) : view, field: dark ? raised : title,
+        chip: mix(text, title, 0.14), line: mix(text, title, 0.16), soft: mix(text, title, 0.15)
     })
 }
 
@@ -165,6 +168,7 @@ function resolve(id, mode, given, own) {
         onAccent: theme.on && own.accent === undefined ? theme.on : inkOn(c.accent),
         hot: readable(c.hot, c.card, 4.5),
         link: readable(c.accent, c.card, 4.6),
+        headAccent: readable(c.accent, head.bg === c.head ? c.head : head.bg, 4.5),
         headEnd: theme.headEnd && own.head === undefined ? theme.headEnd[mode] : c.head,
         headEdge: theme.flat || theme.glassHeader ? "transparent" : page.line,
         sideEdge: theme.sideLine === false ? "transparent" : side.line,

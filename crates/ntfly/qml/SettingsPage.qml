@@ -7,6 +7,12 @@ Page {
     id: page
 
     readonly property date example: new Date(new Date().getFullYear(), 3, 26, 14, 30)
+    /// Every half hour, and the time that is set if it is another one.
+    function hours(set) {
+        const all = Array.from({ length: 48 }, (_, i) => `${String(Math.floor(i / 2)).padStart(2, "0")}:${i % 2 ? "30" : "00"}`)
+        if (!all.includes(set)) all.push(set)
+        return all.sort().map((time) => ({ value: time, name: App.clockOf(Number(time.split(":")[0]) * 60 + Number(time.split(":")[1])) }))
+    }
     readonly property var priorities: ["Any priority", "Low and higher", "Default and higher", "High and higher", "Only urgent"]
 
     Section {
@@ -210,6 +216,15 @@ Page {
                 onPicked: (value) => App.setPref("time", value)
             }
         }
+        Setting {
+            name: "Date beside the time"
+            help: "The time is at the top right of every message."
+            Select {
+                choices: [{ value: "older", name: "For older messages" }, { value: "always", name: "Always" }, { value: "never", name: "Never" }]
+                value: App.prefs.dates
+                onPicked: (value) => App.setPref("dates", value)
+            }
+        }
         ColorPicker {
             id: picker
             property string key
@@ -266,7 +281,79 @@ Page {
     }
 
     Section {
+        name: "Quiet hours"
+        Toggle {
+            width: parent.width
+            implicitHeight: 44
+            text: "Keep popups away at certain hours"
+            help: "Messages still arrive and wait for you here."
+            value: App.quiet.on
+            onFlipped: (on) => App.saveQuiet({ on: on })
+        }
+        Setting {
+            visible: App.quiet.on
+            name: "Every day"
+            Select {
+                width: 118
+                choices: page.hours(App.quiet.from)
+                value: App.quiet.from
+                onPicked: (value) => App.saveQuiet({ from: value })
+            }
+            Words {
+                height: parent.height
+                verticalAlignment: Text.AlignVCenter
+                text: "to"
+            }
+            Select {
+                width: 118
+                choices: page.hours(App.quiet.to)
+                value: App.quiet.to
+                onPicked: (value) => App.saveQuiet({ to: value })
+            }
+        }
+        Setting {
+            visible: App.quiet.on
+            name: "Still let through"
+            Select {
+                choices: [{ value: 5, name: "Urgent messages" }, { value: 4, name: "High and urgent messages" }, { value: 6, name: "Nothing" }]
+                value: App.quiet.priority
+                onPicked: (value) => App.saveQuiet({ priority: value })
+            }
+        }
+        Setting {
+            visible: App.quiet.on
+            name: "All others"
+            Select {
+                choices: [{ value: false, name: "Show no popup" }, { value: true, name: "Show it without a sound" }]
+                value: App.quiet.silent
+                onPicked: (value) => App.saveQuiet({ silent: value })
+            }
+        }
+    }
+
+    Section {
+        name: "Keyword rules"
+        RuleForm { width: parent.width }
+    }
+
+    Section {
         name: "Messages"
+        Setting {
+            name: "Order"
+            Select {
+                choices: [{ value: "up", name: "Latest at the bottom" }, { value: "down", name: "Latest at the top" }]
+                value: App.prefs.order
+                onPicked: (value) => App.setPref("order", value)
+            }
+        }
+        Toggle {
+            width: parent.width
+            implicitHeight: 44
+            text: "Group by day"
+            help: "Shows the date above the messages of each day."
+            value: App.prefs.days
+            onFlipped: (on) => App.setPref("days", on)
+        }
         Setting {
             id: keep
             readonly property var times: [[0, "Never"], [3, "After 3 hours"], [24, "After one day"], [168, "After one week"],
@@ -436,10 +523,11 @@ Page {
     }
 
     Section {
-        name: "ntfy account"
+        name: "Accounts"
+        SignIn { width: parent.width }
         Setting {
-            name: "Your account on ntfy.sh"
-            help: "Manage reserved topics, tokens and billing on the ntfy website. This app never sees those details."
+            name: "Manage your ntfy.sh account"
+            help: "Reserved topics, changing your password and billing are on the ntfy website."
             Btn {
                 text: "Open account page"
                 onClicked: Qt.openUrlExternally("https://ntfy.sh/account")
@@ -523,6 +611,16 @@ Page {
             help: problem !== "" ? problem : "Starts in the tray, without the window."
             value: App.startsAtLogin
             onFlipped: (on) => App.ask({ do: "start_at_login", on: on }, (ok, why) => { problem = ok ? "" : `This did not work: ${why}` })
+        }
+        Toggle {
+            id: files
+            property string problem
+            width: parent.width
+            implicitHeight: 44
+            text: "“Send with Ntfly” in the file manager"
+            help: problem !== "" ? problem : "Right-click a file in Dolphin, Nemo, Files (under Scripts) or Thunar (under Send To)."
+            value: App.sendsFromFiles
+            onFlipped: (on) => App.ask({ do: "send_from_files", on: on }, (ok, why) => { problem = ok ? "" : `This did not work: ${why}` })
         }
     }
 }

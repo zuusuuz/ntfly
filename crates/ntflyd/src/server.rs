@@ -5,7 +5,7 @@ use std::{fs, path::Path, rc::Rc, time::Duration};
 use anyhow::{Context, Result, anyhow, bail};
 use futures_util::StreamExt;
 use ntfly_core::{
-    api::Publish,
+    api::{Account, AccountTopic, Publish},
     config::{Auth, Server},
     keyring,
     message::{Event, Message, is_safe_link},
@@ -32,6 +32,8 @@ const FIRST_RETRY: Duration = Duration::from_secs(1);
 const LAST_RETRY: Duration = Duration::from_secs(300);
 /// Far above any real message, and low enough to protect our memory.
 const MAX_LINE: usize = 1024 * 1024;
+/// What access tokens made by this app are called in the list on the server.
+const TOKEN_LABEL: &str = "Ntfly";
 
 pub async fn run(app: Rc<App>, server: Rc<Server>) {
     let mut wait = FIRST_RETRY;
@@ -161,6 +163,50 @@ pub async fn publish(server: &Server, p: &Publish) -> Result<Message> {
     parse(&answer)
 }
 
+/// Tries a login. Returns the server and the secret to keep, which is an access token wherever
+/// the server gives one out: unlike a password, it opens nothing else and can be taken back alone.
+pub async fn sign_in(mut server: Server, secret: String) -> Result<(Server, String, Account)> {
+    let session = Session::with_secret(&server, Some(secret.clone()))?;
+    let account = session.account().await?;
+    if server.auth == Auth::Token {
+        return Ok((server, secret, account));
+    }
+    let request = session.request(Method::POST, "v1/account/token");
+    let made = request.body(serde_json::json!({ "label": TOKEN_LABEL, "expires": 0 }).to_string()).send().await;
+    let token = match made {
+        Ok(answer) if answer.status().is_success() => {
+            let answer: serde_json::Value = serde_json::from_slice(&answer.bytes().await?)?;
+            answer["token"].as_str().map(str::to_owned)
+        }
+        _ => None,
+    };
+    let Some(token) = token else { return Ok((server, secret, account)) };
+    server.auth = Auth::Token;
+    Ok((server, token, account))
+}
+
+/// Takes back the access token that [`sign_in`] made. One that the user made stays.
+pub async fn sign_out(server: &Server) -> Result<()> {
+    if server.auth != Auth::Token {
+        return Ok(());
+    }
+    let session = Session::new(server).await?;
+    let account = session.account_json().await?;
+    let ours = account["tokens"].as_array().is_some_and(|tokens| {
+        tokens.iter().any(|t| t["token"].as_str() == session.secret.as_deref() && t["label"] == TOKEN_LABEL)
+    });
+    if ours {
+        let response = session.request(Method::DELETE, "v1/account/token").send().await;
+        check(response.map_err(reqwest::Error::without_url)?.status(), StatusCode::OK)?;
+    }
+    Ok(())
+}
+
+/// What the server knows about the user who is signed in.
+pub async fn account(server: &Server) -> Result<Account> {
+    Session::new(server).await?.account().await
+}
+
 /// Asks for a file that the server keeps.
 pub async fn download(server: &Server, path: &str) -> Result<Response> {
     let session = Session::new(server).await?;
@@ -184,6 +230,14 @@ struct Session<'a> {
 
 impl<'a> Session<'a> {
     async fn new(server: &'a Server) -> Result<Self> {
+        let secret = match server.auth {
+            Auth::None => None,
+            _ => Some(keyring::load(&server.url).await?),
+        };
+        Self::with_secret(server, secret)
+    }
+
+    fn with_secret(server: &'a Server, secret: Option<String>) -> Result<Self> {
         let mut builder = Client::builder()
             .user_agent(concat!("ntfly/", env!("CARGO_PKG_VERSION")))
             .connect_timeout(Duration::from_secs(20))
@@ -201,10 +255,6 @@ impl<'a> Session<'a> {
             let pem = fs::read(path).with_context(|| format!("cannot read {}", path.display()))?;
             builder = builder.identity(Identity::from_pem(&pem)?);
         }
-        let secret = match server.auth {
-            Auth::None => None,
-            _ => Some(keyring::load(&server.url).await?),
-        };
         Ok(Self { client: builder.build()?, server, secret })
     }
 
@@ -217,6 +267,43 @@ impl<'a> Session<'a> {
             }
             (None, _) => request,
         }
+    }
+
+    async fn account_json(&self) -> Result<serde_json::Value> {
+        let response = self.request(Method::GET, "v1/account").timeout(GREETING).send().await;
+        let response = response.map_err(reqwest::Error::without_url)?;
+        if response.status() == StatusCode::UNAUTHORIZED {
+            bail!("the server does not know this login");
+        }
+        check(response.status(), StatusCode::OK)?;
+        let answer = response.bytes().await.map_err(reqwest::Error::without_url)?;
+        serde_json::from_slice(&answer).context("this does not look like an ntfy server")
+    }
+
+    async fn account(&self) -> Result<Account> {
+        let answer = self.account_json().await?;
+        // Servers without users let everyone in, whatever the login.
+        let username = answer["username"].as_str().filter(|name| *name != "*");
+        let username = username.context("this server has no user accounts, so it needs no login")?.to_owned();
+        let number = |group: &str, name: &str| answer[group][name].as_u64().unwrap_or(0);
+        let topics = answer["subscriptions"].as_array().map(Vec::as_slice).unwrap_or_default().iter();
+        Ok(Account {
+            username,
+            tier: answer["tier"]["name"].as_str().map(str::to_owned),
+            messages: number("stats", "messages"),
+            messages_limit: number("limits", "messages"),
+            files: number("stats", "attachment_total_size"),
+            files_limit: number("limits", "attachment_total_size"),
+            topics: topics
+                .filter(|t| t["base_url"].as_str().map(|url| url.trim_end_matches('/')) == Some(&self.server.url))
+                .filter_map(|t| {
+                    Some(AccountTopic {
+                        name: t["topic"].as_str()?.to_owned(),
+                        display_name: t["display_name"].as_str().unwrap_or_default().to_owned(),
+                    })
+                })
+                .collect(),
+        })
     }
 
     async fn get(&self, path: &str) -> Result<Response> {

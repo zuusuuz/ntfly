@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Templates as T
 import io.github.zuusuuz.ntfly
+import "qrc:/ntfly/themes.js" as Themes
 
 Item {
     id: item
@@ -26,7 +27,14 @@ Item {
     /// The name of the message's topic, where messages of all topics are shown.
     readonly property string topicName: App.all && !deleted ? App.labelOf(message.server, message.topic) : ""
 
-    height: content.height + 28
+    /// The day stands above the message already.
+    property bool underDay: false
+    /// What the time takes from the first line. The button that deletes the message is beside it.
+    readonly property int timeRoom: Math.ceil(time.implicitWidth) + 24
+    /// The colour of a rule that marks the message.
+    readonly property string mark: message.highlight ?? ""
+
+    height: Math.max(content.height + 28, time.y + time.height + 13)
 
     function press(action) {
         note = ""
@@ -52,8 +60,8 @@ Item {
     Card {
         look: item.look
         anchors.fill: parent
-        line: item.urgent ? look.colors.hot : look.colors.cardLine
-        fill: item.look.card.bg
+        line: item.mark !== "" ? item.mark : item.urgent ? look.colors.hot : look.colors.cardLine
+        fill: item.mark !== "" ? Themes.mix(item.mark, item.look.card.bg, 0.16) : item.look.card.bg
         radius: item.joined ? 6 : item.look.shape.rc
         topRadius: item.joined && item.first ? 20 : radius
         bottomRadius: item.joined && item.last ? 20 : radius
@@ -75,6 +83,18 @@ Item {
         onClicked: App.remove(item.message.server, item.message.topic, item.message.sequence)
     }
 
+    // Always in the same place, whatever else the message has.
+    Text {
+        id: time
+        anchors { right: parent.right; rightMargin: 32 }
+        y: content.y + Math.round((heading.lead ? title.baselineOffset : heading.visible ? info.baselineOffset : 14) - baselineOffset)
+        text: App.timeText(item.message.time, item.underDay)
+        color: look.card.muted
+        font.family: look.font
+        font.pixelSize: look.smallSize
+        textFormat: Text.PlainText
+    }
+
     Column {
         id: content
         x: 20
@@ -82,18 +102,15 @@ Item {
         width: parent.width - 40
         spacing: 6
 
-        // Title, priority and time share a line while they fit.
+        // The title with its icons and the priority. What else there is to say is on a line below.
         Item {
             id: heading
+            visible: lead || info.text !== ""
             width: parent.width
-            height: !lead ? meta.height : split ? title.height + 2 + meta.height : Math.max(title.height, meta.height)
-            // Whether anything but the time is there.
+            height: !lead ? info.height : title.height + (info.text !== "" ? 2 + info.height : 0)
             readonly property bool lead: title.text !== "" || icons.text !== "" || priority.visible
             readonly property int start: icons.text !== "" ? icons.width + 7 : 0
             readonly property int besides: start + (priority.visible ? priority.width + 12 : 0)
-            // The room on the right is for the button that deletes the message.
-            readonly property int room: width - besides - meta.implicitWidth - 24
-            readonly property bool split: lead && room < (title.text === "" ? 0 : Math.min(title.implicitWidth, 200))
             Text {
                 id: icons
                 visible: text !== ""
@@ -106,7 +123,7 @@ Item {
                 id: title
                 visible: parent.lead
                 x: parent.start
-                width: Math.min(implicitWidth, parent.split ? parent.width - parent.besides - 12 : parent.room)
+                width: Math.min(implicitWidth, parent.width - parent.besides - item.timeRoom)
                 text: item.message.title
                 color: look.card.text
                 font.family: look.font
@@ -128,14 +145,13 @@ Item {
                 font.weight: Font.DemiBold
             }
             Text {
-                id: meta
-                readonly property bool below: parent.split || !parent.lead
-                x: below ? 0 : parent.width - width - 12
-                y: !parent.lead ? 0 : parent.split ? title.height + 2 : title.baselineOffset - baselineOffset
-                width: Math.min(implicitWidth, parent.width - 12)
+                id: info
+                visible: text !== ""
+                y: parent.lead ? title.height + 2 : 0
+                width: Math.min(implicitWidth, parent.width - (parent.lead ? 0 : item.timeRoom))
                 elide: Text.ElideRight
                 text: [item.topicName && `<a href="topic">${item.asText(item.topicName)}</a>`, ...item.message.tags.map(item.asText),
-                    item.message.sent ? "Sent from here" : "", App.timeText(item.message.time)].filter((t) => t !== "").join(" · ")
+                    item.message.sent ? "Sent from here" : ""].filter((t) => t !== "").join(" · ")
                 color: look.card.muted
                 linkColor: look.colors.link
                 font.family: look.font
@@ -143,7 +159,7 @@ Item {
                 textFormat: Text.StyledText
                 onLinkActivated: App.open(item.message.server, item.message.topic)
                 HoverHandler {
-                    enabled: meta.hoveredLink !== ""
+                    enabled: info.hoveredLink !== ""
                     cursorShape: Qt.PointingHandCursor
                 }
             }
@@ -153,7 +169,8 @@ Item {
         Flickable {
             id: scroll
             visible: item.message.html !== ""
-            width: parent.width
+            // Without a title, the text begins beside the time.
+            width: parent.width - (heading.visible ? 0 : item.timeRoom)
             // The last paragraph ends with a space that only belongs between paragraphs.
             height: body.implicitHeight - 6 + (interactive ? 14 : 0)
             contentWidth: Math.max(width, body.contentWidth)
@@ -172,6 +189,7 @@ Item {
                     p, li { line-height: 122% }
                     ul, ol { margin-left: -20px }
                     h1, h2, h3, h4, h5, h6 { font-size: 17px; font-weight: 600; margin-top: 0; margin-bottom: 6px }
+                    h6 { font-size: 12px; font-weight: 400; color: ${look.card.muted} }
                     a { color: ${look.colors.link} }
                     code { font-family: monospace; background-color: ${look.card.line} }
                     pre { background-color: ${look.page.bg} }
@@ -201,7 +219,7 @@ Item {
             id: holder
             visible: active
             active: item.message.file !== null
-            width: parent.width
+            width: parent.width - (heading.visible || scroll.visible ? 0 : item.timeRoom)
             // Inside, `item` would be the loader's own.
             readonly property var message: item.message
             readonly property bool playing: item.playing

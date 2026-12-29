@@ -46,7 +46,7 @@ pub async fn close_window(bus: &Connection) {
 pub async fn open_window(bus: &Connection, at: Option<(&str, &str)>, token: Option<&str>) -> Result<()> {
     let (server, topic) = at.unwrap_or_default();
     if window_is_open(bus).await {
-        let arguments = (server, topic, token.unwrap_or_default());
+        let arguments = (server, topic, "", token.unwrap_or_default());
         bus.call_method(Some(WINDOW_NAME), WINDOW_PATH, Some(WINDOW_NAME), "Show", &arguments).await?;
         return Ok(());
     }
