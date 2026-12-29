@@ -36,10 +36,9 @@ type Match = (String, String, &'static str, i32, f64, HashMap<&'static str, Vari
 impl Runner {
     #[zbus(name = "Match")]
     async fn find(&self, query: String) -> Vec<Match> {
-        // "ntfly backup" finds the same as "backup".
-        let words = query.trim();
-        let asked = words.get(..6).filter(|start| start.eq_ignore_ascii_case("ntfly ")).is_some();
-        let words = if asked { words[6..].trim() } else { words };
+        // "ntfy backup" finds the same as "backup", but nothing else gets in between.
+        let named = query.trim().split_once(' ').filter(|(name, _)| ["ntfy", "ntfly"].contains(&&*name.to_lowercase()));
+        let (words, asked) = named.map_or((query.trim(), false), |(_, words)| (words.trim(), true));
         if words.chars().count() < 3 {
             return Vec::new();
         }

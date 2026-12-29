@@ -25,7 +25,7 @@ A native [ntfy](https://ntfy.sh) client for Linux: small, quick, and at home in 
 - Snooze: a popup comes back in 15 minutes, in an hour or in the morning
 - Login codes (2FA) are recognised: a button on the popup copies the code, and these messages can be deleted by themselves after some minutes
 - A silence alert for topics that should report regularly, such as nightly backups
-- Search from KRunner on KDE, and sending from a terminal
+- Search from KRunner on KDE (put `ntfy` in front of the words to see messages first), and sending from a terminal
 - Notification sounds, a minimum priority, and popups without the text
 - A GIF button that searches Giphy, with your own free key
 - Six themes, light and dark, with colours you can change. It follows the desktop's look unless you pick one, and Breeze and Darkly take the colours of KDE's colour scheme. A topic can have a theme of its own.
