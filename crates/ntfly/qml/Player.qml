@@ -49,7 +49,7 @@ Rectangle {
         onSourceChanged: player.start()
         videoOutput: output
         audioOutput: AudioOutput { id: sound }
-        onErrorOccurred: (error, text) => player.failure = text !== "" ? text : "it could not be played"
+        onErrorOccurred: (error, text) => player.failure = text !== "" ? text : "the file could not be played"
     }
     Rectangle {
         visible: player.hasPicture

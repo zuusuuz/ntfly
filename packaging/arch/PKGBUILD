@@ -13,7 +13,8 @@ license=(custom)
 depends=(qt6-base qt6-declarative qt6-svg qt6-imageformats noto-fonts-emoji hicolor-icon-theme xdg-utils)
 optdepends=('qt6-multimedia: play videos and sounds'
             'xdg-desktop-portal: file dialogs of the desktop'
-            'org.freedesktop.secrets: keep logins')
+            'org.freedesktop.secrets: keep logins'
+            'wl-clipboard: copy login codes from popups, outside Plasma')
 makedepends=(cargo)
 options=(!debug !lto)
 

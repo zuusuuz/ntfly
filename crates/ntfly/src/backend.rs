@@ -126,9 +126,10 @@ pub mod qobject {
         #[qsignal]
         fn changed(self: Pin<&mut Self>);
 
-        /// The window should come to the front, at a topic or with a file to send unless these are empty.
+        /// The window should come to the front, at a topic, with a file to send, or with something to search
+        /// for, unless these are empty.
         #[qsignal]
-        fn called(self: Pin<&mut Self>, server: QString, topic: QString, file: QString);
+        fn called(self: Pin<&mut Self>, server: QString, topic: QString, file: QString, search: QString);
     }
 
     extern "RustQt" {
@@ -177,13 +178,14 @@ impl qobject::Backend {
             News::Quit => self.quitting(),
             News::Reply(id, Ok(json)) => self.replied(id, true, QString::from(&json)),
             News::Reply(id, Err(problem)) => self.replied(id, false, QString::from(&problem)),
-            News::Called { server, topic, file, token } => {
+            News::Called { server, topic, file, search, token } => {
                 if !token.is_empty() {
                     // Qt takes it from here when the window asks to come to the front.
                     // SAFETY: Qt reads it on this same thread, and no other thread uses the environment.
                     unsafe { std::env::set_var("XDG_ACTIVATION_TOKEN", token) };
                 }
-                self.called(QString::from(&server), QString::from(&topic), QString::from(&file));
+                let [server, topic, file, search] = [server, topic, file, search].map(|text| QString::from(&text));
+                self.called(server, topic, file, search);
             }
         }
     }

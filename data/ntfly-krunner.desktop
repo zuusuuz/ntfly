@@ -1,0 +1,15 @@
+[Desktop Entry]
+Type=Service
+Name=Ntfly
+Comment=Finds messages in your ntfy topics
+Icon=io.github.zuusuuz.Ntfly
+X-KDE-ServiceTypes=Plasma/Runner
+X-KDE-PluginInfo-Author=zuusuuz
+X-KDE-PluginInfo-Name=ntfly
+X-KDE-PluginInfo-Version=1.0
+X-KDE-PluginInfo-EnabledByDefault=true
+X-Plasma-API=DBus
+X-Plasma-DBusRunner-Service=io.github.zuusuuz.Ntfly
+X-Plasma-DBusRunner-Path=/io/github/zuusuuz/Ntfly/Runner
+X-Plasma-Runner-Min-Letter-Count=3
+X-Plasma-Request-Actions-Once=true

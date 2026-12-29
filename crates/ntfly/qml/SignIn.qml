@@ -190,8 +190,8 @@ Column {
         Words {
             width: parent.width
             text: form.kind === "password"
-                ? "Ntfly swaps your password for an access token where the server allows it, and keeps only that, in your keyring."
-                : "The token is kept in your keyring."
+                ? "Your password is not saved if the server supports access tokens: Ntfly then creates a token and stores only the token in your system keyring."
+                : "The token is stored in your system keyring."
             color: Theme.card.muted
             font.pixelSize: Theme.smallSize
         }
@@ -200,7 +200,7 @@ Column {
             width: parent.width
             visible: form.open
             text: "Send the login without encryption"
-            help: "This address starts with http, so anyone on the network could read your login."
+            help: "Warning: the server address starts with http and not https, so other people on the network could read your login."
             value: false
             onFlipped: (on) => value = on
         }

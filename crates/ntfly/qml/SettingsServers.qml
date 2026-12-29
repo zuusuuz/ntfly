@@ -55,7 +55,7 @@ Column {
                         text: "Remove"
                         onClicked: App.confirm({
                             title: `Remove ${entry.server.url}?`, yes: "Remove",
-                            text: "Its topics, their messages and the saved login are removed for good.",
+                            text: "The topics of this server, their messages and the saved login are permanently removed.",
                             run: () => App.ask({ do: "remove_server", url: entry.server.url })
                         })
                     }
@@ -130,7 +130,7 @@ Column {
         SignIn { width: parent.width }
         Setting {
             name: "Manage your ntfy.sh account"
-            help: "Reserved topics, changing your password and billing are on the ntfy website."
+            help: "On the ntfy website you can reserve topic names so that only you can use them, create access tokens, and add phone numbers for calls.\nTo change your password, or to see your plan and billing, click “Open account page”."
             Btn {
                 text: "Open account page"
                 onClicked: Qt.openUrlExternally("https://ntfy.sh/account")

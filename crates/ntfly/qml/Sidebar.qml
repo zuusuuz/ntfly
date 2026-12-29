@@ -213,6 +213,12 @@ Rectangle {
                                     anchors.verticalCenter: parent.verticalCenter
                                     spacing: 8
                                     Label {
+                                        visible: (topic.modelData.silent_since ?? null) !== null
+                                        text: "No news"
+                                        color: Theme.colors.hot
+                                        font.pixelSize: 12
+                                    }
+                                    Label {
                                         visible: topic.modelData.quiet
                                         text: "Muted"
                                         color: Theme.side.muted

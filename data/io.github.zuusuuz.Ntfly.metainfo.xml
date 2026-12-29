@@ -14,6 +14,7 @@
     <ul>
       <li>Any number of servers and topics, with logins and private certificates</li>
       <li>Sending with title, tags, priority, schedule, files and GIFs</li>
+      <li>Snooze, copying login codes, pinned and saved messages, and an alert when a topic falls silent</li>
       <li>Quiet hours, and rules for messages with certain words</li>
       <li>Six themes, light and dark, and an icon for every topic</li>
     </ul>

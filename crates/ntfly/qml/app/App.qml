@@ -12,8 +12,11 @@ QtObject {
         onQuitting: Qt.quit()
         onChanged: refresher.restart()
         onConnectedChanged: if (connected) app.tellViewing()
-        onCalled: (server, topic, file) => {
-            if (topic !== "") app.open(server, topic)
+        onCalled: (server, topic, file, search) => {
+            if (topic !== "") {
+                app.open(server, topic)
+                app.search = search
+            }
             app.raised()
             if (file !== "") app.sendFile(file)
         }
@@ -30,12 +33,15 @@ QtObject {
         date: "", time: "", enter: "send",
         // The newest message last or first ("up" or "down"), headings for days, and dates beside
         // times: of "older" messages, "always" or "never".
-        order: "up", days: false, dates: "older", seconds: false
+        order: "up", days: false, dates: "older", seconds: false,
+        // Messages to send again: { title, message, tags, priority }.
+        saved: []
     }, stored())
     property var servers: []
-    property var popups: ({ markdown: "auto", sound: "none", sound_priority: 1, min_priority: 1, hide_text: false })
+    property var popups: ({ markdown: "auto", sound: "none", sound_priority: 1, min_priority: 1, hide_text: false, snooze: true })
     property var history: ({ days: 90, hours: 0, deleted_days: 30 })
     property var quiet: ({ on: false, from: "22:00", to: "07:00", priority: 5, silent: false })
+    property var codes: ({ copy: true, delete_after: 0 })
     property var rules: []
     property bool startsAtLogin: false
     property bool sendsFromFiles: false
@@ -68,6 +74,8 @@ QtObject {
     /// The message whose video or sound was started last.
     property string watching
     readonly property ListModel messages: ListModel {}
+    /// Those that stay at the top of the current topic.
+    readonly property ListModel pinned: ListModel {}
     property int limit: 60
     property bool mayHaveOlder: false
     /// Whether the messages of the current topic have arrived.
@@ -177,6 +185,7 @@ QtObject {
             popups = state.popups
             history = state.history
             quiet = state.quiet
+            codes = state.codes
             rules = state.rules
             sendsFromFiles = state.send_from_files
             deletedCount = state.deleted
@@ -221,6 +230,7 @@ QtObject {
         } else {
             current = null
             messages.clear()
+            pinned.clear()
             if (view === "topic") view = "add"
         }
     }
@@ -232,6 +242,7 @@ QtObject {
         loaded = false
         limit = 60
         messages.clear()
+        pinned.clear()
         // Each of these loads the messages by itself.
         const plain = search === "" && when === null
         search = ""
@@ -264,6 +275,9 @@ QtObject {
             showMessages(list, messages)
             if (first) jumpToNewest()
         })
+        if (at.topic !== "") ask({ do: "messages", server: at.server, topic: at.topic, pinned: true, limit: 50 }, (ok, list) => {
+            if (ok && at === current) showMessages(list, pinned)
+        })
     }
     function loadDeleted() {
         ask({ do: "messages", deleted: true, limit: 500 }, (ok, list) => {
@@ -291,6 +305,24 @@ QtObject {
             say(sequence === null ? "All messages deleted" : "Message deleted", "Undo", () => restore(server, topic, sequence, answer))
         })
     }
+    function pin(m, on) {
+        ask({ do: "pin", server: m.server, topic: m.topic, sequence: m.sequence, on: on })
+    }
+    /// Shows a message's popup again at a moment, or not anymore without one.
+    function snooze(m, until) {
+        ask({ do: "snooze", server: m.server, topic: m.topic, sequence: m.sequence, until: until }, (ok, why) => {
+            if (!ok) return say(why)
+            if (until === null) say("The popup will not come back")
+            else say(`The popup comes back ${momentText(until)}`, "Undo", () => snooze(m, null))
+        })
+    }
+    /// Eight in the morning, but not the one that is about to come.
+    function nextMorning() {
+        const soon = new Date(Date.now() + 3 * 3600 * 1000)
+        const morning = new Date(soon.getFullYear(), soon.getMonth(), soon.getDate(), 8)
+        if (morning <= soon) morning.setDate(morning.getDate() + 1)
+        return morning.getTime() / 1000
+    }
     function restore(server, topic, sequence, deletion) {
         ask({ do: "restore", server: server, topic: topic, sequence: sequence, deletion: deletion ?? null })
     }
@@ -301,14 +333,14 @@ QtObject {
     function askToDeleteAll(server, topic) {
         confirm({
             title: `Delete all messages in ${labelOf(server, topic)}?`, yes: "Delete all",
-            text: "They move to “Deleted notifications”, where you can bring them back for a while.",
+            text: "The messages move to “Deleted notifications”, where you can still restore them.",
             run: () => remove(server, topic, null)
         })
     }
     function askToLeave(server, topic) {
         confirm({
             title: `Unsubscribe from ${labelOf(server, topic)}?`, yes: "Unsubscribe",
-            text: "No more messages will come from this topic, and the ones you have are removed for good.",
+            text: "You will get no more messages from this topic, and the messages you have are permanently removed.",
             run: () => ask({ do: "remove_topic", server: server, topic: topic }, (ok, why) => {
                 if (!ok) return say(why)
                 setTopicLook(server, topic, null)
@@ -445,6 +477,7 @@ QtObject {
         return Object.assign({
             name: topic.name, display_name: topic.display_name ?? "", muted: topic.muted, muted_until: topic.muted_until ?? 0,
             min_priority: topic.min_priority, sound: topic.sound ?? "",
+            silence_after: topic.silence_after ?? 0, silence_by: topic.silence_by ?? "",
             icon: topic.icon ?? "", icon_color: topic.icon_color ?? "", icon_image: topic.icon_image ?? null
         }, change)
     }
@@ -454,8 +487,26 @@ QtObject {
             muted: seconds === undefined, muted_until: seconds ? Math.round(Date.now() / 1000) + seconds : 0
         })
     }
-    /// Asks for how long to mute a topic.
-    signal askToMute(string server, string topic)
+    function askToMute(server, name) {
+        askHowLong(`Mute ${labelOf(server, name)} for`, "Mute", "Until", (seconds) => {
+            const topic = findTopic(server, name)
+            if (topic) mute(server, topic, seconds)
+        })
+    }
+    /// Asks for a number of minutes, hours or days. `before` stands before the moment
+    /// when they are over, or is empty if there is none. `done` gets the seconds.
+    signal askHowLong(string title, string yes, string before, var done)
+    /// Such as "45 minutes" or "2 days".
+    function spanText(minutes) {
+        const [size, unit] = minutes % 1440 === 0 ? [1440, "day"] : minutes % 60 === 0 ? [60, "hour"] : [1, "minute"]
+        return `${minutes / size} ${unit}${minutes === size ? "" : "s"}`
+    }
+    /// Every half hour of a day to choose from, and the time that is set if it is another one.
+    function halfHours(set) {
+        const all = Array.from({ length: 48 }, (_, i) => `${String(Math.floor(i / 2)).padStart(2, "0")}:${i % 2 ? "30" : "00"}`)
+        if (!all.includes(set)) all.push(set)
+        return all.sort().map((time) => ({ value: time, name: clockOf(Number(time.split(":")[0]) * 60 + Number(time.split(":")[1])) }))
+    }
     /// Gives a topic another name, a friendly one, or both.
     function renameTopic(server, topic, name, displayName, done) {
         ask({ do: "save_topic", server: server, was: topic.name, topic: ownSettings(topic, { name: name, display_name: displayName }) }, (ok, why) => {
@@ -478,6 +529,9 @@ QtObject {
     }
     function saveQuiet(change) {
         ask({ do: "save_quiet", quiet: Object.assign({}, quiet, change) }, (ok, why) => { if (!ok) say(why) })
+    }
+    function saveCodes(change) {
+        ask({ do: "save_codes", codes: Object.assign({}, codes, change) }, (ok, why) => { if (!ok) say(why) })
     }
     function saveHistory(change) {
         ask({ do: "save_history", history: Object.assign({}, history, change) }, (ok, why) => { if (!ok) say(why) })

@@ -203,7 +203,11 @@ async fn shows_updates_and_survives_a_restart() {
     assert_eq!(popup.summary, "⚠️ Disk");
     assert_eq!(popup.body, "Only <b>6%</b> free &lt;now&gt;\nTags: nas");
     assert_eq!((popup.urgency, popup.replaces), (2, 0));
-    assert_eq!(popup.actions, ["default", "Open", "0", "Clean"], "unsafe links must not become buttons");
+    assert_eq!(
+        popup.actions,
+        ["default", "Open", "0", "Clean", "snooze", "Snooze"],
+        "unsafe links must not become buttons"
+    );
 
     // An update replaces the popup.
     setup

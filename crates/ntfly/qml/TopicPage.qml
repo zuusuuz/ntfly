@@ -44,7 +44,7 @@ Page {
         Labelled {
             width: parent.width
             name: "Friendly name"
-            help: "What this topic is called here and in popups."
+            help: "The name shown for this topic in the window and in popups."
             Field {
                 id: label
                 width: parent.width
@@ -55,7 +55,7 @@ Page {
         Labelled {
             width: parent.width
             name: "Topic"
-            help: `On ${page.server}. With another topic, the messages you have move along, and new ones come from there.`
+            help: `The topic on ${page.server}. If you change the topic, your messages are kept, and new messages come from the new topic.`
             Field {
                 id: name
                 width: parent.width
@@ -99,7 +99,7 @@ Page {
             width: parent.width
             implicitHeight: 44
             text: "Mute"
-            help: page.topic.quiet && !page.topic.muted ? `Until ${App.momentText(page.topic.muted_until)}` : "Messages still arrive, but without popups."
+            help: page.topic.quiet && !page.topic.muted ? `Until ${App.momentText(page.topic.muted_until)}` : "Messages still arrive in the window, but show no popups."
             value: page.topic.quiet === true
             onFlipped: (on) => App.mute(page.server, page.topic, on ? undefined : 0)
         }
@@ -122,7 +122,7 @@ Page {
             name: "Minimum priority"
             help: App.popups.min_priority > page.topic.min_priority
                 ? `The settings for all topics show only: ${page.priorities[App.popups.min_priority - 1].toLowerCase()}.`
-                : "Messages below it show no popup."
+                : "Messages below this priority show no popup."
             Select {
                 choices: page.priorities.map((name, i) => ({ value: i + 1, name: name }))
                 value: page.topic.min_priority
@@ -141,6 +141,55 @@ Page {
     }
 
     Section {
+        id: silence
+        name: "Silence alert"
+        readonly property int after: page.topic.silence_after ?? 0
+        readonly property string by: page.topic.silence_by ?? ""
+        readonly property var times: [60, 360, 720, 1440, 2880, 10080]
+        Setting {
+            name: "Warn me when no message comes"
+            help: silence.after > 0 ? "A popup warns you when this topic has been silent for the time below."
+                : silence.by !== "" ? "A popup warns you when no message has come since the same time on the day before."
+                : "For topics that should send something regularly, like a backup that reports every night."
+            Select {
+                choices: [{ value: "never", name: "Never" }, { value: "after", name: "After some time" }, { value: "by", name: "At a time of day" }]
+                value: silence.after > 0 ? "after" : silence.by !== "" ? "by" : "never"
+                onPicked: (value) => page.change({ silence_after: value === "after" ? 1440 : 0, silence_by: value === "by" ? "08:00" : "" })
+            }
+        }
+        Setting {
+            visible: silence.after > 0
+            name: "Time without a message"
+            Select {
+                choices: (silence.times.includes(silence.after) ? silence.times : [...silence.times, silence.after].sort((a, b) => a - b))
+                    .map((minutes) => ({ value: minutes, name: App.spanText(minutes) }))
+                value: silence.after
+                onPicked: (value) => page.change({ silence_after: value })
+            }
+            Btn {
+                text: "Custom…"
+                onClicked: App.askHowLong(`Warn me when ${App.label(page.topic)} is silent for`, "Save", "", (seconds) => page.change({ silence_after: seconds / 60 }))
+            }
+        }
+        Setting {
+            visible: silence.by !== ""
+            name: "Every day at"
+            Select {
+                width: 118
+                choices: App.halfHours(silence.by)
+                value: silence.by
+                onPicked: (value) => page.change({ silence_by: value })
+            }
+        }
+        Words {
+            visible: (page.topic.silent_since ?? null) !== null
+            width: parent.width
+            text: visible ? `Nothing has come since ${App.momentText(page.topic.silent_since)}.` : ""
+            color: Theme.colors.hot
+        }
+    }
+
+    Section {
         id: iconSection
         name: "Icon"
         IconPicker {
@@ -155,7 +204,7 @@ Page {
         name: "Look"
         Setting {
             name: "Theme"
-            help: "For this topic's messages and reply bar."
+            help: "Changes the look of this topic's messages and reply bar only."
             Select {
                 choices: [{ value: "", name: "Like the window" }, ...Themes.IDS.map((id) => ({ value: id, name: Themes.THEMES[id].name }))]
                 value: page.look.theme

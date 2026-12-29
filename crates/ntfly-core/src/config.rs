@@ -17,10 +17,27 @@ pub struct Config {
     pub popups: Popups,
     pub history: History,
     pub quiet: Quiet,
+    pub codes: Codes,
     #[serde(rename = "rule", skip_serializing_if = "Vec::is_empty")]
     pub rules: Vec<Rule>,
     #[serde(rename = "server")]
     pub servers: Vec<Server>,
+}
+
+/// What to do with messages that hold a login code.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct Codes {
+    /// Offer a button that copies the code.
+    pub copy: bool,
+    /// Delete such a message this many minutes after it came. 0 is never.
+    pub delete_after: u32,
+}
+
+impl Default for Codes {
+    fn default() -> Self {
+        Self { copy: true, delete_after: 0 }
+    }
 }
 
 /// Hours of every day in which only important messages show a popup.
@@ -53,7 +70,7 @@ impl Quiet {
 }
 
 /// The minutes after midnight of a time like `7:30`.
-fn minutes(time: &str) -> Option<u16> {
+pub fn minutes(time: &str) -> Option<u16> {
     let (hour, minute) = time.split_once(':')?;
     let (hour, minute): (u16, u16) = (hour.parse().ok()?, minute.parse().ok()?);
     (hour < 24 && minute < 60).then_some(hour * 60 + minute)
@@ -157,6 +174,12 @@ pub struct Topic {
     /// The icon as a picture file, for popups.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub icon_image: Option<PathBuf>,
+    /// Warn when nothing came for this many minutes. 0 is never.
+    #[serde(default, skip_serializing_if = "is_none")]
+    pub silence_after: u32,
+    /// Warn at this time of day, like `07:00`, when nothing came since the same time a day before.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub silence_by: String,
 }
 
 impl Topic {
@@ -171,11 +194,18 @@ impl Topic {
             icon: String::new(),
             icon_color: String::new(),
             icon_image: None,
+            silence_after: 0,
+            silence_by: String::new(),
         }
     }
 
     pub fn is_muted(&self, now: i64) -> bool {
         self.muted || now < self.muted_until
+    }
+
+    /// Whether the user wants to know when nothing comes.
+    pub fn warns_of_silence(&self) -> bool {
+        self.silence_after > 0 || !self.silence_by.is_empty()
     }
 
     pub fn label(&self) -> &str {
@@ -215,6 +245,8 @@ pub struct Popups {
     pub min_priority: u8,
     /// Say only which topic has a new message, for a screen that others can see.
     pub hide_text: bool,
+    /// Offer a button to show the popup again later.
+    pub snooze: bool,
 }
 
 impl Default for Popups {
@@ -225,6 +257,7 @@ impl Default for Popups {
             sound_priority: lowest(),
             min_priority: lowest(),
             hide_text: false,
+            snooze: true,
         }
     }
 }
@@ -324,7 +357,9 @@ impl Config {
                 bail!("{} is listed twice", server.url);
             }
         }
-        for time in [&config.quiet.from, &config.quiet.to] {
+        let silences =
+            config.servers.iter().flat_map(|s| s.topics.iter().map(|t| &t.silence_by)).filter(|by| !by.is_empty());
+        for time in [&config.quiet.from, &config.quiet.to].into_iter().chain(silences) {
             if minutes(time).is_none() {
                 bail!("{time:?} is not a time like 22:00");
             }

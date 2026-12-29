@@ -73,7 +73,7 @@ Flyout {
         spacing: 10
         Text {
             width: parent.width
-            text: "Searching for GIFs needs a free key from Giphy. You add it once, in the settings."
+            text: "Searching for GIFs needs a free key from Giphy. You only need to add the key once, in the settings."
             color: look.card.text
             font.family: look.font
             font.pixelSize: look.textSize

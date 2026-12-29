@@ -15,8 +15,8 @@ Column {
             width: parent.width
             implicitHeight: 44
             text: "Match my desktop"
-            help: `You are on ${Themes.DESKTOP_NAMES[Theme.desktop]}, so this uses ${Themes.THEMES[Theme.desktopTheme].name} `
-                + "and follows its light or dark setting."
+            help: `You are on ${Themes.DESKTOP_NAMES[Theme.desktop]}, so Ntfly uses the ${Themes.THEMES[Theme.desktopTheme].name} theme `
+                + "and follows your desktop's light or dark setting."
             value: Theme.automatic
             onFlipped: (on) => {
                 App.setPref("theme", on ? "auto" : Theme.name)
@@ -180,8 +180,8 @@ Column {
             implicitHeight: 44
             text: "Use my desktop's colours"
             help: Object.keys(Theme.given).length > 0 || !App.prefs.kde
-                ? "Takes them from KDE's settings, so that the window matches its title bar."
-                : `Your desktop's colours are not ${Theme.mode}, so these are the theme's own.`
+                ? "Takes the colours from KDE's settings, so that the window matches its title bar."
+                : `Your desktop's colours are not ${Theme.mode}, so Ntfly shows the theme's own colours.`
             value: App.prefs.kde
             onFlipped: (on) => App.setPref("kde", on)
         }

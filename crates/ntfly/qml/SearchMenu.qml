@@ -212,7 +212,7 @@ T.Popup {
             }
             Words {
                 width: parent.width
-                text: menu.bad ? "Write a time like 9am or 21:30." : "The time of day, on each of these days."
+                text: menu.bad ? "Write a time like 9am or 21:30." : "Shows messages from this time of day, on each of the chosen days."
                 color: menu.bad ? Theme.colors.hot : Theme.card.muted
                 font.pixelSize: Theme.smallSize
             }

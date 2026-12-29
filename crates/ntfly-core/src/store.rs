@@ -18,7 +18,32 @@ pub struct Stored {
     pub unread: bool,
     /// It was sent from here.
     pub sent: bool,
+    pub pinned: bool,
+    /// When its popup comes back, in seconds since 1970.
+    pub snoozed: Option<i64>,
+    /// When it will be deleted by itself.
+    pub expires: Option<i64>,
 }
+
+/// Something that is to happen to a message at a certain time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Plan {
+    /// Its popup comes back.
+    Remind,
+    Delete,
+}
+
+impl Plan {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Remind => "remind",
+            Self::Delete => "delete",
+        }
+    }
+}
+
+/// Where a message is: its server, its topic and its sequence.
+pub type Place = (String, String, String);
 
 /// Which messages to list.
 #[derive(Default)]
@@ -35,6 +60,8 @@ pub struct Filter<'a> {
     pub clock: Option<(u16, u16)>,
     /// Those that were deleted, instead of the others.
     pub deleted: bool,
+    /// Only those that are pinned.
+    pub pinned: bool,
 }
 
 /// What a message changed.
@@ -83,6 +110,17 @@ impl Store {
              CREATE TABLE IF NOT EXISTS sent (
                  server TEXT NOT NULL, topic TEXT NOT NULL, sequence TEXT NOT NULL,
                  PRIMARY KEY (server, topic, sequence)
+             ) WITHOUT ROWID;
+             -- What is to happen to messages, and when.
+             CREATE TABLE IF NOT EXISTS plan (
+                 server TEXT NOT NULL, topic TEXT NOT NULL, sequence TEXT NOT NULL,
+                 what TEXT NOT NULL, time INTEGER NOT NULL,
+                 PRIMARY KEY (server, topic, sequence, what)
+             ) WITHOUT ROWID;
+             -- When topics that should not be silent were last heard of, and when the user was last warned.
+             CREATE TABLE IF NOT EXISTS heard (
+                 server TEXT NOT NULL, topic TEXT NOT NULL, time INTEGER NOT NULL, warned INTEGER NOT NULL,
+                 PRIMARY KEY (server, topic)
              ) WITHOUT ROWID;",
         )?;
         // Added later: the order in which messages of the same second arrived.
@@ -93,10 +131,12 @@ impl Store {
         if db.prepare("SELECT deleted FROM message").is_err() {
             db.execute_batch("ALTER TABLE message ADD COLUMN deleted INTEGER")?;
         }
+        if db.prepare("SELECT pinned FROM message").is_err() {
+            db.execute_batch("ALTER TABLE message ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0")?;
+        }
         Ok(Self { db })
     }
 
-    /// Server time to continue from, or None if this topic was never fetched.
     /// The time of day on the user's clock, in minutes since midnight.
     pub fn minute_of_day(&self, time: i64) -> Result<u16> {
         let query = "SELECT strftime('%H', ?1, 'unixepoch', 'localtime') * 60
@@ -104,6 +144,119 @@ impl Store {
         Ok(self.db.query_row(query, [time], |r| r.get(0))?)
     }
 
+    /// The next moment after `time` when the user's clock shows this, `days` days later. Days may have
+    /// 23 or 25 hours.
+    pub fn next_clock(&self, time: i64, minute: u16, days: u8) -> Result<i64> {
+        let clock = format!("{:02}:{:02}", minute / 60, minute % 60);
+        let mut query = self.db.prepare_cached(
+            "SELECT CAST(strftime('%s', date(?1, 'unixepoch', 'localtime', ?3) || ' ' || ?2, 'utc') AS INTEGER)",
+        )?;
+        let mut on = |day: u8| query.query_row(params![time, clock, format!("+{day} day")], |r| r.get::<_, i64>(0));
+        let over = on(0)? <= time;
+        Ok(on(days + u8::from(over))?)
+    }
+
+    /// A moment in words, on the user's clock.
+    pub fn moment(&self, time: i64) -> Result<String> {
+        let query = "SELECT CASE julianday('now', 'localtime', 'start of day') - julianday(?1, 'unixepoch', 'localtime', 'start of day')
+                WHEN 0 THEN 'today' WHEN 1 THEN 'yesterday' ELSE date(?1, 'unixepoch', 'localtime') END
+            || strftime(' %H:%M', ?1, 'unixepoch', 'localtime')";
+        Ok(self.db.query_row(query, [time], |r| r.get(0))?)
+    }
+
+    /// Plans what is to happen to a message, or nothing anymore without a time.
+    pub fn plan(&self, server: &str, topic: &str, sequence: &str, what: Plan, time: Option<i64>) -> Result<()> {
+        match time {
+            Some(time) => self.db.execute(
+                "INSERT OR REPLACE INTO plan VALUES (?, ?, ?, ?, ?)",
+                params![server, topic, sequence, what.name(), time],
+            )?,
+            None => self.db.execute(
+                "DELETE FROM plan WHERE server = ? AND topic = ? AND sequence = ? AND what = ?",
+                params![server, topic, sequence, what.name()],
+            )?,
+        };
+        Ok(())
+    }
+
+    /// Forgets all plans of one kind.
+    pub fn drop_plans(&self, what: Plan) -> Result<()> {
+        self.db.execute("DELETE FROM plan WHERE what = ?", [what.name()])?;
+        Ok(())
+    }
+
+    pub fn next_plan(&self) -> Result<Option<i64>> {
+        Ok(self.db.query_row("SELECT min(time) FROM plan", [], |r| r.get(0))?)
+    }
+
+    /// The plans whose time has come. They are done with after this. Messages that are gone are left out.
+    pub fn take_plans(&mut self, now: i64) -> Result<Vec<(Place, Plan)>> {
+        let tx = self.db.transaction()?;
+        let due = {
+            let mut query = tx.prepare(
+                "SELECT p.server, p.topic, p.sequence, p.what FROM plan p JOIN message m USING (server, topic, sequence)
+                 WHERE p.time <= ? AND m.deleted IS NULL ORDER BY p.time",
+            )?;
+            let rows = query.query_map([now], |r| Ok(((r.get(0)?, r.get(1)?, r.get(2)?), r.get::<_, String>(3)?)))?;
+            rows.map(|row| row.map(|(at, what)| (at, if what == "delete" { Plan::Delete } else { Plan::Remind })))
+                .collect::<rusqlite::Result<_>>()?
+        };
+        tx.execute("DELETE FROM plan WHERE time <= ?", [now])?;
+        tx.commit()?;
+        Ok(due)
+    }
+
+    /// Keeps a message at the top of its topic, and safe from being removed for its age.
+    pub fn pin(&self, server: &str, topic: &str, sequence: &str, on: bool) -> Result<()> {
+        self.db.execute(
+            "UPDATE message SET pinned = ?4 WHERE server = ?1 AND topic = ?2 AND sequence = ?3",
+            params![server, topic, sequence, on],
+        )?;
+        Ok(())
+    }
+
+    pub fn is_pinned(&self, server: &str, topic: &str, sequence: &str) -> Result<bool> {
+        Ok(self.db.query_row(
+            "SELECT EXISTS (SELECT 1 FROM message WHERE server = ? AND topic = ? AND sequence = ? AND pinned)",
+            params![server, topic, sequence],
+            |r| r.get(0),
+        )?)
+    }
+
+    /// When the last message came that was not sent from here.
+    pub fn last_heard(&self, server: &str, topic: &str) -> Result<Option<i64>> {
+        Ok(self.db.query_row(
+            "SELECT max(time) FROM message m WHERE server = ?1 AND topic = ?2 AND NOT EXISTS (
+                 SELECT 1 FROM sent s WHERE s.server = m.server AND s.topic = m.topic AND s.sequence = m.sequence)",
+            params![server, topic],
+            |r| r.get(0),
+        )?)
+    }
+
+    /// Remembers when a topic was heard of, and that the user knows it was silent before.
+    pub fn set_heard(&self, server: &str, topic: &str, time: i64) -> Result<()> {
+        self.db.execute(
+            "INSERT INTO heard VALUES (?, ?, ?, 0) ON CONFLICT DO UPDATE SET time = excluded.time, warned = 0",
+            params![server, topic, time],
+        )?;
+        Ok(())
+    }
+
+    pub fn set_warned(&self, server: &str, topic: &str, time: i64) -> Result<()> {
+        self.db.execute("UPDATE heard SET warned = ? WHERE server = ? AND topic = ?", params![time, server, topic])?;
+        Ok(())
+    }
+
+    /// When a topic was last heard of, and when the user was warned after that, or 0.
+    pub fn heard(&self, server: &str, topic: &str) -> Result<Option<(i64, i64)>> {
+        Ok(self
+            .db
+            .prepare_cached("SELECT time, warned FROM heard WHERE server = ? AND topic = ?")?
+            .query_row(params![server, topic], |r| Ok((r.get(0)?, r.get(1)?)))
+            .optional()?)
+    }
+
+    /// Server time to continue from, or None if this topic was never fetched.
     pub fn cursor(&self, server: &str, topic: &str) -> Result<Option<i64>> {
         Ok(self
             .db
@@ -146,8 +299,9 @@ impl Store {
                     |r| r.get(0),
                 )?;
                 tx.execute(
-                    "INSERT OR REPLACE INTO message (server, topic, sequence, time, unread, json, arrival)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, (SELECT coalesce(max(arrival), 0) + 1 FROM message))",
+                    "INSERT OR REPLACE INTO message (server, topic, sequence, time, unread, json, arrival, pinned)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, (SELECT coalesce(max(arrival), 0) + 1 FROM message),
+                         coalesce((SELECT pinned FROM message WHERE server = ?1 AND topic = ?2 AND sequence = ?3), 0))",
                     params![server, m.topic, m.sequence(), m.time, unread, serde_json::to_string(m)?],
                 )?;
                 if existed { Change::Updated } else { Change::New }
@@ -186,7 +340,11 @@ impl Store {
         let mut query = self.db.prepare_cached(&format!(
             "SELECT json, unread, EXISTS (
                  SELECT 1 FROM sent s WHERE s.server = m.server AND s.topic = m.topic AND s.sequence = m.sequence
-             ), server FROM (
+             ), server, pinned,
+             (SELECT p.time FROM plan p WHERE p.server = m.server AND p.topic = m.topic AND p.sequence = m.sequence
+                 AND p.what = 'remind'),
+             (SELECT p.time FROM plan p WHERE p.server = m.server AND p.topic = m.topic AND p.sequence = m.sequence
+                 AND p.what = 'delete') FROM (
                  SELECT *, strftime('%H', time, 'unixepoch', 'localtime') * 60
                      + strftime('%M', time, 'unixepoch', 'localtime') AS minute FROM message
              ) m
@@ -194,25 +352,38 @@ impl Store {
                  instr(lower(coalesce(json ->> 'title', '') || char(10) || coalesce(json ->> 'message', '')), lower(?3)))
              AND (?4 IS NULL OR time >= ?4) AND (?5 IS NULL OR time < ?5)
              AND (?6 IS NULL OR CASE WHEN ?6 <= ?7 THEN minute BETWEEN ?6 AND ?7 ELSE minute >= ?6 OR minute <= ?7 END)
+             AND (pinned OR NOT ?9)
              ORDER BY time DESC, arrival DESC LIMIT ?8",
         ))?;
         let rows = query.query_map(
-            params![filter.server, filter.topic, filter.search, filter.from, filter.to, start, end, limit],
-            |r| Ok((r.get::<_, String>(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            params![
+                filter.server,
+                filter.topic,
+                filter.search,
+                filter.from,
+                filter.to,
+                start,
+                end,
+                limit,
+                filter.pinned
+            ],
+            |r| {
+                let json: String = r.get(0)?;
+                let message =
+                    serde_json::from_str(&json).map_err(|e| rusqlite::Error::ToSqlConversionFailure(e.into()))?;
+                let (unread, sent, server) = (r.get(1)?, r.get(2)?, r.get(3)?);
+                Ok(Stored { server, message, unread, sent, pinned: r.get(4)?, snoozed: r.get(5)?, expires: r.get(6)? })
+            },
         )?;
-        rows.map(|row| {
-            let (json, unread, sent, server) = row?;
-            Ok(Stored { server, message: serde_json::from_str(&json)?, unread, sent })
-        })
-        .collect()
+        rows.map(|row| Ok(row?)).collect()
     }
 
-    /// Puts a message, or all of a topic's messages, away with the deleted ones. They stay away
+    /// Puts a message, or all of a topic's messages that are not pinned, away with the deleted ones. They stay away
     /// when the server sends them again. `now` is in milliseconds and names this deletion.
     pub fn delete(&self, server: &str, topic: &str, sequence: Option<&str>, now: i64) -> Result<()> {
         self.db.execute(
             "UPDATE message SET deleted = ?4, unread = 0
-             WHERE server = ?1 AND topic = ?2 AND (?3 IS NULL OR sequence = ?3) AND deleted IS NULL",
+             WHERE server = ?1 AND topic = ?2 AND (sequence = ?3 OR ?3 IS NULL AND NOT pinned) AND deleted IS NULL",
             params![server, topic, sequence, now],
         )?;
         Ok(())
@@ -296,7 +467,7 @@ impl Store {
             params![server, topic],
         )?;
         let files = self.remove("server = ?1 AND topic = ?2", params![server, topic])?;
-        for table in ["cursor", "sent"] {
+        for table in ["cursor", "sent", "plan", "heard"] {
             self.db.execute(&format!("DELETE FROM {table} WHERE server = ? AND topic = ?"), params![server, topic])?;
         }
         Ok(files)
@@ -310,10 +481,12 @@ impl Store {
              WHERE server = ?1 AND topic = ?2",
             params![server, from, to],
         )?;
-        tx.execute(
-            "UPDATE OR REPLACE sent SET topic = ?3 WHERE server = ?1 AND topic = ?2",
-            params![server, from, to],
-        )?;
+        for table in ["sent", "plan", "heard"] {
+            tx.execute(
+                &format!("UPDATE OR REPLACE {table} SET topic = ?3 WHERE server = ?1 AND topic = ?2"),
+                params![server, from, to],
+            )?;
+        }
         tx.execute("DELETE FROM cursor WHERE server = ?1 AND topic IN (?2, ?3)", params![server, from, to])?;
         Ok(tx.commit()?)
     }
@@ -323,7 +496,7 @@ impl Store {
     /// Returns the server and the address of the files that came with them.
     pub fn prune(&self, now: i64, keep: i64, keep_deleted: i64) -> Result<Vec<(String, String)>> {
         let files = self.remove(
-            "?2 > 0 AND time < ?1 - ?2 OR ?3 > 0 AND deleted < (?1 - ?3) * 1000",
+            "?2 > 0 AND time < ?1 - ?2 AND NOT (pinned AND deleted IS NULL) OR ?3 > 0 AND deleted < (?1 - ?3) * 1000",
             params![now, keep, keep_deleted],
         )?;
         self.db.execute(
@@ -367,6 +540,70 @@ mod tests {
         assert_eq!(s.apply(S, &msg("d", 4, "message_delete", Some("a")), true).unwrap(), Change::Deleted);
         assert!(s.recent(S, "t", "", 9).unwrap().is_empty());
         assert_eq!(s.cursor(S, "t").unwrap(), Some(4));
+    }
+
+    #[test]
+    fn keeps_pinned_messages() {
+        let mut s = Store::in_memory().unwrap();
+        for (id, time) in [("a", 1), ("b", 2)] {
+            s.apply(S, &msg(id, time, "message", None), true).unwrap();
+        }
+        s.pin(S, "t", "a", true).unwrap();
+        // An update leaves the pin in its place.
+        s.apply(S, &msg("a2", 3, "message", Some("a")), true).unwrap();
+        s.delete(S, "t", None, 5).unwrap();
+        s.prune(1000, 10, 10).unwrap();
+        let pinned = s.list(&Filter { server: S, topic: "t", pinned: true, ..Default::default() }, 9).unwrap();
+        assert!(pinned.len() == 1 && pinned[0].pinned && pinned[0].message.message == "a2");
+        assert_eq!(s.recent(S, "t", "", 9).unwrap().len(), 1);
+        s.delete(S, "t", Some("a"), 6).unwrap();
+        assert!(s.recent(S, "t", "", 9).unwrap().is_empty());
+    }
+
+    #[test]
+    fn plans_ahead() {
+        let mut s = Store::in_memory().unwrap();
+        for id in ["a", "b", "c"] {
+            s.apply(S, &msg(id, 1, "message", None), true).unwrap();
+        }
+        s.plan(S, "t", "a", Plan::Remind, Some(20)).unwrap();
+        s.plan(S, "t", "a", Plan::Delete, Some(40)).unwrap();
+        s.plan(S, "t", "b", Plan::Remind, Some(10)).unwrap();
+        s.plan(S, "t", "c", Plan::Remind, Some(10)).unwrap();
+        s.plan(S, "t", "c", Plan::Remind, None).unwrap();
+        s.delete(S, "t", Some("b"), 1).unwrap();
+        assert_eq!(s.next_plan().unwrap(), Some(10));
+        assert!(s.take_plans(15).unwrap().is_empty());
+        let a = s.list(&Filter { server: S, topic: "t", ..Default::default() }, 9).unwrap().pop().unwrap();
+        assert_eq!((a.snoozed, a.expires), (Some(20), Some(40)));
+        assert_eq!(s.take_plans(30).unwrap(), [((S.into(), "t".into(), "a".into()), Plan::Remind)]);
+        s.drop_plans(Plan::Delete).unwrap();
+        assert_eq!(s.next_plan().unwrap(), None);
+    }
+
+    #[test]
+    fn knows_the_clock() {
+        let s = Store::in_memory().unwrap();
+        let now = 1_798_538_400;
+        let next = s.next_clock(now, 7 * 60 + 30, 0).unwrap();
+        assert!(next > now && next <= now + 90_000 && s.minute_of_day(next).unwrap() == 450);
+        assert_eq!(s.next_clock(next, 450, 0).unwrap(), s.next_clock(now, 450, 1).unwrap());
+        assert!(s.moment(now).unwrap().contains(':'));
+    }
+
+    #[test]
+    fn remembers_who_was_heard() {
+        let mut s = Store::in_memory().unwrap();
+        assert_eq!((s.last_heard(S, "t").unwrap(), s.heard(S, "t").unwrap()), (None, None));
+        s.apply(S, &msg("a", 5, "message", None), true).unwrap();
+        s.apply(S, &msg("mine", 9, "message", None), true).unwrap();
+        s.mark_sent(S, "t", "mine").unwrap();
+        assert_eq!(s.last_heard(S, "t").unwrap(), Some(5));
+        s.set_heard(S, "t", 5).unwrap();
+        s.set_warned(S, "t", 50).unwrap();
+        assert_eq!(s.heard(S, "t").unwrap(), Some((5, 50)));
+        s.set_heard(S, "t", 60).unwrap();
+        assert_eq!(s.heard(S, "t").unwrap(), Some((60, 0)));
     }
 
     #[test]

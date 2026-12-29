@@ -15,7 +15,7 @@ Column {
             width: parent.width
             implicitHeight: 44
             text: "Keep running in the tray"
-            help: "Closing the window frees its memory, and popups keep coming."
+            help: "After you close the window, popups keep coming. The closed window uses no memory."
             value: App.prefs.tray
             onFlipped: (on) => App.setPref("tray", on)
         }
@@ -25,7 +25,7 @@ Column {
             width: parent.width
             implicitHeight: 44
             text: "Start when you log in"
-            help: problem !== "" ? problem : "Starts in the tray, without the window."
+            help: problem !== "" ? problem : "Ntfly starts in the tray, without opening the window."
             value: App.startsAtLogin
             onFlipped: (on) => App.ask({ do: "start_at_login", on: on }, (ok, why) => { problem = ok ? "" : `This did not work: ${why}` })
         }
@@ -35,7 +35,7 @@ Column {
             width: parent.width
             implicitHeight: 44
             text: "“Send with Ntfly” in the file manager"
-            help: problem !== "" ? problem : "Right-click a file in Dolphin, Nemo, Files (under Scripts) or Thunar (under Send To)."
+            help: problem !== "" ? problem : "Adds an entry to the menu you get by right-clicking a file in Dolphin, Nemo, GNOME Files (under Scripts) or Thunar (under Send To)."
             value: App.sendsFromFiles
             onFlipped: (on) => App.ask({ do: "send_from_files", on: on }, (ok, why) => { problem = ok ? "" : `This did not work: ${why}` })
         }
@@ -77,7 +77,6 @@ Column {
         }
         Setting {
             name: "Date beside the time"
-            help: "The time is at the top right of every message."
             Select {
                 choices: [{ value: "older", name: "For older messages" }, { value: "always", name: "Always" }, { value: "never", name: "Never" }]
                 value: App.prefs.dates
@@ -110,7 +109,7 @@ Column {
                 [720, "After one month"], [2160, "After three months"], [8760, "After one year"]]
             readonly property int hours: App.history.days * 24 + (App.history.hours ?? 0)
             name: "Delete notifications"
-            help: hours === 0 ? "They are kept until you delete them." : "Older ones are removed for good."
+            help: hours === 0 ? "Notifications are kept until you delete them." : "Notifications older than this are permanently deleted, except pinned ones."
             Select {
                 choices: (keep.times.some((t) => t[0] === keep.hours) ? keep.times : [...keep.times, [keep.hours, `After ${App.history.days} days`]])
                     .map((t) => ({ value: t[0], name: t[1] }))
@@ -126,8 +125,8 @@ Column {
             }
         }
         Setting {
-            name: "Empty the deleted ones"
-            help: "How long you can bring back what you deleted."
+            name: "Empty “Deleted notifications”"
+            help: App.history.deleted_days === 0 ? "Deleted notifications can always be restored." : "Old deleted notifications are permanently removed after this time period."
             Select {
                 choices: [[1, "After one day"], [7, "After one week"], [30, "After one month"], [90, "After three months"], [0, "Never"]]
                     .map((t) => ({ value: t[0], name: t[1] }))
@@ -139,7 +138,7 @@ Column {
             width: parent.width
             implicitHeight: 44
             text: "Load images from other servers"
-            help: "They then learn that you read the message, and your internet address. Images on your ntfy server always load."
+            help: "Warning: the external image server may see that you have viewed the message and potentially see your IP address. Images on your own ntfy server always load."
             value: App.prefs.elsewhere
             onFlipped: (on) => App.setPref("elsewhere", on)
         }
@@ -170,7 +169,7 @@ Column {
             spacing: 10
             Words {
                 width: parent.width
-                text: "The GIF button searches Giphy with a key of your own. Giphy sees your searches and your internet address. The key is kept in your keyring."
+                text: "The GIF button searches Giphy with a key of your own. Giphy can see what you search for and your IP address. The key is stored in your system keyring."
             }
             Row {
                 width: parent.width

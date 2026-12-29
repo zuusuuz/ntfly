@@ -29,8 +29,8 @@ Item {
 
     /// The day stands above the message already.
     property bool underDay: false
-    /// What the time takes from the first line. The button that deletes the message is beside it.
-    readonly property int timeRoom: Math.ceil(time.implicitWidth) + 24
+    /// What the time takes from the first line. The buttons for the menu and to delete the message are beside it.
+    readonly property int timeRoom: Math.ceil(time.implicitWidth) + (deleted ? 24 : 50)
     /// The colour of a rule that marks the message.
     readonly property string mark: message.highlight ?? ""
 
@@ -39,13 +39,7 @@ Item {
     function press(action) {
         note = ""
         if (action.kind === "view") return App.openLink(action.value)
-        if (action.kind === "copy") {
-            clipboard.text = action.value
-            clipboard.selectAll()
-            clipboard.copy()
-            note = "Copied"
-            return
-        }
+        if (action.kind === "copy") return App.copyText(action.value)
         busy = true
         App.ask({ do: "act", server: message.server, topic: message.topic, sequence: message.sequence, index: action.index },
             (ok, why) => {
@@ -54,7 +48,43 @@ Item {
             })
     }
 
-    TextEdit { id: clipboard; visible: false }
+    /// The menu is only made when it is asked for. With `file`, it also has what can be done with that.
+    function showMenu(on, x, y, file) {
+        const m = message, files = file ? holder.item.entries() : [], selected = body.selectedText
+        const own = deleted ? [] : [
+            ...(selected !== "" ? [{ name: "Copy selection", path: "M6.500 6.500h8v8h-8zM11.500 6.500v-3h-8v8h3", run: () => App.copyText(selected) }] : []),
+            ...(m.code ? [{ name: `Copy ${m.code}`, path: "M6.500 6.500h8v8h-8zM11.500 6.500v-3h-8v8h3", run: () => App.copyText(m.code) }] : []),
+            ...(m.html !== "" || m.title !== "" ? [{ name: "Copy text", path: "M6.500 6.500h8v8h-8zM11.500 6.500v-3h-8v8h3", run: () => App.copyText(wholeText()) }] : []),
+            { name: m.pinned ? "Unpin" : "Pin to the top", path: "M6.500 2.500h5l-.7 5 2.700 2.500h-9L7.200 7.500zM9 10v5.500", run: () => App.pin(m, !m.pinned) },
+            null,
+            ...(m.snoozed ? [{ name: "Cancel the snooze", path: "M9 2.500a6.500 6.500 0 1 0 0 13 6.500 6.500 0 0 0 0-13zM9 5.500V9l2.500 1.500", run: () => App.snooze(m, null) }] : [
+                { name: "Snooze for 1 hour", path: "M9 2.500a6.500 6.500 0 1 0 0 13 6.500 6.500 0 0 0 0-13zM9 5.500V9l2.500 1.500", run: () => App.snooze(m, Math.round(Date.now() / 1000) + 3600) },
+                { name: "Snooze until the morning", path: "M9 2.500a6.500 6.500 0 1 0 0 13 6.500 6.500 0 0 0 0-13zM9 5.500V9l2.500 1.500", run: () => App.snooze(m, App.nextMorning()) },
+                { name: "Snooze for…", path: "M9 2.500a6.500 6.500 0 1 0 0 13 6.500 6.500 0 0 0 0-13zM9 5.500V9l2.500 1.500", run: () => App.askHowLong("Show the popup again in", "Snooze", "It comes back", (seconds) => App.snooze(m, Math.round(Date.now() / 1000) + seconds)) }]),
+            null,
+            { name: "Delete", bad: true, path: "M3 4.500h12M7 4.500V3h4v1.500M4.500 4.500l.7 10.500h7.600l.7-10.500", run: () => App.remove(m.server, m.topic, m.sequence) }
+        ]
+        const entries = [...files, ...(files.length > 0 && own.length > 0 ? [null] : []), ...own]
+        if (entries.length > 0) menuOf.createObject(item, { entries: entries }).popup(on, x, y)
+    }
+    function wholeText() {
+        return [message.title, body.getText(0, body.length)].filter((t) => t !== "").join("\n").replace(/[\u2028\u2029]/g, "\n").trim()
+    }
+    Component {
+        id: menuOf
+        Menu {
+            look: item.look
+            // Its entries still have to do their work.
+            onClosed: destroy(500)
+        }
+    }
+    TapHandler {
+        acceptedButtons: Qt.RightButton
+        onTapped: (point) => {
+            const at = holder.mapFromItem(item, point.position.x, point.position.y)
+            item.showMenu(item, point.position.x, point.position.y, holder.item !== null && holder.contains(at))
+        }
+    }
     HoverHandler { id: hover }
 
     Card {
@@ -81,6 +111,23 @@ Item {
         ink: look.card.muted
         tip: "Delete"
         onClicked: App.remove(item.message.server, item.message.topic, item.message.sequence)
+    }
+
+    Btn {
+        id: more
+        look: item.look
+        x: time.x - width - 2
+        y: 8
+        z: 1
+        implicitHeight: 26
+        visible: !item.deleted
+        opacity: hover.hovered || visualFocus ? 1 : 0
+        plain: true
+        path: "M9 4h.01M9 9h.01M9 14h.01"
+        stroke: 2.6
+        ink: look.card.muted
+        Accessible.name: "More"
+        onClicked: item.showMenu(more, 0, height + 2, holder.item !== null)
     }
 
     // Always in the same place, whatever else the message has.
@@ -151,7 +198,7 @@ Item {
                 width: Math.min(implicitWidth, parent.width - (parent.lead ? 0 : item.timeRoom))
                 elide: Text.ElideRight
                 text: [item.topicName && `<a href="topic">${item.asText(item.topicName)}</a>`, ...item.message.tags.map(item.asText),
-                    item.message.sent ? "Sent from here" : ""].filter((t) => t !== "").join(" · ")
+                    item.message.pinned ? "Pinned" : "", item.message.sent ? "Sent from here" : ""].filter((t) => t !== "").join(" · ")
                 color: look.card.muted
                 linkColor: look.colors.link
                 font.family: look.font
@@ -232,10 +279,19 @@ Item {
         }
 
         Flow {
-            visible: !item.deleted && (item.message.actions.length > 0 || item.message.click !== null)
+            visible: !item.deleted && (item.message.actions.length > 0 || item.message.click !== null || item.message.code !== null)
             width: parent.width
             topPadding: 6
             spacing: 8
+            Btn {
+                look: item.look
+                visible: item.message.code !== null
+                text: `Copy ${item.message.code}`
+                pad: 16
+                ink: look.colors.button
+                weight: Font.Medium
+                onClicked: App.copyText(item.message.code)
+            }
             Repeater {
                 model: item.message.actions
                 Btn {
@@ -274,11 +330,22 @@ Item {
             }
             Btn {
                 look: item.look
-                text: "Delete for good"
+                text: "Delete permanently"
                 plain: true
                 ink: look.colors.hot
                 onClicked: App.purge(item.message.server, item.message.topic, item.message.sequence)
             }
+        }
+        Text {
+            visible: text !== "" && !item.deleted
+            width: parent.width
+            text: [item.message.snoozed ? `Snoozed: the popup comes back ${App.momentText(item.message.snoozed)}` : "",
+                item.message.expires && !item.message.pinned ? `This login code is deleted ${App.momentText(item.message.expires)}` : ""].filter((t) => t !== "").join("  ·  ")
+            color: look.card.muted
+            font.family: look.font
+            font.pixelSize: look.smallSize
+            wrapMode: Text.Wrap
+            textFormat: Text.PlainText
         }
         Text {
             visible: text !== ""

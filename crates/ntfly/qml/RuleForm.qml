@@ -6,7 +6,7 @@ Column {
     id: rules
     spacing: 16
 
-    readonly property var effects: ({ highlight: "Highlight it", mute: "No popup, already read", always: "Always show a popup" })
+    readonly property var effects: ({ highlight: "Highlight the message", mute: "Show no popup and mark as read", always: "Always show a popup" })
     /// Which rule is being changed: its place in the list, its length for a new one, or -1.
     property int editing: -1
 
@@ -96,7 +96,7 @@ Column {
         Labelled {
             width: parent.width
             name: "When a message contains"
-            help: "Separate several words with commas. Any of them is enough, in the title, the text or the tags."
+            help: "Separate words with commas. The rule applies when the title, text or tags contain at least one of the words."
             Field {
                 id: words
                 width: parent.width
@@ -115,7 +115,7 @@ Column {
         Words {
             visible: form.effect === "always"
             width: parent.width
-            text: "Also when its topic is muted, in quiet hours, and whatever its priority."
+            text: "The popup shows even when the topic is muted, during quiet hours, and at any priority."
             color: Theme.card.muted
             font.pixelSize: Theme.smallSize
         }

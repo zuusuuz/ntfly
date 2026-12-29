@@ -57,10 +57,10 @@ Item {
                         plain: true
                         path: "M3 4.500h12M7 4.500V3h4v1.500M4.500 4.500l.7 10.500h7.600l.7-10.500M7.500 7.500v4.500M10.500 7.500v4.500"
                         stroke: 1.5
-                        tip: "Delete these for good"
+                        tip: "Permanently delete these messages"
                         onClicked: App.confirm({
-                            title: `Delete these messages from ${App.labelOf(heading.place[0], heading.place[1])} for good?`,
-                            text: "They cannot be brought back after this.", yes: "Delete for good",
+                            title: `Permanently delete these messages from ${App.labelOf(heading.place[0], heading.place[1])}?`,
+                            text: "These messages cannot be restored afterwards.", yes: "Delete permanently",
                             run: () => App.purge(heading.place[0], heading.place[1], null)
                         })
                     }
@@ -87,7 +87,7 @@ Item {
         anchors.horizontalCenter: parent.horizontalCenter
         y: 72
         visible: App.deletedLoaded && App.deleted.count === 0
-        text: "Nothing here. Messages that you delete wait here for a while."
+        text: "Nothing here. Messages that you delete can be restored from here."
         color: Theme.page.muted
         font.family: Theme.font
         font.pixelSize: Theme.textSize

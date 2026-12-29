@@ -61,7 +61,7 @@ Column {
         width: parent.width
         visible: form.auth !== "none"
         name: form.auth === "token" ? "Access token" : "Password"
-        help: "Stored in your system keyring"
+        help: "Stored in your system keyring."
         Field {
             id: secret
             width: parent.width
@@ -79,7 +79,7 @@ Column {
         width: parent.width
         visible: form.openLogin
         text: "Send the login without encryption"
-        help: "This address starts with http, so anyone on the network could read your login."
+        help: "Warning: the server address starts with http and not https, so other people on the network could read your login."
         value: form.server?.allow_insecure_login ?? false
         onFlipped: (on) => value = on
     }
@@ -87,9 +87,9 @@ Column {
         width: parent.width
         name: "Certificate"
         help: ({
-            system: "Trusts the same certificates as the rest of your system.",
-            ca: "Trusts a certificate authority of your own, for this server only.",
-            client: "Identifies this computer to the server. The file holds the certificate and its key, as PEM."
+            system: "Ntfly accepts the same certificates as the rest of your system. This is right for most servers.",
+            ca: "For servers with a certificate that you made yourself. Ntfly accepts your certificate authority for this server only.",
+            client: "For servers that ask this computer for a certificate. Choose a PEM file that contains both the certificate and the private key."
         })[form.trust]
         Segments {
             width: parent.width

@@ -61,29 +61,17 @@ Column {
             })
         })
     }
-    /// The menu is only made when it is asked for.
-    function showMenu(item, x, y) {
+    /// What the menu of the message offers for its file.
+    function entries() {
         const link = !!file.url
-        menuOf.createObject(attachment, { entries: [
+        return [
             ...(canSave ? [{ name: isLocal ? "Open" : "Open in the browser", path: "M7.500 3.500h-4v11h11v-4M10.500 3h4.500v4.500M15 3L8.500 9.500", run: open }] : []),
             ...(isLocal && link && !expired ? [{ name: "Open in the browser", path: "M9 2.500a6.500 6.500 0 1 0 0 13 6.500 6.500 0 0 0 0-13zM2.500 9h13M9 2.500c4 4 4 9 0 13M9 2.500c-4 4-4 9 0 13", run: () => App.openLink(file.url) }] : []),
             ...(canSave ? [{ name: "Save as…", path: "M9 3v8M5.500 8L9 11.500 12.500 8M3.500 12v3h11v-3", run: saveAs }] : []),
             // Of a picture that moves, the clipboard would only keep a single one.
             ...(isPicture && isLocal && !moves ? [{ name: "Copy image", path: "M3 3.500h12v11H3zM3 12l3.500-3.500 3 3 2-2 3.500 3.500M11 6.500h.01", run: () => App.say(App.backend.copyPicture(App.pathOf(copy)) ? "Image copied" : "The image could not be copied") }] : []),
             ...(link ? [{ name: "Copy link", path: "M7.500 10.500a3 3 0 0 0 4.300 0l2.400-2.400a3 3 0 0 0-4.300-4.300l-1 1M10.500 7.500a3 3 0 0 0-4.300 0L3.800 9.900a3 3 0 0 0 4.300 4.300l1-1", run: () => App.copyText(file.url) }] : [])
-        ] }).popup(item, x, y)
-    }
-    Component {
-        id: menuOf
-        Menu {
-            look: attachment.look
-            // Its entries still have to do their work.
-            onClosed: destroy(500)
-        }
-    }
-    TapHandler {
-        acceptedButtons: Qt.RightButton
-        onTapped: (point) => attachment.showMenu(attachment, point.position.x, point.position.y)
+        ]
     }
 
     function sizeText(bytes) {
@@ -101,7 +89,7 @@ Column {
         sourceComponent: attachment.moves ? moving : still
         readonly property bool shown: item?.status === Image.Ready
         readonly property bool failed: item?.status === Image.Error
-        onFailedChanged: if (failed) attachment.problem = "it could not be loaded"
+        onFailedChanged: if (failed) attachment.problem = "the image could not be loaded"
         readonly property real fit: shown ? Math.min(1, Math.min(520, attachment.width) / item.implicitWidth, 340 / item.implicitHeight) : 1
         width: shown ? item.implicitWidth * fit : 0
         height: shown ? item.implicitHeight * fit : 0
@@ -189,7 +177,7 @@ Column {
     Text {
         visible: attachment.problem !== "" && !(attachment.expired && attachment.isPicture)
         width: parent.width
-        text: `This cannot be shown: ${attachment.problem}`
+        text: `The file cannot be shown: ${attachment.problem}`
         color: look.card.muted
         font.family: look.font
         font.pixelSize: look.smallSize

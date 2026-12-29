@@ -50,7 +50,7 @@ Item {
         file = draft?.file ?? ""
         gif = draft?.gif ?? null
         whenField.text = draft?.when ?? ""
-        for (const flyout of [titleFlyout, picker, priorityFlyout, whenFlyout, gifs]) flyout.close()
+        for (const flyout of [titleFlyout, picker, priorityFlyout, whenFlyout, gifs, savedFlyout]) flyout.close()
     }
 
     function wrap(before, after, sample) {
@@ -124,7 +124,7 @@ Item {
     }
     /// What is sent: without the free lines at the end, and without a list item that was never written.
     function finalText() {
-        return area.text.trimEnd().replace(/(\n)\s*(?:[-*+]|\d{1,9}[.)])(?: \[ \])?$/, "").trimEnd()
+        return area.text.replace(/\s+$/, "").replace(/(\n)\s*(?:[-*+]|\d{1,9}[.)])(?: \[ \])?$/, "").replace(/\s+$/, "")
     }
 
     function pickFile() {
@@ -399,11 +399,11 @@ Item {
                     Flow {
                         id: options
                         // As wide as they like where there is room, and tighter before they need a second line.
-                        readonly property real words: [titleButton, tagsButton, priorityButton, whenButton, gifButton, fileButton]
-                            .reduce((sum, button) => sum + button.textWidth, 5 * spacing)
-                        readonly property int beside: Math.floor((tools.width - icons.width - tools.spacing - words) / 12)
-                        readonly property int pad: Math.max(4, Math.min(14, beside >= 7 ? beside : Math.floor((tools.width - words) / 12)))
-                        width: Math.min(Math.ceil(words) + 12 * pad + 1, tools.width)
+                        readonly property real words: [titleButton, tagsButton, priorityButton, whenButton, gifButton, fileButton, savedButton]
+                            .reduce((sum, button) => sum + button.textWidth, 6 * spacing)
+                        readonly property int beside: Math.floor((tools.width - icons.width - tools.spacing - words) / 14)
+                        readonly property int pad: Math.max(4, Math.min(14, beside >= 7 ? beside : Math.floor((tools.width - words) / 14)))
+                        width: Math.min(Math.ceil(words) + 14 * pad + 1, tools.width)
                         spacing: 6
 
                         // These never change, so that everything stays where it is.
@@ -453,6 +453,14 @@ Item {
                             text: "File"
                             pad: options.pad
                             onClicked: bar.pickFile()
+                        }
+                        Btn {
+                            look: bar.look
+                            id: savedButton
+                            text: "Saved"
+                            pad: options.pad
+                            selected: savedFlyout.opened
+                            onClicked: savedFlyout.toggle()
                         }
                     }
                 }
@@ -561,6 +569,25 @@ Item {
         within: box
         width: Math.min(520, box.width)
         onChosen: (gif) => { bar.gif = gif; close() }
+        onClosed: area.forceActiveFocus()
+    }
+
+    SavedMessages {
+        look: bar.look
+        id: savedFlyout
+        button: savedButton
+        within: box
+        width: Math.min(520, box.width)
+        written: titleField.text.trim() === "" && bar.finalText() === "" ? null
+            : { title: titleField.text.trim(), message: bar.finalText(), tags: bar.tags, priority: bar.priority }
+        onEdited: (message) => {
+            area.text = message.message
+            titleField.text = message.title
+            bar.tags = message.tags
+            bar.priority = message.priority
+            area.cursorPosition = area.length
+            area.forceActiveFocus()
+        }
         onClosed: area.forceActiveFocus()
     }
 

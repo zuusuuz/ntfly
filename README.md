@@ -7,7 +7,7 @@ A native [ntfy](https://ntfy.sh) client for Linux: small, quick, and at home in 
 ## What works now
 
 - Subscribes to topics on any number of ntfy servers, over WebSockets, and reconnects by itself, also after sleep
-- Shows popups with markdown, emoji tags, priorities, links and buttons (`view` and `http` actions)
+- Shows popups with markdown, emoji tags, priorities, links and buttons (`view`, `http` and `copy` actions)
 - Follows updates, clears and deletes of a message
 - Fetches messages missed while offline, and sums them up when there are many
 - Tray icon with unread counts, "mark as read" and a one-hour pause
@@ -21,6 +21,11 @@ A native [ntfy](https://ntfy.sh) client for Linux: small, quick, and at home in 
 - A menu for every topic: rename, edit, mute (also for a while), test notification, options, unsubscribe
 - Images, GIFs, videos and sounds shown inside messages, and kept after the server has deleted them
 - Deleting messages, with undo and a list of deleted ones, by topic, to bring back or remove for good
+- Pinned messages at the top of a topic, and saved messages that you send with one click
+- Snooze: a popup comes back in 15 minutes, in an hour or in the morning
+- Login codes (2FA) are recognised: a button on the popup copies the code, and these messages can be deleted by themselves after some minutes
+- A silence alert for topics that should report regularly, such as nightly backups
+- Search from KRunner on KDE, and sending from a terminal
 - Notification sounds, a minimum priority, and popups without the text
 - A GIF button that searches Giphy, with your own free key
 - Six themes, light and dark, with colours you can change. It follows the desktop's look unless you pick one, and Breeze and Darkly take the colours of KDE's colour scheme. A topic can have a theme of its own.
@@ -50,6 +55,15 @@ To use the service without the window, build it alone with `cargo build --releas
 
 Changing something in the window rewrites `config.toml`, without any comments you put in it.
 
+## Sending from a terminal
+
+```sh
+ntfly --send photo.jpg --to omv
+ntfly --to backups --title "Backup" --message "All done" --tags floppy_disk --priority high
+```
+
+`--to` takes the name or the friendly name of a topic you have in Ntfly. The logins are those you saved there, and the window stays closed. `ntfly --help` lists everything.
+
 If ntfy is behind a proxy, turn on the proxy's WebSocket support (in Nginx Proxy Manager: "Websockets Support" on the proxy host). Without it, many proxies hold messages back.
 
 ## Packages
@@ -71,6 +85,8 @@ Build a deb or rpm on the distribution you want to use it on, or an older one: i
 - Redirects from an ntfy server are refused.
 - Giphy is only contacted after you add a key and press the GIF button, or to show a GIF from there.
 - Images load by themselves only from the ntfy server. For others there is a button, because loading them tells their server that you read the message. You can change that in the settings. Videos and sounds load only once you press play. What a file is, is told from its content: PNG, JPEG, GIF and WebP images and common video and sound files are accepted, and anything else opens in the browser.
+
+- Login codes are looked for on your computer only. Messages that are deleted for having one move to the deleted ones, and are removed for good when those are.
 
 ## Layout
 

@@ -65,7 +65,7 @@ Flickable {
                 Labelled {
                     width: parent.width
                     name: "Topic"
-                    help: "Letters, numbers, - and _. On a public server, anyone who knows the name can read it."
+                    help: "Letters, numbers, - and _. On a public server, anyone who knows the topic name can read its messages."
                     Field {
                         id: name
                         width: parent.width

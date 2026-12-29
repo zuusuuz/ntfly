@@ -27,6 +27,8 @@ Item {
         x = Math.round(within.mapToItem(parent, 0, 0).x + (within.width - width) / 2)
     }
     function show() {
+        // It would lie on top.
+        App.notice = null
         opened = true
         place()
         forceActiveFocus()
@@ -55,7 +57,7 @@ Item {
         onPressed: (mouse) => {
             const over = (item) => item.contains(mapToItem(item, mouse.x, mouse.y))
             mouse.accepted = false
-            if (![panel, flyout.button, flyout.pill].some(over)) Qt.callLater(flyout.close)
+            if (![panel, flyout.button, flyout.pill].some((item) => item && over(item))) Qt.callLater(flyout.close)
         }
     }
 

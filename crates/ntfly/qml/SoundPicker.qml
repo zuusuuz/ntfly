@@ -37,7 +37,7 @@ Row {
         readonly property string sound: sounds.value !== "" ? sounds.value : sounds.otherwise
         enabled: sound !== "none"
         path: "M6 3.500l8.500 5.500L6 14.500z"
-        tip: "Play it"
+        tip: "Play this sound"
         onClicked: sounds.play(sound)
     }
 }

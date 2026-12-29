@@ -1,33 +1,49 @@
 //! Ntfly's window. It shows what the background service knows, and exits when closed.
 
 mod backend;
+mod cli;
 mod kde;
 mod prefs;
 mod service;
 
 use std::{env, process::ExitCode};
 
+use cli::Command;
 use cxx_qt_lib::{QGuiApplication, QQmlApplicationEngine, QString, QUrl};
 use ntfly_core::api::APP_ID;
 
 fn main() -> ExitCode {
-    let mut arguments = env::args_os().skip(1);
-    let first = arguments.next().unwrap_or_default();
-    let text = |argument: Option<std::ffi::OsString>| argument.unwrap_or_default().to_string_lossy().into_owned();
-    let (server, topic, file) = if first == "--send" {
-        // From a file manager. The window may be open already, in another folder.
-        let file = arguments.next().and_then(|file| std::path::absolute(file).ok());
-        (String::new(), String::new(), text(file.map(Into::into)))
-    } else {
-        (text(Some(first)), text(arguments.next()), String::new())
+    let fail = |e: anyhow::Error| {
+        eprintln!("ntfly: {e:#}");
+        ExitCode::FAILURE
     };
-    match service::first_window(&server, &topic, &file) {
+    let [server, topic, file, search] = match cli::read(env::args_os().skip(1)) {
+        Err(e) => return fail(e),
+        Ok(Command::Help) => {
+            println!("{}", cli::HELP);
+            return ExitCode::SUCCESS;
+        }
+        Ok(Command::Version) => {
+            println!("ntfly {}", env!("CARGO_PKG_VERSION"));
+            return ExitCode::SUCCESS;
+        }
+        Ok(Command::Send { to, publish }) => {
+            return cli::send(&to, *publish).map_or_else(fail, |done| {
+                println!("{done}");
+                ExitCode::SUCCESS
+            });
+        }
+        // The window may be open already, in another folder.
+        Ok(Command::Choose(file)) => match std::path::absolute(file) {
+            Ok(file) => [String::new(), String::new(), file.to_string_lossy().into_owned(), String::new()],
+            Err(e) => return fail(e.into()),
+        },
+        Ok(Command::Open { server, topic, search }) => [server, topic, String::new(), search],
+    };
+    match service::first_window(&server, &topic, &file, &search) {
         Ok(true) => {}
         Ok(false) => return ExitCode::SUCCESS,
-        Err(e) => {
-            eprintln!("ntfly: {e:#}");
-            return ExitCode::FAILURE;
-        }
+        Err(e) => return fail(e),
     }
 
     let mut app = QGuiApplication::new();

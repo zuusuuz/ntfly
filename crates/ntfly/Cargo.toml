@@ -30,7 +30,7 @@ copyright = "zuusuuz"
 extended-description = "Shows ntfy messages as popups, waits in the tray, and has a window to read and send them."
 section = "net"
 depends = "$auto, qml6-module-qtquick, qml6-module-qtquick-window, qml6-module-qtquick-layouts, qml6-module-qtquick-templates, qml6-module-qtquick-dialogs, qml6-module-qtquick-controls, qml6-module-qtqml-workerscript, libqt6svg6, fonts-noto-color-emoji, xdg-utils"
-recommends = "qt6-image-formats-plugins, qml6-module-qtmultimedia, xdg-desktop-portal, qt6-wayland"
+recommends = "qt6-image-formats-plugins, qml6-module-qtmultimedia, xdg-desktop-portal, qt6-wayland, wl-clipboard"
 assets = [
     ["target/release/ntfly", "usr/bin/", "755"],
     ["target/release/ntflyd", "usr/bin/", "755"],
@@ -38,6 +38,7 @@ assets = [
     ["../../data/io.github.zuusuuz.Ntfly.metainfo.xml", "usr/share/metainfo/", "644"],
     ["../../data/io.github.zuusuuz.Ntfly.svg", "usr/share/icons/hicolor/scalable/apps/", "644"],
     ["../../data/io.github.zuusuuz.Ntfly-symbolic.svg", "usr/share/icons/hicolor/symbolic/apps/", "644"],
+    ["../../data/ntfly-krunner.desktop", "usr/share/krunner/dbusplugins/ntfly.desktop", "644"],
     ["../../data/icons-licence.txt", "usr/share/doc/ntfly/", "644"],
 ]
 
@@ -51,6 +52,7 @@ assets = [
     { source = "../../data/io.github.zuusuuz.Ntfly.metainfo.xml", dest = "/usr/share/metainfo/", mode = "644" },
     { source = "../../data/io.github.zuusuuz.Ntfly.svg", dest = "/usr/share/icons/hicolor/scalable/apps/", mode = "644" },
     { source = "../../data/io.github.zuusuuz.Ntfly-symbolic.svg", dest = "/usr/share/icons/hicolor/symbolic/apps/", mode = "644" },
+    { source = "../../data/ntfly-krunner.desktop", dest = "/usr/share/krunner/dbusplugins/ntfly.desktop", mode = "644" },
     { source = "../../data/icons-licence.txt", dest = "/usr/share/licenses/ntfly/", mode = "644" },
 ]
 

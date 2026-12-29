@@ -22,6 +22,8 @@ name = "example-topic"
 # muted = false
 # min_priority = 1             # 1 to 5; lower messages show no popup
 # sound = "chime"              # instead of the sound below
+# silence_after = 1440         # warn when nothing came for this many minutes
+# silence_by = "08:00"         # or: warn at this time when nothing came since the day before
 # icon = "server"              # the name of an icon in the window, or "text:NB" for letters
 # icon_color = "#3d86c6"
 
@@ -31,6 +33,12 @@ sound = "none"                 # "none", "desktop", "ding", "chime", "pop", "dro
 sound_priority = 1             # 1 to 5; lower messages make no sound
 min_priority = 1               # 1 to 5; lower messages show no popup, whatever the topic says
 hide_text = false              # true: popups only say which topic has a new message
+
+snooze = true                  # a button that brings the popup back later
+
+[codes]
+copy = true                    # a button on popups that copies a login code
+delete_after = 0               # minutes after which messages with a login code are deleted; 0 keeps them
 
 [history]
 days = 90                      # 0 keeps everything

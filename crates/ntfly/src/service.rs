@@ -4,6 +4,7 @@ use std::{
     collections::HashMap,
     env,
     path::PathBuf,
+    pin::Pin,
     process::Stdio,
     sync::{Arc, Mutex, OnceLock},
     time::Duration,
@@ -15,6 +16,7 @@ use ntfly_core::{
     api::{APP_ID, WINDOW_NAME, WINDOW_PATH},
     keyring, portal,
 };
+use serde_json::Value;
 use tokio::{
     process::Command,
     runtime::Runtime,
@@ -46,10 +48,15 @@ pub enum News {
         topic: String,
         /// A file to send, or empty.
         file: String,
+        /// Something to search for, or empty.
+        search: String,
         token: String,
     },
     Quit,
 }
+
+/// What the service answers to a request.
+pub type Answer = Pin<Box<dyn Future<Output = Result<String>>>>;
 
 type Tell = Arc<dyn Fn(News) + Send + Sync>;
 
@@ -91,8 +98,8 @@ struct Window(UnboundedSender<News>);
 
 #[interface(name = "io.github.zuusuuz.Ntfly.Window")]
 impl Window {
-    fn show(&self, server: String, topic: String, file: String, token: String) {
-        let _ = self.0.send(News::Called { server, topic, file, token });
+    fn show(&self, server: String, topic: String, file: String, search: String, token: String) {
+        let _ = self.0.send(News::Called { server, topic, file, search, token });
     }
 
     fn quit(&self) {
@@ -101,21 +108,22 @@ impl Window {
 }
 
 /// Makes this the only window. If there is one already, it is brought to the front instead.
-pub fn first_window(server: &str, topic: &str, file: &str) -> Result<bool> {
+pub fn first_window(server: &str, topic: &str, file: &str, search: &str) -> Result<bool> {
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
     let (called, calls) = unbounded_channel();
     let bus = runtime.block_on(async {
         let bus = Connection::session().await.context("no desktop session was found")?;
         if !topic.is_empty() || !file.is_empty() {
             let token = String::new();
-            let _ = called.send(News::Called { server: server.into(), topic: topic.into(), file: file.into(), token });
+            let (server, topic, file, search) = (server.into(), topic.into(), file.into(), search.into());
+            let _ = called.send(News::Called { server, topic, file, search, token });
         }
         bus.object_server().at(WINDOW_PATH, Window(called)).await?;
         match bus.request_name_with_flags(WINDOW_NAME, fdo::RequestNameFlags::DO_NOT_QUEUE).await {
             Ok(fdo::RequestNameReply::PrimaryOwner) => Ok(Some(bus)),
             Ok(_) | Err(zbus::Error::NameTaken) => {
                 let token = env::var("XDG_ACTIVATION_TOKEN").unwrap_or_default();
-                let arguments = (server, topic, file, token);
+                let arguments = (server, topic, file, search, token);
                 let show = bus.call_method(Some(WINDOW_NAME), WINDOW_PATH, Some(WINDOW_NAME), "Show", &arguments);
                 tokio::time::timeout(Duration::from_secs(5), show)
                     .await
@@ -212,16 +220,7 @@ async fn run(
                 Ask::Request(id, json) => {
                     let (service, tell) = (service.clone(), tell.clone());
                     pending.spawn(async move {
-                        // Only the explanation, without the bus's name for the error.
-                        let reply = service.call(&json).await.map_err(|e| match e {
-                            zbus::Error::MethodError(_, Some(why), _) => why,
-                            zbus::Error::FDO(e) => match *e {
-                                fdo::Error::Failed(why) => why,
-                                e => e.to_string(),
-                            },
-                            e => e.to_string(),
-                        });
-                        tell(News::Reply(id, reply));
+                        tell(News::Reply(id, service.call(&json).await.map_err(explain)));
                     });
                 }
                 Ask::StoreLogin(id, server, secret) => {
@@ -261,6 +260,49 @@ async fn run(
             else => return Ok(()),
         }
     }
+}
+
+/// Only the explanation, without the bus's name for the error.
+fn explain(error: zbus::Error) -> String {
+    match error {
+        zbus::Error::MethodError(_, Some(why), _) => why,
+        zbus::Error::FDO(e) => match *e {
+            fdo::Error::Failed(why) => why,
+            e => e.to_string(),
+        },
+        e => e.to_string(),
+    }
+}
+
+/// Talks to the service without a window, starting it if needed.
+pub fn ask_once<T>(talk: impl AsyncFnOnce(&dyn Fn(Value) -> Answer) -> Result<T>) -> Result<T> {
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
+    runtime.block_on(async {
+        let bus = Connection::session().await.context("no desktop session was found")?;
+        let service = ServiceProxy::builder(&bus).cache_properties(zbus::proxy::CacheProperties::No).build().await?;
+        let names = fdo::DBusProxy::new(&bus).await?;
+        let mut owners = names.receive_name_owner_changed_with_args(&[(0, APP_ID)]).await?;
+        if !names.name_has_owner(APP_ID.try_into()?).await? {
+            let (failed, mut failure) = unbounded_channel();
+            start_service(Arc::new(move |news| {
+                if let News::Connected(false, why) = news {
+                    let _ = failed.send(why);
+                }
+            }));
+            let started = async {
+                tokio::select! {
+                    Some(_) = owners.next() => Ok(()),
+                    Some(why) = failure.recv() => Err(anyhow::anyhow!("{why}")),
+                }
+            };
+            tokio::time::timeout(Duration::from_secs(15), started).await.context("the service does not start")??;
+        }
+        talk(&move |request| {
+            let service = service.clone();
+            Box::pin(async move { service.call(&request.to_string()).await.map_err(|e| anyhow::anyhow!(explain(e))) })
+        })
+        .await
+    })
 }
 
 fn picked(id: i32, address: Result<String>) -> News {

@@ -39,7 +39,7 @@ Window {
         }
         function onViewChanged() { window.drawer = false }
         function onConfirm(question) { confirm.ask(question) }
-        function onAskToMute(server, topic) { muteFor.ask(server, topic) }
+        function onAskHowLong(title, yes, before, done) { howLong.ask(title, yes, before, done) }
         function onChooseTopic(file) { sendTo.ask(file) }
         function onPickHere(title, saves, done) {
             files.done = done
@@ -73,7 +73,7 @@ Window {
 
     Confirm { id: confirm }
     SendTo { id: sendTo }
-    MuteFor { id: muteFor }
+    HowLong { id: howLong }
     // Only for desktops without a portal, which is the usual way to the desktop's own dialog.
     Loader {
         id: files
@@ -212,8 +212,8 @@ Window {
                         }
                         Connections {
                             target: App
-                            // Another topic starts without a search.
-                            function onSearchChanged() { if (App.search === "") searchField.clear() }
+                            // Another topic starts without a search, and KRunner brings one.
+                            function onSearchChanged() { if (App.search !== searchField.text.trim()) searchField.text = App.search }
                         }
                     }
                     Btn {
@@ -251,10 +251,10 @@ Window {
                         plain: Theme.shape.bare === true
                         path: "M3 4.500h12M7 4.500V3h4v1.500M4.500 4.500l.7 10.500h7.600l.7-10.500M7.500 7.500v4.500M10.500 7.500v4.500"
                         stroke: 1.5
-                        tip: "Delete all for good"
+                        tip: "Permanently delete all"
                         onClicked: App.confirm({
-                            title: "Delete these messages for good?", yes: "Delete for good",
-                            text: `This removes all ${App.deletedCount} deleted messages. They cannot be brought back after this.`,
+                            title: "Permanently delete these messages?", yes: "Delete permanently",
+                            text: `This removes all ${App.deletedCount} deleted messages. These messages cannot be restored afterwards.`,
                             run: () => App.purge("", "", null)
                         })
                     }
@@ -303,6 +303,13 @@ Window {
                 ColumnLayout {
                     anchors.fill: parent
                     spacing: 0
+                    PinnedBar {
+                        look: topicLook
+                        visible: count > 0 && !App.all && App.search === "" && App.when === null
+                        most: Math.round(parent.height * 0.45)
+                        side: window.narrow ? 12 : 24
+                        Layout.fillWidth: true
+                    }
                     MessageList {
                         look: topicLook
                         Layout.fillWidth: true

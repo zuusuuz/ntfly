@@ -3,9 +3,11 @@
 
 mod app;
 mod bus;
+mod clipboard;
 mod desktop;
 mod files;
 mod popup;
+mod runner;
 mod server;
 mod sounds;
 mod tray;

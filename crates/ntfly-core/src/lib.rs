@@ -3,6 +3,7 @@
 //! window and the background service say to each other.
 
 pub mod api;
+pub mod codes;
 pub mod config;
 pub mod emoji;
 #[cfg(feature = "desktop")]

@@ -42,18 +42,18 @@ pub async fn close_window(bus: &Connection) {
     }
 }
 
-/// Opens the window, or brings it to the front, at a topic if one is given.
-pub async fn open_window(bus: &Connection, at: Option<(&str, &str)>, token: Option<&str>) -> Result<()> {
+/// Opens the window, or brings it to the front, at a topic if one is given, with something to search there.
+pub async fn open_window(bus: &Connection, at: Option<(&str, &str)>, search: &str, token: Option<&str>) -> Result<()> {
     let (server, topic) = at.unwrap_or_default();
     if window_is_open(bus).await {
-        let arguments = (server, topic, "", token.unwrap_or_default());
+        let arguments = (server, topic, "", search, token.unwrap_or_default());
         bus.call_method(Some(WINDOW_NAME), WINDOW_PATH, Some(WINDOW_NAME), "Show", &arguments).await?;
         return Ok(());
     }
     // Next to this program when run from a build folder or a package's private folder.
     let beside = env::current_exe().ok().map(|exe| exe.with_file_name("ntfly")).filter(|p| p.exists());
     let mut command = tokio::process::Command::new(beside.unwrap_or_else(|| PathBuf::from("ntfly")));
-    command.args([server, topic]).stdin(Stdio::null());
+    command.args([server, topic, search]).stdin(Stdio::null());
     if let Some(token) = token {
         command.env("XDG_ACTIVATION_TOKEN", token);
     }

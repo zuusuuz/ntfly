@@ -13,11 +13,14 @@ use anyhow::{Context, Result, bail};
 use futures_util::StreamExt;
 use ksni::TrayMethods;
 use ntfly_core::{
-    api::{APP_ID, MessageView, Publish, Request, SERVICE_PATH, ServerState, State, TopicState, pending_login},
-    config::{Auth, Config, Effect, Server, Topic},
+    api::{
+        self, APP_ID, Found, MessageView, Publish, Request, SERVICE_PATH, ServerState, State, TopicState, pending_login,
+    },
+    codes,
+    config::{Auth, Config, Effect, Server, Topic, minutes},
     keyring,
     message::{Action, Event, Message, is_safe_link},
-    store::{Change, Filter, Store},
+    store::{Change, Filter, Plan, Store},
 };
 use tokio::{
     signal::unix::{SignalKind, signal},
@@ -28,14 +31,20 @@ use tokio::{
 
 use crate::{
     bus::{self, Api},
-    desktop,
+    clipboard, desktop,
     files::{Files, MAX_UNASKED},
-    popup::{Popups, Shown},
+    popup::{COPY, Popups, SILENCE, SNOOZE, Shown},
+    runner::{self, Runner},
     server,
     tray::{Command, TopicLine, Tray},
 };
 
 const PAUSE: Duration = Duration::from_secs(60 * 60);
+/// When it is morning for a message that is to come back then.
+const MORNING: u16 = 8 * 60;
+/// How long messages may take to arrive after the computer wakes up or the service starts. Before that,
+/// no topic counts as silent.
+const CATCH_UP: i64 = 2 * 60;
 /// More missed messages than this in one topic become a single popup.
 const MAX_MISSED_POPUPS: usize = 5;
 
@@ -85,6 +94,8 @@ pub struct App {
     outgoing: RefCell<Vec<Publish>>,
     /// The topic on screen in the window.
     viewing: RefCell<Option<(String, String)>>,
+    /// Fires when there is something new to wait for, see [`App::keep_time`].
+    planned: Notify,
     /// Fires when the computer wakes up, because connections rarely survive that.
     pub resumed: Notify,
 }
@@ -93,6 +104,7 @@ pub async fn run(config_path: PathBuf, data: &Path) -> Result<()> {
     let config = Config::load(&config_path)?;
     let bus = zbus::Connection::session().await.context("no desktop session was found")?;
     let (requests, mut asked) = mpsc::unbounded_channel();
+    bus.object_server().at(runner::PATH, Runner::new(requests.clone())).await?;
     bus.object_server().at(SERVICE_PATH, Api(requests)).await?;
     // Owning the name also makes sure that only one copy runs. The default flags would let a
     // second copy take the name over, so ask only not to wait for it.
@@ -133,6 +145,7 @@ pub async fn run(config_path: PathBuf, data: &Path) -> Result<()> {
         paused_until: Cell::new(None),
         outgoing: RefCell::default(),
         viewing: RefCell::default(),
+        planned: Notify::new(),
         resumed: Notify::new(),
     });
 
@@ -149,11 +162,12 @@ pub async fn run(config_path: PathBuf, data: &Path) -> Result<()> {
             spawn_local(app.clone().listen_to_popups());
             spawn_local(app.clone().prune_hourly());
             spawn_local(app.clone().watch_sleep());
+            spawn_local(app.clone().keep_time());
             loop {
                 tokio::select! {
                     command = inbox.recv() => match command {
                         Some(Command::Open { token }) => {
-                            app.log(bus::open_window(&app.bus, None, token.as_deref()).await);
+                            app.log(bus::open_window(&app.bus, None, "", token.as_deref()).await);
                         }
                         Some(Command::MarkRead { server, topic }) => app.log(app.mark_read(&server, &topic).await),
                         Some(Command::TogglePause) => app.clone().toggle_pause().await,
@@ -205,8 +219,9 @@ impl App {
     async fn handle(self: Rc<Self>, request: Request) -> Result<String> {
         match request {
             Request::State => return Ok(serde_json::to_string(&self.state())?),
-            Request::Messages { server, topic, search, limit, deleted, from, to, clock } => {
-                let filter = Filter { server: &server, topic: &topic, search: &search, from, to, clock, deleted };
+            Request::Messages { server, topic, search, limit, deleted, from, to, clock, pinned } => {
+                let filter =
+                    Filter { server: &server, topic: &topic, search: &search, from, to, clock, deleted, pinned };
                 let found = self.store.borrow().list(&filter, limit)?;
                 let rules = &self.config.borrow().rules;
                 let views: Vec<MessageView> = found.into_iter().map(|m| MessageView::new(m, rules)).collect();
@@ -241,6 +256,28 @@ impl App {
                 let file = message.attachment.context("the message has no file")?;
                 let copy = self.files.get(&self.server(&server)?, &file, anywhere, u64::MAX).await?;
                 return Ok(serde_json::to_string(&copy)?);
+            }
+            Request::Find { search, limit } => {
+                let store = self.store.borrow();
+                let found = store.list(&Filter { search: &search, ..Filter::default() }, limit)?;
+                let found = found.into_iter().map(|stored| {
+                    let (server, m) = (stored.server, stored.message);
+                    let about = format!("{}, {}", self.label(&server, &m.topic), store.moment(m.time)?);
+                    Ok(Found { server, title: api::brief(&m), about, topic: m.topic })
+                });
+                return Ok(serde_json::to_string(&found.collect::<Result<Vec<_>>>()?)?);
+            }
+            Request::Show { server, topic, search, token } => {
+                let token = Some(token.as_str()).filter(|token| !token.is_empty());
+                bus::open_window(&self.bus, Some((&server, &topic)), &search, token).await?;
+            }
+            Request::Pin { server, topic, sequence, on } => self.store.borrow().pin(&server, &topic, &sequence, on)?,
+            Request::Snooze { server, topic, sequence, until } => {
+                self.store.borrow().plan(&server, &topic, &sequence, Plan::Remind, until)?;
+                if until.is_some() {
+                    self.popups.close(&server, &topic, &sequence).await;
+                }
+                self.planned.notify_one();
             }
             Request::SaveFile { server, topic, sequence, to } => {
                 let message = self.store.borrow().find(&server, &topic, &sequence)?.context("the message is gone")?;
@@ -312,6 +349,8 @@ impl App {
                 }
                 self.server(&server)?;
                 let (name, old_name) = (topic.name.clone(), renamed.as_ref().unwrap_or(&topic.name).clone());
+                let was_expected = self.topic(&server, &old_name).map(|old| (old.silence_after, old.silence_by));
+                let expected_anew = was_expected != Some((topic.silence_after, topic.silence_by.clone()));
                 let old_icon = self.topic(&server, &old_name).and_then(|old| old.icon_image);
                 let old_icon = old_icon.filter(|old| Some(old) != topic.icon_image.as_ref());
                 self.change_config(|config| {
@@ -329,6 +368,9 @@ impl App {
                     self.store.borrow_mut().rename_topic(&server, &old_name, &name)?;
                 }
                 self.clone().unmute_later();
+                if expected_anew {
+                    self.expect(&server, &name)?;
+                }
             }
             Request::RemoveTopic { server, topic } => {
                 self.forget_icon(self.topic(&server, &topic).and_then(|topic| topic.icon_image));
@@ -348,6 +390,13 @@ impl App {
                 self.prune()?;
             }
             Request::SaveQuiet { quiet } => self.change_config(|config| config.quiet = quiet)?,
+            Request::SaveCodes { codes } => {
+                // What the user was told would go still goes, unless nothing should anymore.
+                if codes.delete_after == 0 {
+                    self.store.borrow().drop_plans(Plan::Delete)?;
+                }
+                self.change_config(|config| config.codes = codes)?;
+            }
             Request::SaveRules { rules } => self.change_config(|config| config.rules = rules)?,
             Request::SendFromFiles { on } => desktop::set_send_from_files(on)?,
             Request::PlaySound { sound } => self.popups.play(&sound).await?,
@@ -375,6 +424,9 @@ impl App {
                     topic: t.clone(),
                     quiet: t.is_muted(now()),
                     unread: store.unread(&s.url, &t.name).unwrap_or(0),
+                    silent_since: (store.heard(&s.url, &t.name).ok().flatten())
+                        .filter(|(_, warned)| t.warns_of_silence() && *warned > 0)
+                        .map(|(time, _)| time),
                 })
                 .collect(),
         });
@@ -383,6 +435,7 @@ impl App {
             popups: config.popups.clone(),
             history: config.history.clone(),
             quiet: config.quiet.clone(),
+            codes: config.codes.clone(),
             rules: config.rules.clone(),
             send_from_files: desktop::sends_from_files(),
             starts_at_login: desktop::starts_at_login(),
@@ -558,6 +611,12 @@ impl App {
             Change::New | Change::Updated => {
                 if !first_fetch {
                     self.keep_file(server, m);
+                    self.plan_deletion(server, m)?;
+                }
+                if origin == Origin::Elsewhere && topic.warns_of_silence() {
+                    self.store.borrow().set_heard(server, &m.topic, m.time)?;
+                    self.popups.close(server, &m.topic, SILENCE).await;
+                    self.planned.notify_one();
                 }
                 let least = topic.min_priority.max(self.config.borrow().popups.min_priority);
                 let held = !self.config.borrow().quiet.silent && self.is_quiet_time(m);
@@ -598,7 +657,144 @@ impl App {
     async fn show(&self, server: &str, m: &Message) -> Result<()> {
         let topic = self.topic(server, &m.topic).unwrap_or_else(|| Topic::new(&m.topic));
         let silent = self.is_quiet_time(m) && self.ruling(server, m) != Some(Effect::Always);
-        self.popups.show(server, m, &topic, silent).await.context("cannot show a popup")
+        let offer_code = self.config.borrow().codes.copy;
+        self.popups.show(server, m, &topic, silent, offer_code).await.context("cannot show a popup")
+    }
+
+    /// Messages with a login code are of no use after some minutes, if the user says so.
+    fn plan_deletion(&self, server: &str, m: &Message) -> Result<()> {
+        let minutes = i64::from(self.config.borrow().codes.delete_after);
+        if minutes > 0 && codes::find(&m.title, &m.message).is_some() {
+            let time = now() + minutes * 60;
+            self.store.borrow().plan(server, &m.topic, m.sequence(), Plan::Delete, Some(time))?;
+            self.planned.notify_one();
+        }
+        Ok(())
+    }
+
+    /// Starts to wait for messages of a topic, after the user has changed when one should come.
+    fn expect(&self, server: &str, topic: &str) -> Result<()> {
+        let Some(topic) = self.topic(server, topic).filter(Topic::warns_of_silence) else { return Ok(()) };
+        let store = self.store.borrow();
+        // What is missing already is no news.
+        let latest = store.last_heard(server, &topic.name)?.unwrap_or(0);
+        let start = if topic.silence_after > 0 {
+            if latest + i64::from(topic.silence_after) * 60 > now() { latest } else { now() }
+        } else {
+            latest.max(now() - 24 * 60 * 60)
+        };
+        store.set_heard(server, &topic.name, start)?;
+        self.planned.notify_one();
+        Ok(())
+    }
+
+    /// When the user should be warned that a topic is silent, and since when it is.
+    fn silence(&self, server: &str, topic: &Topic) -> Result<Option<(i64, i64)>> {
+        let store = self.store.borrow();
+        let Some((heard, warned)) = store.heard(server, &topic.name)?.filter(|_| topic.warns_of_silence()) else {
+            return Ok(None);
+        };
+        let at = match minutes(&topic.silence_by) {
+            _ if topic.silence_after > 0 => (warned == 0).then_some(heard + i64::from(topic.silence_after) * 60),
+            // The first of these times after a message is fine. Once warned, the user hears of it every day.
+            Some(minute) if warned == 0 => Some(store.next_clock(heard, minute, 1)?),
+            Some(minute) => Some(store.next_clock(warned, minute, 0)?),
+            None => None,
+        };
+        Ok(at.map(|at| (at, heard)))
+    }
+
+    /// Does what is planned for a certain time. It costs nothing while nothing is planned.
+    async fn keep_time(self: Rc<Self>) {
+        // Added by hand to the configuration, perhaps.
+        let servers = self.config.borrow().servers.clone();
+        for server in servers {
+            for topic in server.topics.iter().filter(|t| t.warns_of_silence()) {
+                if self.store.borrow().heard(&server.url, &topic.name).is_ok_and(|heard| heard.is_none()) {
+                    self.log(self.expect(&server.url, &topic.name));
+                }
+            }
+        }
+        let mut last = now();
+        let mut caught_up = last + CATCH_UP;
+        loop {
+            // The clock jumps when the computer was asleep.
+            if !(last..last + 90).contains(&now()) {
+                caught_up = now() + CATCH_UP;
+            }
+            self.log(self.follow_plans().await);
+            let silence = self.watch_silence(now() >= caught_up).await;
+            let next = self.store.borrow().next_plan().ok().flatten().into_iter().chain(silence).min();
+            last = now();
+            match next {
+                None => {
+                    self.planned.notified().await;
+                    last = now();
+                }
+                // Timers stand still while the computer sleeps, so none is longer than a minute.
+                Some(next) => {
+                    let wait = Duration::from_secs((next - now()).clamp(1, 60) as u64);
+                    let _ = tokio::time::timeout(wait, self.planned.notified()).await;
+                }
+            }
+        }
+    }
+
+    async fn follow_plans(&self) -> Result<()> {
+        let due = self.store.borrow_mut().take_plans(now())?;
+        let any = !due.is_empty();
+        for ((server, topic, sequence), plan) in due {
+            match plan {
+                Plan::Delete => {
+                    let deletion = SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis() as i64;
+                    let pinned = self.store.borrow().is_pinned(&server, &topic, &sequence)?;
+                    if !pinned {
+                        self.store.borrow().delete(&server, &topic, Some(&sequence), deletion)?;
+                        self.popups.close(&server, &topic, &sequence).await;
+                    }
+                }
+                Plan::Remind => {
+                    let message = self.store.borrow().find(&server, &topic, &sequence)?;
+                    let known = self.topic(&server, &topic);
+                    if let (Some(message), Some(topic)) = (message, known) {
+                        let offer_code = self.config.borrow().codes.copy;
+                        self.log(self.popups.show(&server, &message, &topic, false, offer_code).await);
+                    }
+                }
+            }
+        }
+        if any {
+            self.refresh().await;
+        }
+        Ok(())
+    }
+
+    /// Warns of topics that are silent for too long. Returns when to look again, if there is a reason to.
+    async fn watch_silence(&self, caught_up: bool) -> Option<i64> {
+        let mut next = None;
+        let servers = self.config.borrow().servers.clone();
+        for server in servers {
+            // Without a connection, nothing can be said.
+            let online = caught_up && !self.problems.borrow().contains_key(&server.url);
+            for topic in &server.topics {
+                let Ok(Some((at, since))) = self.silence(&server.url, topic) else { continue };
+                let minute = self.store.borrow().minute_of_day(now()).unwrap_or(0);
+                let held = self.config.borrow().quiet.holds(minute, 4);
+                if at > now() || !online || held {
+                    next = Some(next.map_or(at, |next: i64| next.min(at)));
+                    continue;
+                }
+                let text = self.store.borrow().moment(since).unwrap_or_default();
+                let text = format!("Nothing has come since {text}.");
+                self.log(self.store.borrow().set_warned(&server.url, &topic.name, now()));
+                self.log(self.popups.show_silence(&server.url, &topic.name, topic.label(), &text).await);
+                self.refresh().await;
+                if let Ok(Some((at, _))) = self.silence(&server.url, topic) {
+                    next = Some(next.map_or(at, |next: i64| next.min(at)));
+                }
+            }
+        }
+        next
     }
 
     /// Handles what arrived while disconnected. The first fetch of a new topic only fills the history.
@@ -758,14 +954,22 @@ impl App {
 
     async fn clicked(self: Rc<Self>, id: u32, key: String, shown: Shown) {
         let token = shown.token.as_deref();
+        if let Some(when) = key.strip_prefix(SNOOZE) {
+            return self.log(self.snooze(id, when.trim(), shown.clone()).await);
+        }
         let action = key.parse::<usize>().ok().and_then(|i| shown.actions.get(i));
         let result = match action {
+            None if key == COPY => match &shown.code {
+                Some(code) => clipboard::copy(&self.bus, code).await,
+                None => return,
+            },
             None if key != "default" => return,
             None => match &shown.click {
                 Some(url) => open_link(url, token).await,
-                None => bus::open_window(&self.bus, Some((&shown.server, &shown.topic)), token).await,
+                None => bus::open_window(&self.bus, Some((&shown.server, &shown.topic)), "", token).await,
             },
             Some(a) if a.action == "http" => send_request(a).await,
+            Some(a) if a.action == "copy" => clipboard::copy(&self.bus, a.value.as_deref().unwrap_or_default()).await,
             Some(a) => open_link(a.url.as_deref().unwrap_or_default(), token).await,
         };
         match result {
@@ -778,11 +982,38 @@ impl App {
                 }
             }
             Err(e) => {
-                let label = action.map_or("Open", |a| a.label.as_str());
+                let label = action.map_or(if key == COPY { "Copy" } else { "Open" }, |a| a.label.as_str());
                 eprintln!("ntflyd: action failed: {e:#}");
                 self.log(self.popups.show_problem(&shown.topic, &format!("\"{label}\" did not work: {e}")).await);
             }
         }
+    }
+}
+
+impl App {
+    /// Shows a popup again later. Without a time, it asks for one.
+    async fn snooze(self: &Rc<Self>, id: u32, when: &str, shown: Shown) -> Result<()> {
+        let Some(sequence) = shown.sequence.clone() else { return Ok(()) };
+        let time = match when {
+            "" => {
+                let message = self.store.borrow().find(&shown.server, &shown.topic, &sequence)?;
+                let label = self.label(&shown.server, &shown.topic);
+                let hidden = self.config.borrow().popups.hide_text;
+                let title = message.map(|m| m.title).filter(|title| !title.is_empty() && !hidden);
+                self.popups.close_id(id).await;
+                let title = title.unwrap_or_else(|| label.clone());
+                return self.popups.ask_when(Shown { token: None, ..shown }, &label, &title).await;
+            }
+            // Late at night, the next morning is too soon to be meant.
+            "morning" => self.store.borrow().next_clock(now() + 3 * 60 * 60, MORNING, 0)?,
+            minutes => now() + minutes.parse::<i64>()? * 60,
+        };
+        self.store.borrow().plan(&shown.server, &shown.topic, &sequence, Plan::Remind, Some(time))?;
+        self.store.borrow().mark_read(&shown.server, &shown.topic, Some(&sequence))?;
+        self.popups.close_id(id).await;
+        self.planned.notify_one();
+        self.refresh().await;
+        Ok(())
     }
 }
 

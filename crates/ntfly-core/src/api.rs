@@ -8,10 +8,12 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    config::{Effect, History, Popups, Quiet, Rule, Server, Topic},
+    codes,
+    config::{Codes, Effect, History, Popups, Quiet, Rule, Server, Topic},
     emoji,
+    message::Message,
     message::{Action, Media, is_safe_link},
-    render,
+    render::{self, Target},
     store::Stored,
 };
 
@@ -47,6 +49,35 @@ pub enum Request {
         /// Only between these times of any day, in minutes since midnight.
         #[serde(default)]
         clock: Option<(u16, u16)>,
+        #[serde(default)]
+        pinned: bool,
+    },
+    /// Looks in all topics, and answers with a list of [`Found`], newest first.
+    Find {
+        search: String,
+        limit: u32,
+    },
+    /// Opens the window at a topic, with this in its search field.
+    Show {
+        server: String,
+        topic: String,
+        search: String,
+        /// Lets the window come to the front.
+        token: String,
+    },
+    /// Keeps a message at the top of its topic, or no longer.
+    Pin {
+        server: String,
+        topic: String,
+        sequence: String,
+        on: bool,
+    },
+    /// Shows a message's popup again at this time, in seconds since 1970, or not without one.
+    Snooze {
+        server: String,
+        topic: String,
+        sequence: String,
+        until: Option<i64>,
     },
     /// Answers with the time the server will deliver the message at.
     Publish(Publish),
@@ -150,6 +181,9 @@ pub enum Request {
     SaveRules {
         rules: Vec<Rule>,
     },
+    SaveCodes {
+        codes: Codes,
+    },
     /// Adds "Send with Ntfly" to the menus of the file managers that are installed, or removes it.
     SendFromFiles {
         on: bool,
@@ -164,7 +198,7 @@ pub enum Request {
     Quit,
 }
 
-#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(default)]
 pub struct Publish {
     pub server: String,
@@ -222,6 +256,7 @@ pub struct State {
     pub popups: Popups,
     pub history: History,
     pub quiet: Quiet,
+    pub codes: Codes,
     pub rules: Vec<Rule>,
     pub starts_at_login: bool,
     /// Whether the file managers offer to send files.
@@ -246,6 +281,18 @@ pub struct TopicState {
     /// Whether it is muted now, for a while or for good.
     pub quiet: bool,
     pub unread: u32,
+    /// Nothing came for longer than the user expects, since this time.
+    pub silent_since: Option<i64>,
+}
+
+/// A message that a search found, for other programs to list.
+#[derive(Debug, Deserialize, Serialize)]
+pub struct Found {
+    pub server: String,
+    pub topic: String,
+    pub title: String,
+    /// The topic's name and when it came.
+    pub about: String,
 }
 
 /// A local copy of a file.
@@ -273,8 +320,17 @@ pub struct MessageView {
     pub tags: Vec<String>,
     pub priority: u8,
     pub html: String,
+    /// All of it in a line.
+    pub brief: String,
     pub sent: bool,
     pub unread: bool,
+    pub pinned: bool,
+    /// When its popup comes back, in seconds since 1970.
+    pub snoozed: Option<i64>,
+    /// When it will be deleted by itself.
+    pub expires: Option<i64>,
+    /// A login code in it.
+    pub code: Option<String>,
     /// The colour that a rule marks it with, or empty.
     pub highlight: String,
     pub click: Option<String>,
@@ -307,8 +363,16 @@ pub struct ActionView {
     pub value: Option<String>,
 }
 
+/// A message in a single line.
+pub fn brief(m: &Message) -> String {
+    let text = render::body(&m.message, m.is_markdown(), Target::Plain);
+    let first = text.lines().map(str::trim).find(|line| !line.is_empty()).unwrap_or("A file");
+    if m.title.is_empty() { first.to_owned() } else { format!("{}: {first}", m.title) }
+}
+
 impl MessageView {
-    pub fn new(Stored { server, message: m, unread, sent }: Stored, rules: &[Rule]) -> Self {
+    pub fn new(stored: Stored, rules: &[Rule]) -> Self {
+        let Stored { server, message: m, unread, sent, pinned, snoozed, expires } = stored;
         let marks = rules.iter().find(|rule| rule.effect == Effect::Highlight && rule.fits(&server, &m));
         let highlight = marks.map(|rule| if rule.color.is_empty() { MARK.into() } else { rule.color.clone() });
         let (icons, tags) = emoji::split(&m.tags);
@@ -319,9 +383,14 @@ impl MessageView {
             icons: icons.join(" "),
             tags: tags.into_iter().map(str::to_owned).collect(),
             priority: m.priority(),
+            brief: brief(&m),
             html: if only_names_file { String::new() } else { render::page(&m.message, m.is_markdown()) },
             sent,
             unread,
+            pinned,
+            snoozed,
+            expires,
+            code: codes::find(&m.title, &m.message),
             highlight: highlight.unwrap_or_default(),
             sequence: m.sequence().to_owned(),
             time: m.time,
