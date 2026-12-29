@@ -1,6 +1,6 @@
 //! The object through which the QML window reaches Rust.
 
-use std::pin::Pin;
+use std::{os::unix::process::CommandExt, pin::Pin, process::Stdio};
 
 use cxx_qt::Threading;
 use cxx_qt_lib::QString;
@@ -19,6 +19,7 @@ pub mod qobject {
 
         include!("icon.h");
         fn make_icon(from: &QString, to: &QString) -> bool;
+        fn copy_picture(file: &QString) -> bool;
 
         include!("highlighter.h");
         unsafe fn highlight_markdown(document: *mut QObject, quiet: &QString, link: &QString, code: &QString);
@@ -58,6 +59,21 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "pickFile"]
         fn pick_file(self: &Self, id: i32, title: &QString, endings: &QString);
+
+        /// Lets the user pick where to save a file. `name` is what to call it.
+        #[qinvokable]
+        #[cxx_name = "pickPlace"]
+        fn pick_place(self: &Self, id: i32, title: &QString, name: &QString);
+
+        /// Opens a file or folder in the program that the desktop has for it. Returns whether that worked.
+        #[qinvokable]
+        #[cxx_name = "openFile"]
+        fn open_file(self: &Self, path: &QString) -> bool;
+
+        /// Puts a picture into the clipboard. Returns whether that worked.
+        #[qinvokable]
+        #[cxx_name = "copyPicture"]
+        fn copy_picture(self: &Self, path: &QString) -> bool;
 
         /// The colours that KDE's settings hold, as JSON: { "Window/BackgroundNormal": "#rrggbb", ... }.
         #[qinvokable]
@@ -187,6 +203,27 @@ impl qobject::Backend {
     fn pick_file(&self, id: i32, title: &QString, endings: &QString) {
         let endings = endings.to_string().split_whitespace().map(str::to_owned).collect();
         service::ask(Ask::PickFile(id, title.to_string(), endings));
+    }
+
+    fn pick_place(&self, id: i32, title: &QString, name: &QString) {
+        service::ask(Ask::PickPlace(id, title.to_string(), name.to_string()));
+    }
+
+    /// Since 6.12, Qt goes through the desktop's portal, which asks every time which program to use.
+    fn open_file(&self, path: &QString) -> bool {
+        // In there, the portal is the only way.
+        if std::path::Path::new("/.flatpak-info").exists() {
+            return false;
+        }
+        let mut opener = std::process::Command::new("xdg-open");
+        opener.arg(path.to_string()).env_remove("XDG_ACTIVATION_TOKEN").process_group(0);
+        let opener = opener.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
+        // Some openers stay until the program ends, and all must be waited for.
+        opener.map(|mut opener| std::thread::spawn(move || opener.wait())).is_ok()
+    }
+
+    fn copy_picture(&self, path: &QString) -> bool {
+        qobject::copy_picture(path)
     }
 
     fn desktop_colors(&self) -> QString {

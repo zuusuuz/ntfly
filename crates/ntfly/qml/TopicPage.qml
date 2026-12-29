@@ -99,7 +99,7 @@ Page {
             width: parent.width
             implicitHeight: 44
             text: "Mute"
-            help: page.topic.quiet && !page.topic.muted ? `Until ${App.timeText(page.topic.muted_until)}` : "Messages still arrive, but without popups."
+            help: page.topic.quiet && !page.topic.muted ? `Until ${App.momentText(page.topic.muted_until)}` : "Messages still arrive, but without popups."
             value: page.topic.quiet === true
             onFlipped: (on) => App.mute(page.server, page.topic, on ? undefined : 0)
         }
@@ -112,6 +112,10 @@ Page {
                     text: modelData[0]
                     onClicked: App.mute(page.server, page.topic, modelData[1])
                 }
+            }
+            Btn {
+                text: "Custom…"
+                onClicked: App.askToMute(page.server, page.topic.name)
             }
         }
         Setting {

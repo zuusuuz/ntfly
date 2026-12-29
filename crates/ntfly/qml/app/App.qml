@@ -30,7 +30,7 @@ QtObject {
         date: "", time: "", enter: "send",
         // The newest message last or first ("up" or "down"), headings for days, and dates beside
         // times: of "older" messages, "always" or "never".
-        order: "up", days: false, dates: "older"
+        order: "up", days: false, dates: "older", seconds: false
     }, stored())
     property var servers: []
     property var popups: ({ markdown: "auto", sound: "none", sound_priority: 1, min_priority: 1, hide_text: false })
@@ -102,7 +102,7 @@ QtObject {
     /// Asks the user first: { title, text, yes, run }.
     signal confirm(var question)
     /// Shows a dialog to pick a file with, where the desktop offers none.
-    signal pickHere(string title, var done)
+    signal pickHere(string title, string saves, var done)
     signal raised()
     /// Puts a file into the reply bar.
     signal attach(string file)
@@ -203,6 +203,8 @@ QtObject {
     }
     /// The part of the settings to scroll to.
     property string setting: ""
+    /// The open tab of the settings.
+    property string settingsTab: "Servers"
     function showSetting(name) {
         setting = name
         view = "settings"
@@ -403,10 +405,16 @@ QtObject {
     }
     /// The time of a message, as the user likes to read it. `under` is for those below their day.
     function timeText(seconds, under) {
-        const at = new Date(seconds * 1000), clock = clockText(at), key = keyOfDay(at)
+        const at = new Date(seconds * 1000), clock = clockText(at, undefined, prefs.seconds), key = keyOfDay(at)
         if (prefs.dates === "always") return `${dateText(at)}  ${clock}`
         if (prefs.dates === "never" || under || key === today) return clock
         return `${dayWord(key) || dateText(at)}  ${clock}`
+    }
+    /// A moment that is still to come, always with its day.
+    function momentText(seconds) {
+        const at = new Date(seconds * 1000), key = keyOfDay(at), now = dayOf(today)
+        const tomorrow = keyOfDay(new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1))
+        return `${key === tomorrow ? "Tomorrow" : dayWord(key) || dateText(at)} ${clockText(at)}`.replace(/^T/, "t")
     }
     /// A time of day in minutes, or nothing for -1.
     function clockOf(minutes) {
@@ -421,8 +429,10 @@ QtObject {
             : when.start < 0 ? `before ${clockOf(when.end)}` : `${clockOf(when.start)} – ${clockOf(when.end)}`
         return [days, times].filter((t) => t !== "").join(", ")
     }
-    function clockText(at, format) {
-        return at.toLocaleTimeString(Qt.locale(), (format ?? prefs.time) || Qt.locale().timeFormat(Locale.ShortFormat).replace(":ss", ""))
+    function clockText(at, format, seconds) {
+        const plain = (format ?? prefs.time) || Qt.locale().timeFormat(Locale.ShortFormat).replace(":ss", "")
+        // With the same sign between them as before the minutes.
+        return at.toLocaleTimeString(Qt.locale(), seconds ? plain.replace(/([:.]?)mm/, (all, sign) => `${all}${sign || ":"}ss`) : plain)
     }
     function dateText(at, format) {
         return at.toLocaleDateString(Qt.locale(), (format ?? prefs.date) || Qt.locale().dateFormat(Locale.ShortFormat))
@@ -444,6 +454,8 @@ QtObject {
             muted: seconds === undefined, muted_until: seconds ? Math.round(Date.now() / 1000) + seconds : 0
         })
     }
+    /// Asks for how long to mute a topic.
+    signal askToMute(string server, string topic)
     /// Gives a topic another name, a friendly one, or both.
     function renameTopic(server, topic, name, displayName, done) {
         ask({ do: "save_topic", server: server, was: topic.name, topic: ownSettings(topic, { name: name, display_name: displayName }) }, (ok, why) => {
@@ -473,11 +485,34 @@ QtObject {
 
     /// Lets the user pick a file, with the desktop's own dialog. `done` gets its path.
     function pickFile(title, endings, done) {
-        const pathOf = (address) => decodeURIComponent(address.replace(/^file:\/\//, ""))
         backend.pickFile(wait((ok, address) => {
-            if (!ok) return pickHere(title, (address) => done(pathOf(address)))
+            if (!ok) return pickHere(title, "", (address) => done(pathOf(address)))
             if (address !== "") done(pathOf(address))
         }), title, endings)
+    }
+    /// Lets the user pick where to save a file with this name.
+    function pickPlace(title, name, done) {
+        backend.pickPlace(wait((ok, address) => {
+            if (!ok) return pickHere(title, name, (address) => done(pathOf(address)))
+            if (address !== "") done(pathOf(address))
+        }), title, name)
+    }
+    function pathOf(address) {
+        return decodeURIComponent(address.replace(/^file:\/\//, ""))
+    }
+    /// Opens a file or folder on this computer, given as its path or address, or anything else in the browser.
+    function openFile(address) {
+        if (/^https?:/.test(address)) return openLink(address)
+        const path = pathOf(address)
+        if (!backend.openFile(path)) Qt.openUrlExternally("file://" + path.split("/").map(encodeURIComponent).join("/"))
+    }
+    readonly property TextEdit clipboard: TextEdit {}
+    function copyText(text) {
+        clipboard.text = text
+        clipboard.selectAll()
+        clipboard.copy()
+        clipboard.clear()
+        say("Copied")
     }
 
     function openLink(url) {

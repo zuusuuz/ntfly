@@ -68,7 +68,63 @@ Item {
         for (let at = end; at >= start; at--) {
             if (at === start || area.text[at - 1] === "\n") area.insert(at, "- ")
         }
+        openBelow()
         area.forceActiveFocus()
+    }
+
+    /// The list item that the cursor is in, or null: where its line starts and ends, and what it begins with.
+    function itemAt(position) {
+        const text = area.text, start = text.lastIndexOf("\n", position - 1) + 1
+        const next = text.indexOf("\n", position), end = next < 0 ? text.length : next
+        const [, mark] = text.slice(start, end).match(/^(\s*(?:[-*+]|\d{1,9}[.)]) (?:\[[ xX]\] )?)/) ?? [null, null]
+        // Between ``` it is code, whatever it looks like.
+        const inCode = (text.slice(0, start).match(/^\s*```/gm) ?? []).length % 2 === 1
+        return mark === null || inCode ? null : { start: start, end: end, mark: mark, empty: end - start === mark.length }
+    }
+    /// Keeps a line free below the list, and one between: without that, markdown takes what is
+    /// written there for a part of the last item.
+    function openBelow() {
+        const cursor = area.cursorPosition
+        let last = itemAt(cursor)
+        if (!last) return
+        for (let next = last; next; next = last.end < area.length ? itemAt(last.end + 1) : null) last = next
+        // The item may go on in an indented line.
+        if (/^\n[ \t]+\S/.test(area.text.slice(last.end))) return
+        const lines = area.text.slice(last.end).match(/^(?:\n[ \t]*(?=\n|$)){0,2}/)[0].split("\n").length - 1
+        const more = area.text.slice(last.end + 1).trim() === "" ? 2 - lines : lines === 0 ? 1 : 0
+        if (more > 0) area.insert(last.end, "\n".repeat(more))
+        area.cursorPosition = cursor
+    }
+    /// Goes on with the next item. Returns whether the cursor was in a list.
+    function continueList() {
+        const at = area.cursorPosition, item = area.selectedText === "" ? itemAt(at) : null
+        if (!item || at < item.start + item.mark.length) return false
+        // Once more on an empty item ends the list.
+        if (item.empty) return leaveList()
+        const mark = item.mark.replace(/\d+/, (n) => Number(n) + 1).replace(/\[[xX]\]/, "[ ]")
+        area.insert(at, `\n${mark}`)
+        openBelow()
+        return true
+    }
+    /// Goes from the last item of a list to the free line below. Returns whether the cursor was there.
+    function leaveList() {
+        const at = area.cursorPosition, item = itemAt(at)
+        if (!item || item.end < area.length && itemAt(item.end + 1)) return false
+        // A long item has several lines on screen.
+        if (area.positionToRectangle(at).y < area.positionToRectangle(item.end).y) return false
+        openBelow()
+        const after = area.text.slice(item.end).match(/^\n[ \t]*\n/)
+        if (!after) return false
+        area.cursorPosition = item.end + after[0].length
+        if (item.empty) {
+            // The free line above stays, unless nothing is above it.
+            area.remove(item.start === 0 ? 0 : item.start - 1, item.start === 0 ? area.cursorPosition : item.end)
+        }
+        return true
+    }
+    /// What is sent: without the free lines at the end, and without a list item that was never written.
+    function finalText() {
+        return area.text.trimEnd().replace(/(\n)\s*(?:[-*+]|\d{1,9}[.)])(?: \[ \])?$/, "").trimEnd()
     }
 
     function pickFile() {
@@ -85,7 +141,7 @@ Item {
         note = file !== "" ? "Sending the file…" : ""
         failed = false
         App.ask({
-            do: "publish", server: at.server, topic: at.topic, title: titleField.text.trim(), message: area.text,
+            do: "publish", server: at.server, topic: at.topic, title: titleField.text.trim(), message: finalText(),
             tags: tags, priority: priority === 3 ? 0 : priority, delay: delay, file: file === "" ? null : file, attach: gif
         }, (ok, answer) => {
             sending = false
@@ -182,11 +238,15 @@ Item {
                         if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
                             // The other way round for those who like Enter to start a line.
                             const plain = !ctrl && !(event.modifiers & Qt.ShiftModifier)
-                            if (App.prefs.enter === "send" ? !plain && !ctrl : !ctrl) return
+                            if (App.prefs.enter === "send" ? !plain && !ctrl : !ctrl) {
+                                event.accepted = bar.continueList()
+                                return
+                            }
                             bar.send()
                         } else if (ctrl && event.key === Qt.Key_B) bar.wrap("**", "**", "bold")
                         else if (ctrl && event.key === Qt.Key_I) bar.wrap("*", "*", "italic")
                         else if (ctrl && event.key === Qt.Key_K) bar.wrap("[", "](https://)", "link text")
+                        else if (event.key === Qt.Key_Down && !(event.modifiers & ~Qt.KeypadModifier) && bar.leaveList()) {}
                         else return
                         event.accepted = true
                     }

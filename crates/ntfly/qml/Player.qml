@@ -144,7 +144,7 @@ Rectangle {
             stroke: 1.5
             path: "M10.500 3H15v4.500M15 3l-6.500 6.500M13 10.500V15H3V5h4.500"
             tip: "Open in another program"
-            onClicked: { media.pause(); Qt.openUrlExternally(player.source) }
+            onClicked: { media.pause(); App.openFile(player.source) }
         }
     }
 }

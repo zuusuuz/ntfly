@@ -5,7 +5,7 @@ use std::{
     fs,
     hash::{DefaultHasher, Hash, Hasher},
     io::Read,
-    path::PathBuf,
+    path::{Path, PathBuf},
     time::{Duration, SystemTime},
 };
 
@@ -27,6 +27,8 @@ pub const MAX_UNASKED: u64 = 15 * 1024 * 1024;
 const MAX_SIZE: u64 = 500 * 1024 * 1024;
 /// A picture is unpacked as a whole, unlike a video.
 const MAX_PICTURE: u64 = 50 * 1024 * 1024;
+/// Even what the user saves must not fill the disk without an end.
+const MAX_SAVED: u64 = 20 * 1024 * 1024 * 1024;
 
 pub struct Files {
     dir: PathBuf,
@@ -37,46 +39,84 @@ impl Files {
         Self { dir }
     }
 
-    /// Another version of Rust may give other names. The file is then fetched again if it still exists.
-    fn path(&self, server: &str, url: &str) -> PathBuf {
+    /// The folder of a file's copy, so that the copy can have the file's own name.
+    /// Another version of Rust may give other folders. The file is then fetched again if it still exists.
+    fn folder(&self, server: &str, url: &str) -> PathBuf {
         let mut hasher = DefaultHasher::new();
         (server, url).hash(&mut hasher);
         self.dir.join(format!("{:016x}", hasher.finish()))
+    }
+
+    /// The copy, if there is one.
+    fn find(&self, server: &str, file: &Attachment) -> Result<Option<PathBuf>> {
+        let folder = self.folder(server, &file.url);
+        if folder.is_file() {
+            // Version 0.1.0 had no folders, and gave no names.
+            let old = folder.with_extension("old");
+            fs::rename(&folder, &old)?;
+            return Ok(Some(put(&old, &folder, file)?));
+        }
+        Ok(fs::read_dir(folder).ok().and_then(|mut files| files.next()?.ok()).map(|file| file.path()))
+    }
+
+    /// A new place for what is not complete yet.
+    fn part(&self, server: &str, url: &str) -> Result<PathBuf> {
+        fs::create_dir_all(&self.dir)?;
+        Ok(self.folder(server, url).with_extension(format!("{:08x}", fastrand::u32(..))))
     }
 
     /// The local copy of a file, fetched if there is none yet. `anywhere` also allows other
     /// computers than the ntfy server. They learn that the message was read, so the user decides.
     pub async fn get(&self, server: &Server, file: &Attachment, anywhere: bool, most: u64) -> Result<Copy> {
         let media = file.media().context("it cannot be shown here")?;
-        let path = self.path(&server.url, &file.url);
-        if !path.exists() {
+        let path = if let Some(path) = self.find(&server.url, file)? {
+            path
+        } else {
             let most = if media == Media::Image { most.min(MAX_PICTURE) } else { most.min(MAX_SIZE) };
             if file.size.is_some_and(|size| size > most) {
                 bail!("it is too large to show here");
             }
-            let response = match file.on_server(&server.url) {
-                Some(place) => server::download(server, place).await?,
-                None if anywhere && is_safe_link(&file.url) => fetch_elsewhere(&file.url).await?,
-                None => bail!("it is on another server"),
+            let part = self.part(&server.url, &file.url)?;
+            let result = async {
+                write(fetch(server, file, anywhere).await?, &part, Some(media), most).await?;
+                put(&part, &self.folder(&server.url, &file.url), file)
             };
-            fs::create_dir_all(&self.dir)?;
-            // Under another name until it is complete.
-            let part = path.with_extension(format!("{:08x}", fastrand::u32(..)));
-            let result = save(response, &part, media, most).await.and_then(|()| Ok(fs::rename(&part, &path)?));
+            let result = result.await;
             if result.is_err() {
                 let _ = fs::remove_file(&part);
             }
-            result?;
-        }
+            result?
+        };
         let mut start = [0; 21];
         let length = fs::File::open(&path)?.read(&mut start)?;
         Ok(Copy { moves: moves(&start[..length]), path })
     }
 
+    /// Saves any kind of file where the user wants it.
+    pub async fn save(&self, server: &Server, file: &Attachment, to: PathBuf) -> Result<()> {
+        let copy = self.find(&server.url, file)?;
+        let part = self.part(&server.url, &file.url)?;
+        let result = async {
+            let from = match &copy {
+                Some(copy) => copy.clone(),
+                None => {
+                    write(fetch(server, file, true).await?, &part, None, MAX_SAVED).await?;
+                    part.clone()
+                }
+            };
+            // Only now, so that nothing is lost there if the download fails.
+            tokio::fs::copy(from, to).await.context("cannot write the file")
+        };
+        let result = result.await;
+        let _ = fs::remove_file(&part);
+        result.map(drop)
+    }
+
     /// Removes the copies of files, given as their server and address.
     pub fn forget(&self, files: &[(String, String)]) {
         for (server, url) in files {
-            let _ = fs::remove_file(self.path(server, url));
+            let folder = self.folder(server, url);
+            let _ = if folder.is_file() { fs::remove_file(folder) } else { fs::remove_dir_all(folder) };
         }
     }
 
@@ -89,6 +129,31 @@ impl Files {
                 let _ = fs::remove_file(file.path());
             }
         }
+    }
+}
+
+/// Gives a complete file its name. Its content decides the ending, because programs go by that.
+fn put(file: &Path, folder: &Path, about: &Attachment) -> Result<PathBuf> {
+    let mut start = [0; 12];
+    fs::File::open(file)?.read_exact(&mut start)?;
+    let mut name = about.file_name();
+    let fitting = endings(&start);
+    let ending = Path::new(&name).extension().and_then(|e| e.to_str()).unwrap_or_default();
+    if !fitting.iter().any(|e| e.eq_ignore_ascii_case(ending)) {
+        let of_sound = about.media() == Some(Media::Audio) && fitting.contains(&"m4a");
+        name = format!("{name}.{}", if of_sound { "m4a" } else { fitting.first().context("unknown content")? });
+    }
+    fs::create_dir_all(folder)?;
+    let path = folder.join(name);
+    fs::rename(file, &path)?;
+    Ok(path)
+}
+
+async fn fetch(server: &Server, file: &Attachment, anywhere: bool) -> Result<Response> {
+    match file.on_server(&server.url) {
+        Some(place) => server::download(server, place).await,
+        None if anywhere && is_safe_link(&file.url) => fetch_elsewhere(&file.url).await,
+        None => bail!("it is on another server"),
     }
 }
 
@@ -105,7 +170,8 @@ async fn fetch_elsewhere(url: &str) -> Result<Response> {
     Ok(response)
 }
 
-async fn save(response: Response, path: &std::path::Path, media: Media, most: u64) -> Result<()> {
+/// Writes down what a server sends. If it should be something to show, its content is checked.
+async fn write(response: Response, path: &Path, media: Option<Media>, most: u64) -> Result<()> {
     let mut file = tokio::fs::File::create(path).await.context("cannot save the file")?;
     let mut body = response.bytes_stream();
     let mut size = 0;
@@ -114,42 +180,49 @@ async fn save(response: Response, path: &std::path::Path, media: Media, most: u6
         let chunk = chunk.map_err(reqwest::Error::without_url)?;
         size += chunk.len() as u64;
         if size > most {
-            bail!("it is too large to show here");
+            bail!("it is too large");
         }
         if start.len() < 12 {
             start.extend(chunk.iter().take(12 - start.len()));
-            if start.len() == 12 && !is_what_it_says(&start, media) {
+            if start.len() == 12 && media.is_some_and(|media| !is_what_it_says(&start, media)) {
                 break;
             }
         }
         file.write_all(&chunk).await?;
     }
-    if start.len() < 12 || !is_what_it_says(&start, media) {
+    if media.is_some_and(|media| start.len() < 12 || !is_what_it_says(&start, media)) {
         bail!("its content is of another kind");
     }
     file.flush().await?;
     Ok(())
 }
 
-/// Looks at the first 12 bytes. Only plain formats may pass: SVG and playlists, for example,
-/// can make a program open other files and addresses.
-fn is_what_it_says(start: &[u8], media: Media) -> bool {
+/// The endings that a file's name may have, going by its first 12 bytes. Only plain formats are known
+/// here: SVG and playlists, for example, can make a program open other files and addresses.
+fn endings(start: &[u8]) -> &'static [&'static str] {
     let riff = |kind: &[u8]| start.starts_with(b"RIFF") && start[8..].starts_with(kind);
-    if media == Media::Image {
-        return start.starts_with(b"\x89PNG\r\n\x1a\n")
-            || start.starts_with(b"\xff\xd8\xff")
-            || start.starts_with(b"GIF8")
-            || riff(b"WEBP");
-    }
     // MP4 and MOV start with a block of any of these kinds. Many containers hold either media.
-    [b"ftyp", b"moov", b"mdat", b"wide", b"free", b"skip"].iter().any(|kind| start[4..].starts_with(*kind))
-        || start.starts_with(b"\x1a\x45\xdf\xa3") // WebM and Matroska
-        || start.starts_with(b"OggS")
-        || start.starts_with(b"fLaC")
-        || start.starts_with(b"ID3")
-        || start[0] == 0xff && start[1] & 0xe0 == 0xe0 // MP3 and AAC
-        || riff(b"WAVE")
-        || riff(b"AVI ")
+    let blocks: [&[u8]; 6] = [b"ftyp", b"moov", b"mdat", b"wide", b"free", b"skip"];
+    match start {
+        _ if start.len() < 12 => &[],
+        _ if start.starts_with(b"\x89PNG\r\n\x1a\n") => &["png"],
+        _ if start.starts_with(b"\xff\xd8\xff") => &["jpg", "jpeg"],
+        _ if start.starts_with(b"GIF8") => &["gif"],
+        _ if riff(b"WEBP") => &["webp"],
+        _ if blocks.iter().any(|kind| start[4..].starts_with(kind)) => &["mp4", "m4v", "mov", "m4a"],
+        _ if start.starts_with(b"\x1a\x45\xdf\xa3") => &["mkv", "webm"],
+        _ if start.starts_with(b"OggS") => &["ogg", "oga", "ogv", "opus"],
+        _ if start.starts_with(b"fLaC") => &["flac"],
+        _ if start.starts_with(b"ID3") || start[0] == 0xff && start[1] & 0xe0 == 0xe0 => &["mp3", "aac"],
+        _ if riff(b"WAVE") => &["wav"],
+        _ if riff(b"AVI ") => &["avi"],
+        _ => &[],
+    }
+}
+
+fn is_what_it_says(start: &[u8], media: Media) -> bool {
+    let is_image = |ending: &&str| ["png", "jpg", "gif", "webp"].contains(ending);
+    endings(start).first().is_some_and(|ending| is_image(ending) == (media == Media::Image))
 }
 
 /// Whether a picture is one that may move.
@@ -170,7 +243,44 @@ mod tests {
         for playlist in [b"#EXTM3U\n#EXT", b"ffconcat ver", b"<svg xmlns=\""] {
             assert!(!is_what_it_says(playlist, Media::Video) && !is_what_it_says(playlist, Media::Image));
         }
+        assert!(!is_what_it_says(b"GIF89a......", Media::Video));
         assert!(moves(b"RIFF....WEBPVP8X....\x12") && !moves(b"RIFF....WEBPVP8X....\x10"));
         assert!(!moves(b"RIFF....WEBPVP8 .......") && moves(b"GIF89a"));
+    }
+
+    #[test]
+    fn keeps_the_name() {
+        let dir = std::env::temp_dir().join(format!("ntfly-files-{:08x}", fastrand::u32(..)));
+        fs::create_dir_all(&dir).unwrap();
+        let named = |name: &str, content: &[u8]| {
+            let file = dir.join("new.part");
+            fs::write(&file, content).unwrap();
+            let about: Attachment =
+                serde_json::from_value(serde_json::json!({ "name": name, "url": "https://s/file/a" })).unwrap();
+            let path = put(&file, &dir.join("folder"), &about).unwrap();
+            path.file_name().unwrap().to_str().unwrap().to_owned()
+        };
+        assert_eq!(named("My cat.GIF", b"GIF89a......"), "My cat.GIF");
+        assert_eq!(named("cat", b"GIF89a......"), "cat.gif");
+        // Nothing that is run or shown as a page when it is opened.
+        assert_eq!(named("cat.html", b"GIF89a......"), "cat.html.gif");
+        assert_eq!(named("../../.bashrc", b"\xff\xd8\xff........."), "bashrc.jpg");
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn names_older_copies() {
+        let files = Files::new(std::env::temp_dir().join(format!("ntfly-old-{:08x}", fastrand::u32(..))));
+        let about: Attachment =
+            serde_json::from_value(serde_json::json!({ "name": "cat.gif", "url": "https://s/file/a" })).unwrap();
+        fs::create_dir_all(&files.dir).unwrap();
+        let old = files.folder("https://s", &about.url);
+        fs::write(&old, "GIF89a......").unwrap();
+        for _ in 0..2 {
+            assert_eq!(files.find("https://s", &about).unwrap(), Some(old.join("cat.gif")));
+        }
+        files.forget(&[("https://s".into(), about.url.clone())]);
+        assert_eq!(files.find("https://s", &about).unwrap(), None);
+        fs::remove_dir_all(files.dir).unwrap();
     }
 }

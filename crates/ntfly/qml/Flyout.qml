@@ -2,16 +2,17 @@ import QtQuick
 import QtQuick.Window
 import io.github.zuusuuz.ntfly
 
-/// A small panel above the button that opens it. Nothing else moves for it.
+/// A small panel above the message box. Nothing else moves for it.
 Item {
     id: flyout
     property Look look: Theme
 
     property bool opened: false
+    /// What opens and closes it.
     property Item button
     /// Shows what was set, and opens this as well.
     property Item pill
-    /// What it must stay inside of, from side to side.
+    /// What it is above the middle of.
     property Item within
     default property alias content: column.data
     signal closed()
@@ -23,8 +24,7 @@ Item {
 
     function place() {
         if (!opened) return
-        const start = within.mapToItem(parent, 0, 0).x
-        x = Math.max(start, Math.min(button.mapToItem(parent, 0, 0).x, start + within.width - width))
+        x = Math.round(within.mapToItem(parent, 0, 0).x + (within.width - width) / 2)
     }
     function show() {
         opened = true

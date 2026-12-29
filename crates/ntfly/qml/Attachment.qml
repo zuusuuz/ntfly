@@ -46,6 +46,46 @@ Column {
             copy = "file://" + answer.path.split("/").map(encodeURIComponent).join("/")
         })
     }
+    readonly property bool isLocal: copy.startsWith("file:")
+    readonly property bool canSave: copy !== "" || !!file.url && !expired
+    function open() {
+        if (copy !== "") App.openFile(copy)
+        else App.openLink(file.url)
+    }
+    function saveAs() {
+        App.pickPlace("Save the file", isLocal ? decodeURIComponent(copy.split("/").pop()) : file.save_name, (path) => {
+            App.say("Saving…")
+            App.ask({ do: "save_file", server: message.server, topic: message.topic, sequence: message.sequence, to: path }, (ok, why) => {
+                if (!ok) return App.say(`The file was not saved: ${why}`)
+                App.say(`Saved as ${path.split("/").pop()}`, "Open folder", () => App.openFile(path.slice(0, path.lastIndexOf("/") + 1)))
+            })
+        })
+    }
+    /// The menu is only made when it is asked for.
+    function showMenu(item, x, y) {
+        const link = !!file.url
+        menuOf.createObject(attachment, { entries: [
+            ...(canSave ? [{ name: isLocal ? "Open" : "Open in the browser", path: "M7.500 3.500h-4v11h11v-4M10.500 3h4.500v4.500M15 3L8.500 9.500", run: open }] : []),
+            ...(isLocal && link && !expired ? [{ name: "Open in the browser", path: "M9 2.500a6.500 6.500 0 1 0 0 13 6.500 6.500 0 0 0 0-13zM2.500 9h13M9 2.500c4 4 4 9 0 13M9 2.500c-4 4-4 9 0 13", run: () => App.openLink(file.url) }] : []),
+            ...(canSave ? [{ name: "Save as…", path: "M9 3v8M5.500 8L9 11.500 12.500 8M3.500 12v3h11v-3", run: saveAs }] : []),
+            // Of a picture that moves, the clipboard would only keep a single one.
+            ...(isPicture && isLocal && !moves ? [{ name: "Copy image", path: "M3 3.500h12v11H3zM3 12l3.500-3.500 3 3 2-2 3.500 3.500M11 6.500h.01", run: () => App.say(App.backend.copyPicture(App.pathOf(copy)) ? "Image copied" : "The image could not be copied") }] : []),
+            ...(link ? [{ name: "Copy link", path: "M7.500 10.500a3 3 0 0 0 4.300 0l2.400-2.400a3 3 0 0 0-4.300-4.300l-1 1M10.500 7.500a3 3 0 0 0-4.300 0L3.800 9.900a3 3 0 0 0 4.300 4.300l1-1", run: () => App.copyText(file.url) }] : [])
+        ] }).popup(item, x, y)
+    }
+    Component {
+        id: menuOf
+        Menu {
+            look: attachment.look
+            // Its entries still have to do their work.
+            onClosed: destroy(500)
+        }
+    }
+    TapHandler {
+        acceptedButtons: Qt.RightButton
+        onTapped: (point) => attachment.showMenu(attachment, point.position.x, point.position.y)
+    }
+
     function sizeText(bytes) {
         if (!bytes) return ""
         const units = ["B", "KB", "MB", "GB"]
@@ -65,7 +105,7 @@ Column {
         readonly property real fit: shown ? Math.min(1, Math.min(520, attachment.width) / item.implicitWidth, 340 / item.implicitHeight) : 1
         width: shown ? item.implicitWidth * fit : 0
         height: shown ? item.implicitHeight * fit : 0
-        TapHandler { onTapped: Qt.openUrlExternally(attachment.copy) }
+        TapHandler { onTapped: attachment.open() }
         HoverHandler { cursorShape: Qt.PointingHandCursor }
     }
     Component {
@@ -134,7 +174,8 @@ Column {
                 .filter((t) => t !== "").join("   ")
             width: Math.min(implicitWidth, attachment.width)
             line: look.card.line
-            onClicked: attachment.copy !== "" ? Qt.openUrlExternally(attachment.copy) : App.openLink(attachment.file.url)
+            onClicked: attachment.open()
+            Keys.onMenuPressed: attachment.showMenu(this, 0, height + 2)
         }
         Btn {
             look: attachment.look

@@ -1,5 +1,7 @@
 #include "icon.h"
 
+#include <QtGui/QClipboard>
+#include <QtGui/QGuiApplication>
 #include <QtGui/QImageReader>
 #include <QtGui/QPainter>
 
@@ -38,4 +40,16 @@ bool make_icon(const QString &from, const QString &to)
     painter.drawImage((SIDE - fitting.width()) / 2, (SIDE - fitting.height()) / 2, fitting);
     painter.end();
     return icon.save(to, "PNG");
+}
+
+bool copy_picture(const QString &file)
+{
+    QImageReader reader(file);
+    reader.setDecideFormatFromContent(true);
+    reader.setAutoTransform(true);
+    const QImage image = reader.read();
+    if (image.isNull())
+        return false;
+    QGuiApplication::clipboard()->setImage(image);
+    return true;
 }

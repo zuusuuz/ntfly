@@ -67,15 +67,15 @@ Rectangle {
             topic.quiet
                 ? { name: "Unmute", path: "M9 2.500a4.500 4.500 0 0 0-4.500 4.500c0 4-1.500 5.500-1.500 5.500h12s-1.500-1.500-1.500-5.500A4.500 4.500 0 0 0 9 2.500zM7.500 15a1.700 1.700 0 0 0 3 0", run: () => App.mute(server, topic, 0) }
                 : { name: "Mute", path: "M5 5.500c-.3.500-.5 1-.5 1.500 0 4-1.500 5.500-1.500 5.500h9.500M6.500 3.300A4.500 4.500 0 0 1 13.500 7c0 1.500.2 2.600.5 3.500M7.500 15a1.700 1.700 0 0 0 3 0M2.500 2.500l13 13", run: () => App.mute(server, topic) },
-            ...(topic.quiet ? [] : [{ name: "Mute for 1 hour", path: "M9 2.500a6.500 6.500 0 1 0 0 13 6.500 6.500 0 0 0 0-13zM9 5.500V9l2.500 1.500", run: () => App.mute(server, topic, 3600) }]),
-            { name: "Copy address", path: "M6.500 6.500h8v8h-8zM11.500 6.500v-3h-8v8h3", run: () => { clipboard.text = `${server}/${topic.name}`; clipboard.selectAll(); clipboard.copy(); App.say("Copied") } },
+            ...(topic.quiet ? [] : [{ name: "Mute for 1 hour", path: "M9 2.500a6.500 6.500 0 1 0 0 13 6.500 6.500 0 0 0 0-13zM9 5.500V9l2.500 1.500", run: () => App.mute(server, topic, 3600) },
+                { name: "Mute for…", path: "M9 2.500a6.500 6.500 0 1 0 0 13 6.500 6.500 0 0 0 0-13zM5.500 9h.01M9 9h.01M12.500 9h.01", run: () => App.askToMute(server, topic.name) }]),
+            { name: "Copy address", path: "M6.500 6.500h8v8h-8zM11.500 6.500v-3h-8v8h3", run: () => App.copyText(`${server}/${topic.name}`) },
             { name: "Options", path: "M3 5h7M14 5h1M3 13h1M8 13h7M12 3v4M6 11v4", run: () => App.showOptions(server, topic.name) },
             null,
             { name: "Delete all messages", bad: true, path: "M3 4.500h12M7 4.500V3h4v1.500M4.500 4.500l.7 10.500h7.600l.7-10.500", run: () => App.askToDeleteAll(server, topic.name) },
             { name: "Unsubscribe", bad: true, path: "M7 3H3.500v12H7M11 5.500L14.500 9 11 12.500M14.500 9H7", run: () => App.askToLeave(server, topic.name) }
         ]
     }
-    TextEdit { id: clipboard; visible: false }
 
     Flickable {
         id: flick

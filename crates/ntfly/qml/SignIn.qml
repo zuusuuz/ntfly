@@ -182,6 +182,11 @@ Column {
             placeholderText: form.kind === "password" ? "Password" : "Access token"
             onAccepted: form.submit()
         }
+        TokenLink {
+            visible: form.kind === "token"
+            width: parent.width
+            server: form.url
+        }
         Words {
             width: parent.width
             text: form.kind === "password"

@@ -116,6 +116,32 @@ impl Attachment {
         })
     }
 
+    /// A name that the file can have on this computer. The sender chose it, so it may hold anything.
+    pub fn file_name(&self) -> String {
+        const MOST: usize = 120;
+        // These can hide the real ending from the user.
+        let hidden = |c: char| matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}');
+        let own = self.name.rsplit(['/', '\\']).next().unwrap_or_default();
+        let clean: String = own
+            .chars()
+            .filter(|&c| !c.is_control() && !hidden(c))
+            .map(|c| if "<>:\"|?*".contains(c) { '_' } else { c })
+            .collect();
+        let clean = clean.trim_matches([' ', '.']);
+        let ending = |name: &str| {
+            let (_, end) = name.rsplit_once('.')?;
+            ((1..=8).contains(&end.len()) && end.chars().all(|c| c.is_ascii_alphanumeric())).then(|| end.to_owned())
+        };
+        let address = self.url.split(['?', '#']).next().unwrap_or_default().rsplit('/').next().unwrap_or_default();
+        let end = ending(clean);
+        let mut stem = end.as_ref().map_or(clean, |end| &clean[..clean.len() - end.len() - 1]);
+        while stem.len() > MOST {
+            stem = &stem[..stem.char_indices().next_back().map_or(0, |(at, _)| at)];
+        }
+        let stem = if stem.is_empty() { "file" } else { stem };
+        end.or_else(|| ending(address)).map_or_else(|| stem.to_owned(), |end| format!("{stem}.{end}"))
+    }
+
     /// The path on the ntfy server, if the server keeps the file itself.
     pub fn on_server(&self, server: &str) -> Option<&str> {
         let path = self.url.strip_prefix(server)?.strip_prefix('/')?;
@@ -192,6 +218,20 @@ mod tests {
         ] {
             assert_eq!(place(other), None, "{other}");
         }
+    }
+
+    #[test]
+    fn makes_names_for_files() {
+        let named = |name: &str, url: &str| {
+            Attachment { name: name.into(), url: url.into(), mime: None, size: None, expires: None }.file_name()
+        };
+        assert_eq!(named("My cat (1).gif", ""), "My cat (1).gif");
+        assert_eq!(named("backup", "https://s/file/a1.pdf?x=1.y"), "backup.pdf");
+        assert_eq!(named("../../etc/pass\0wd", "https://s/file/a1"), "passwd");
+        assert_eq!(named("..", "https://s.example/"), "file");
+        assert_eq!(named("a:b\u{202e}gpj.exe", ""), "a_bgpj.exe");
+        let long = named(&format!("{}.png", "ä".repeat(200)), "");
+        assert!(long.len() <= 124 && long.ends_with("ä.png"), "{long}");
     }
 
     #[test]

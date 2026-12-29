@@ -69,6 +69,11 @@ Column {
             placeholderText: form.server?.auth === form.auth ? "Unchanged" : ""
         }
     }
+    TokenLink {
+        visible: form.auth === "token"
+        width: parent.width
+        server: address.text.trim().replace(/\/+$/, "")
+    }
     Toggle {
         id: insecure
         width: parent.width

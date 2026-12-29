@@ -39,10 +39,12 @@ Window {
         }
         function onViewChanged() { window.drawer = false }
         function onConfirm(question) { confirm.ask(question) }
+        function onAskToMute(server, topic) { muteFor.ask(server, topic) }
         function onChooseTopic(file) { sendTo.ask(file) }
-        function onPickHere(title, done) {
+        function onPickHere(title, saves, done) {
             files.done = done
             files.title = title
+            files.saves = saves
             files.active = true
         }
         function onCurrentChanged() { window.drawer = false }
@@ -71,15 +73,19 @@ Window {
 
     Confirm { id: confirm }
     SendTo { id: sendTo }
+    MuteFor { id: muteFor }
     // Only for desktops without a portal, which is the usual way to the desktop's own dialog.
     Loader {
         id: files
         property var done
         property string title
+        property string saves
         active: false
         source: "PlainFileDialog.qml"
         onLoaded: {
             item.title = title
+            item.saves = saves
+            if (saves !== "") item.selectedFile = `${item.currentFolder}/${encodeURIComponent(saves)}`
             item.picked.connect((address) => { active = false; done(address) })
             item.closed.connect(() => active = false)
             item.open()

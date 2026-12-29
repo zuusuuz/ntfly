@@ -242,6 +242,11 @@ impl App {
                 let copy = self.files.get(&self.server(&server)?, &file, anywhere, u64::MAX).await?;
                 return Ok(serde_json::to_string(&copy)?);
             }
+            Request::SaveFile { server, topic, sequence, to } => {
+                let message = self.store.borrow().find(&server, &topic, &sequence)?.context("the message is gone")?;
+                let file = message.attachment.context("the message has no file")?;
+                self.files.save(&self.server(&server)?, &file, to).await?;
+            }
             Request::Act { server, topic, sequence, index } => {
                 let message = self.store.borrow().find(&server, &topic, &sequence)?.context("the message is gone")?;
                 let action = message.actions.get(index).filter(|a| a.action == "http").context("no such button")?;

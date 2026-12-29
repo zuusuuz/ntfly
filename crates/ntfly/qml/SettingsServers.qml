@@ -1,0 +1,140 @@
+import QtQuick
+import io.github.zuusuuz.ntfly
+
+/// Settings: the servers, their topics, and who is signed in.
+Column {
+    id: page
+    spacing: 36
+
+    Section {
+        name: "Servers and logins"
+
+        Words {
+            visible: App.servers.length === 0
+            text: "None yet. Add a topic to start."
+        }
+        Repeater {
+            model: App.servers
+            Column {
+                id: entry
+                required property var modelData
+                readonly property var server: modelData.server
+                property bool editing: false
+                property string problem
+                width: parent.width
+                spacing: 10
+
+                Row {
+                    width: parent.width
+                    spacing: 8
+                    Column {
+                        width: parent.width - edit.width - remove.width - 16
+                        Words {
+                            width: parent.width
+                            text: entry.server.url
+                            font.weight: Font.DemiBold
+                            elide: Text.ElideRight
+                            wrapMode: Text.NoWrap
+                        }
+                        Words {
+                            width: parent.width
+                            text: entry.modelData.topics.length === 0 ? "No topics"
+                                : !entry.modelData.problem ? "Connected"
+                                : entry.modelData.problem === "connecting" ? "Connecting…" : entry.modelData.problem
+                            color: Theme.card.muted
+                            font.pixelSize: Theme.smallSize
+                        }
+                    }
+                    Btn {
+                        id: edit
+                        text: entry.editing ? "Close" : entry.server.auth === "none" ? "Add login" : "Edit login"
+                        onClicked: entry.editing = !entry.editing
+                    }
+                    Btn {
+                        id: remove
+                        text: "Remove"
+                        onClicked: App.confirm({
+                            title: `Remove ${entry.server.url}?`, yes: "Remove",
+                            text: "Its topics, their messages and the saved login are removed for good.",
+                            run: () => App.ask({ do: "remove_server", url: entry.server.url })
+                        })
+                    }
+                }
+
+                Loader {
+                    id: formLoader
+                    active: entry.editing
+                    visible: active
+                    width: parent.width
+                    sourceComponent: Column {
+                        spacing: 12
+                        ServerForm {
+                            id: form
+                            width: parent.width
+                            server: entry.server
+                        }
+                        Btn {
+                            text: "Save"
+                            primary: form.complete
+                            enabled: form.complete
+                            onClicked: App.saveServer(form.value(), form.secretText, (ok, why) => {
+                                entry.problem = ok ? "" : why
+                                if (ok) entry.editing = false
+                            })
+                        }
+                    }
+                }
+                Words {
+                    visible: text !== ""
+                    width: parent.width
+                    text: entry.problem
+                    color: Theme.colors.hot
+                }
+
+                Repeater {
+                    model: entry.modelData.topics
+                    Item {
+                        id: topic
+                        required property var modelData
+                        width: entry.width
+                        height: 44
+                        Rectangle { width: parent.width; height: 1; color: Theme.card.line }
+                        Words {
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: parent.width - options.width - 12
+                            text: (topic.modelData.display_name ? `${topic.modelData.display_name} (${topic.modelData.name})` : topic.modelData.name)
+                                + (topic.modelData.quiet ? "  ·  Muted" : "")
+                            elide: Text.ElideRight
+                            wrapMode: Text.NoWrap
+                        }
+                        Btn {
+                            id: options
+                            anchors.right: parent.right
+                            anchors.verticalCenter: parent.verticalCenter
+                            plain: true
+                            text: "Options"
+                            onClicked: App.showOptions(entry.server.url, topic.modelData.name)
+                        }
+                    }
+                }
+            }
+        }
+        Btn {
+            text: "Add topic or server"
+            onClicked: App.view = "add"
+        }
+    }
+
+    Section {
+        name: "Accounts"
+        SignIn { width: parent.width }
+        Setting {
+            name: "Manage your ntfy.sh account"
+            help: "Reserved topics, changing your password and billing are on the ntfy website."
+            Btn {
+                text: "Open account page"
+                onClicked: Qt.openUrlExternally("https://ntfy.sh/account")
+            }
+        }
+    }
+}

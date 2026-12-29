@@ -88,6 +88,13 @@ pub enum Request {
         #[serde(default)]
         anywhere: bool,
     },
+    /// Saves the file that came with a message, of whatever kind.
+    SaveFile {
+        server: String,
+        topic: String,
+        sequence: String,
+        to: PathBuf,
+    },
     /// Presses an `http` button of a message.
     Act {
         server: String,
@@ -278,6 +285,8 @@ pub struct MessageView {
 #[derive(Debug, Serialize)]
 pub struct FileView {
     pub name: String,
+    /// What to call it on this computer.
+    pub save_name: String,
     pub size: Option<u64>,
     pub expires: Option<i64>,
     pub url: Option<String>,
@@ -322,6 +331,7 @@ impl MessageView {
             file: m.attachment.map(|a| FileView {
                 media: a.media(),
                 on_server: a.on_server(&server).is_some(),
+                save_name: a.file_name(),
                 name: a.name,
                 size: a.size,
                 expires: a.expires,
