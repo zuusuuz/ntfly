@@ -13,7 +13,7 @@ cxx = "1.0.176"
 cxx-qt = "0.10.0"
 cxx-qt-lib = { version = "0.10.0", features = ["qt_gui", "qt_qml"] }
 futures-util = { version = "0.3.34", default-features = false }
-ntfly-core = { version = "0.1.0", path = "../ntfly-core", features = ["keyring"] }
+ntfly-core = { version = "0.1.0", path = "../ntfly-core", features = ["desktop"] }
 serde_json = "1.0.157"
 tokio = { version = "1.55.0", default-features = false, features = ["rt", "macros", "time", "sync", "process", "io-util"] }
 zbus = { version = "6.9.0", default-features = false, features = ["proxy", "service", "tokio"] }
@@ -30,7 +30,7 @@ copyright = "zuusuuz"
 extended-description = "Shows ntfy messages as popups, waits in the tray, and has a window to read and send them."
 section = "net"
 depends = "$auto, qml6-module-qtquick, qml6-module-qtquick-window, qml6-module-qtquick-layouts, qml6-module-qtquick-templates, qml6-module-qtquick-dialogs, qml6-module-qtquick-controls, qml6-module-qtqml-workerscript, libqt6svg6, fonts-noto-color-emoji, xdg-utils"
-recommends = "qt6-image-formats-plugins, qt6-wayland"
+recommends = "qt6-image-formats-plugins, qml6-module-qtmultimedia, xdg-desktop-portal, qt6-wayland"
 assets = [
     ["target/release/ntfly", "usr/bin/", "755"],
     ["target/release/ntflyd", "usr/bin/", "755"],
@@ -55,5 +55,7 @@ assets = [
 [package.metadata.generate-rpm.requires]
 qt6-qtdeclarative = "*"
 qt6-qtsvg = "*"
+qt6-qtimageformats = "*"
+qt6-qtmultimedia = "*"
 google-noto-color-emoji-fonts = "*"
 xdg-utils = "*"

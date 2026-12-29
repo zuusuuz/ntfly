@@ -4,9 +4,10 @@
 mod app;
 mod bus;
 mod desktop;
-mod images;
+mod files;
 mod popup;
 mod server;
+mod sounds;
 mod tray;
 
 use std::{

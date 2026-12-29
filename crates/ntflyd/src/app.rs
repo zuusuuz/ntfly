@@ -29,7 +29,7 @@ use tokio::{
 use crate::{
     bus::{self, Api},
     desktop,
-    images::Images,
+    files::{Files, MAX_UNASKED},
     popup::{Popups, Shown},
     server,
     tray::{Command, TopicLine, Tray},
@@ -49,6 +49,19 @@ trait LoginManager {
     fn prepare_for_sleep(&self, starting: bool) -> zbus::Result<()>;
 }
 
+/// Where a message that arrives was sent from.
+#[derive(PartialEq, Eq)]
+enum Origin {
+    Elsewhere,
+    Here,
+    /// The user sent it to see its popup.
+    Test,
+}
+
+fn now() -> i64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
+}
+
 pub enum Status {
     Online,
     Offline(String),
@@ -60,7 +73,7 @@ pub struct App {
     config_path: PathBuf,
     store: RefCell<Store>,
     popups: Popups,
-    images: Images,
+    files: Files,
     tray: Option<ksni::Handle<Tray>>,
     /// The running connections by server address, with the settings they were made with.
     connections: RefCell<HashMap<String, (Server, AbortHandle)>>,
@@ -105,8 +118,8 @@ pub async fn run(config_path: PathBuf, data: &Path) -> Result<()> {
         }
     };
     let app = Rc::new(App {
-        popups: Popups::new(&bus, config.popups.clone()).await?,
-        images: Images::new(data.join("images")),
+        popups: Popups::new(&bus, config.popups.clone(), data.join("sounds")).await?,
+        files: Files::new(data.join("images")),
         bus,
         config: RefCell::new(config),
         config_path,
@@ -125,8 +138,9 @@ pub async fn run(config_path: PathBuf, data: &Path) -> Result<()> {
         .run_until(async {
             app.update_connections();
             app.refresh().await;
+            app.clone().unmute_later();
             spawn_local(app.clone().listen_to_popups());
-            spawn_local(app.clone().prune_daily());
+            spawn_local(app.clone().prune_hourly());
             spawn_local(app.clone().watch_sleep());
             loop {
                 tokio::select! {
@@ -184,8 +198,13 @@ impl App {
     async fn handle(self: Rc<Self>, request: Request) -> Result<String> {
         match request {
             Request::State => return Ok(serde_json::to_string(&self.state())?),
-            Request::Messages { server, topic, search, limit } => {
-                let found = self.store.borrow().recent(&server, &topic, &search, limit)?;
+            Request::Messages { server, topic, search, limit, deleted } => {
+                let store = self.store.borrow();
+                let found = if deleted {
+                    store.deleted(&server, &topic, &search, limit)?
+                } else {
+                    store.recent(&server, &topic, &search, limit)?
+                };
                 let views: Vec<MessageView> = found.into_iter().map(MessageView::from).collect();
                 return Ok(serde_json::to_string(&views)?);
             }
@@ -197,20 +216,27 @@ impl App {
                     self.mark_read(&server.url, &topic.name).await?;
                 }
             }
-            Request::Delete { server, topic, sequence, until } => {
-                let sequence = sequence.as_deref();
-                self.images.forget(&server, &self.store.borrow().files(&server, &topic, sequence, until)?);
-                self.store.borrow().delete(&server, &topic, sequence, until)?;
+            Request::Delete { server, topic, sequence } => {
+                let deletion = SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis() as i64;
+                self.store.borrow().delete(&server, &topic, sequence.as_deref(), deletion)?;
                 match sequence {
-                    Some(sequence) => self.popups.close(&server, &topic, sequence).await,
+                    Some(sequence) => self.popups.close(&server, &topic, &sequence).await,
                     None => self.popups.close_topic(&server, &topic).await,
                 }
+                self.refresh().await;
+                return Ok(deletion.to_string());
             }
-            Request::Image { server, topic, sequence, anywhere } => {
+            Request::Restore { server, topic, sequence, deletion } => {
+                self.store.borrow().restore(&server, &topic, sequence.as_deref(), deletion)?;
+            }
+            Request::Purge { server, topic, sequence } => {
+                self.files.forget(&self.store.borrow().purge(&server, &topic, sequence.as_deref())?);
+            }
+            Request::File { server, topic, sequence, anywhere } => {
                 let message = self.store.borrow().find(&server, &topic, &sequence)?.context("the message is gone")?;
                 let file = message.attachment.context("the message has no file")?;
-                let path = self.images.get(&self.server(&server)?, &file, anywhere).await?;
-                return Ok(serde_json::to_string(&path)?);
+                let copy = self.files.get(&self.server(&server)?, &file, anywhere, u64::MAX).await?;
+                return Ok(serde_json::to_string(&copy)?);
             }
             Request::Act { server, topic, sequence, index } => {
                 let message = self.store.borrow().find(&server, &topic, &sequence)?.context("the message is gone")?;
@@ -245,15 +271,27 @@ impl App {
                     keyring::remove(&url).await?;
                 }
             }
-            Request::SaveTopic { server, topic } => {
+            Request::SaveTopic { server, topic, was } => {
+                let renamed = was.filter(|was| *was != topic.name);
+                if renamed.is_some() && self.topic(&server, &topic.name).is_some() {
+                    bail!("you already have the topic {}", topic.name);
+                }
                 self.server(&server)?;
+                let (name, old_name) = (topic.name.clone(), renamed.as_ref().unwrap_or(&topic.name).clone());
                 self.change_config(|config| {
                     let Some(server) = config.servers.iter_mut().find(|s| s.url == server) else { return };
-                    match server.topics.iter_mut().find(|t| t.name == topic.name) {
+                    match server.topics.iter_mut().find(|t| t.name == old_name) {
                         Some(old) => *old = topic,
                         None => server.topics.push(topic),
                     }
                 })?;
+                if renamed.is_some() {
+                    // Nothing may arrive under the old name anymore.
+                    self.disconnect(&server);
+                    self.popups.close_topic(&server, &old_name).await;
+                    self.store.borrow_mut().rename_topic(&server, &old_name, &name)?;
+                }
+                self.clone().unmute_later();
             }
             Request::RemoveTopic { server, topic } => {
                 self.change_config(|config| {
@@ -267,6 +305,11 @@ impl App {
                 self.change_config(|config| config.popups = popups.clone())?;
                 self.popups.options.replace(popups);
             }
+            Request::SaveHistory { history } => {
+                self.change_config(|config| config.history = history)?;
+                self.prune()?;
+            }
+            Request::PlaySound { sound } => self.popups.play(&sound).await?,
             Request::StartAtLogin { on } => desktop::set_start_at_login(&self.bus, on).await?,
             Request::Quit => {}
         }
@@ -287,10 +330,20 @@ impl App {
             server: Server { topics: Vec::new(), ..s.clone() },
             problem: problems.get(&s.url).cloned(),
             topics: (s.topics.iter())
-                .map(|t| TopicState { topic: t.clone(), unread: store.unread(&s.url, &t.name).unwrap_or(0) })
+                .map(|t| TopicState {
+                    topic: t.clone(),
+                    quiet: t.is_muted(now()),
+                    unread: store.unread(&s.url, &t.name).unwrap_or(0),
+                })
                 .collect(),
         });
-        State { servers: servers.collect(), popups: config.popups.clone(), starts_at_login: desktop::starts_at_login() }
+        State {
+            servers: servers.collect(),
+            popups: config.popups.clone(),
+            history: config.history.clone(),
+            starts_at_login: desktop::starts_at_login(),
+            deleted: store.count_deleted().unwrap_or(0),
+        }
     }
 
     fn change_config(&self, change: impl FnOnce(&mut Config)) -> Result<()> {
@@ -314,12 +367,7 @@ impl App {
         let relevant = |server: &Server| {
             let mut server = server.clone();
             for topic in &mut server.topics {
-                *topic = Topic {
-                    name: std::mem::take(&mut topic.name),
-                    display_name: String::new(),
-                    muted: false,
-                    min_priority: 1,
-                };
+                *topic = Topic::new(std::mem::take(&mut topic.name));
             }
             server
         };
@@ -344,8 +392,8 @@ impl App {
 
     async fn forget(&self, server: &str, topic: &str) -> Result<()> {
         self.popups.close_topic(server, topic).await;
-        self.images.forget(server, &self.store.borrow().files(server, topic, None, None)?);
-        self.store.borrow_mut().forget_topic(server, topic)
+        self.files.forget(&self.store.borrow_mut().forget_topic(server, topic)?);
+        Ok(())
     }
 
     async fn mark_read(&self, server: &str, topic: &str) -> Result<()> {
@@ -363,20 +411,21 @@ impl App {
         // The live stream may have delivered and removed it already.
         self.take_outgoing(&p.server, |o| same_message(o, &p));
         let message = result?;
-        self.store.borrow().mark_sent(&p.server, &p.topic, message.sequence())?;
+        if !p.test {
+            self.store.borrow().mark_sent(&p.server, &p.topic, message.sequence())?;
+        }
         self.refresh().await;
         Ok(message.time)
     }
 
-    fn take_outgoing(&self, server: &str, is_it: impl Fn(&Publish) -> bool) -> bool {
+    fn take_outgoing(&self, server: &str, is_it: impl Fn(&Publish) -> bool) -> Option<Publish> {
         let mut outgoing = self.outgoing.borrow_mut();
         let found = outgoing.iter().position(|o| o.server == server && is_it(o));
-        found.map(|at| outgoing.remove(at)).is_some()
+        found.map(|at| outgoing.remove(at))
     }
 
-    /// Whether a message that arrives was sent from here.
-    fn is_own(&self, server: &str, m: &Message) -> Result<bool> {
-        let was_outgoing = self.take_outgoing(server, |o| {
+    fn origin(&self, server: &str, m: &Message) -> Result<Origin> {
+        let outgoing = self.take_outgoing(server, |o| {
             o.topic == m.topic
                 && o.title == m.title
                 && match (&o.file, &o.attach, &m.attachment) {
@@ -386,10 +435,14 @@ impl App {
                     _ => false,
                 }
         });
-        if was_outgoing {
-            self.store.borrow().mark_sent(server, &m.topic, m.sequence())?;
+        let store = self.store.borrow();
+        match outgoing {
+            Some(o) if o.test => return Ok(Origin::Test),
+            Some(_) => store.mark_sent(server, &m.topic, m.sequence())?,
+            None if !store.is_sent(server, &m.topic, m.sequence())? => return Ok(Origin::Elsewhere),
+            None => {}
         }
-        Ok(was_outgoing || self.store.borrow().is_sent(server, &m.topic, m.sequence())?)
+        Ok(Origin::Here)
     }
 
     async fn is_on_screen(&self, server: &str, topic: &str) -> bool {
@@ -412,9 +465,12 @@ impl App {
         let Some(topic) = self.topic(server, &m.topic) else {
             return Ok(false);
         };
-        let quiet = first_fetch || self.is_own(server, m)? || self.is_on_screen(server, &m.topic).await;
-        if m.event == Event::MessageDelete {
-            self.images.forget(server, &self.store.borrow().files(server, &m.topic, Some(m.sequence()), None)?);
+        let origin = self.origin(server, m)?;
+        let quiet = first_fetch || origin == Origin::Here || self.is_on_screen(server, &m.topic).await;
+        if m.event == Event::MessageDelete
+            && let Some(url) = self.store.borrow().file(server, &m.topic, m.sequence())?
+        {
+            self.files.forget(&[(server.to_owned(), url)]);
         }
         let change = self.store.borrow_mut().apply(server, m, !quiet)?;
         match change {
@@ -425,21 +481,23 @@ impl App {
             }
             Change::New | Change::Updated => {
                 if !first_fetch {
-                    self.keep_image(server, m);
+                    self.keep_file(server, m);
                 }
-                Ok(!quiet && !topic.muted && m.priority() >= topic.min_priority && !self.is_paused())
+                let least = topic.min_priority.max(self.config.borrow().popups.min_priority);
+                let wanted = !quiet && !topic.is_muted(now()) && m.priority() >= least && !self.is_paused();
+                Ok(wanted || origin == Origin::Test)
             }
         }
     }
 
-    /// Servers delete attachments after a while, so an image is fetched as soon as it is known.
-    fn keep_image(self: &Rc<Self>, server: &str, m: &Message) {
-        let Some(file) = m.attachment.clone().filter(|file| file.image_kind().is_some()) else { return };
+    /// Servers delete attachments after a while, so what can be shown is fetched as soon as it is known.
+    fn keep_file(self: &Rc<Self>, server: &str, m: &Message) {
+        let Some(file) = m.attachment.clone().filter(|file| file.media().is_some()) else { return };
         let Ok(server) = self.server(server) else { return };
         if file.on_server(&server.url).is_some() {
             let app = self.clone();
             // Without it, the window tries again and shows the reason.
-            spawn_local(async move { app.images.get(&server, &file, false).await.ok() });
+            spawn_local(async move { app.files.get(&server, &file, false, MAX_UNASKED).await.ok() });
         }
     }
 
@@ -450,10 +508,15 @@ impl App {
         }
         if self.record(server, m, false).await? {
             // A broken notification service must not end the connection.
-            self.log(self.popups.show(server, m, &self.label(server, &m.topic)).await.context("cannot show a popup"));
+            self.log(self.show(server, m).await);
         }
         self.refresh().await;
         Ok(())
+    }
+
+    async fn show(&self, server: &str, m: &Message) -> Result<()> {
+        let topic = self.topic(server, &m.topic).unwrap_or_else(|| Topic::new(&m.topic));
+        self.popups.show(server, m, topic.label(), &topic.sound).await.context("cannot show a popup")
     }
 
     /// Handles what arrived while disconnected. The first fetch of a new topic only fills the history.
@@ -480,7 +543,7 @@ impl App {
             self.log(self.popups.show_summary(server, topic, &self.label(server, topic), show.len()).await);
         } else {
             for m in show {
-                self.log(self.popups.show(server, m, &self.label(server, topic)).await);
+                self.log(self.show(server, m).await);
             }
         }
         self.refresh().await;
@@ -534,13 +597,34 @@ impl App {
         self.refresh().await;
     }
 
-    async fn prune_daily(self: Rc<Self>) {
+    fn prune(&self) -> Result<()> {
+        let history = self.config.borrow().history.clone();
+        let files = self.store.borrow().prune(now(), history.seconds(), history.deleted_seconds())?;
+        self.files.forget(&files);
+        self.files.tidy();
+        Ok(())
+    }
+
+    async fn prune_hourly(self: Rc<Self>) {
         loop {
-            let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
-            let days = self.config.borrow().history.days;
-            self.log(self.store.borrow().prune(now, days));
-            self.images.prune(days);
-            tokio::time::sleep(Duration::from_secs(24 * 60 * 60)).await;
+            self.log(self.prune());
+            tokio::time::sleep(Duration::from_secs(60 * 60)).await;
+            self.refresh().await;
+        }
+    }
+
+    /// Shows that a topic is no longer muted once its time is over.
+    fn unmute_later(self: Rc<Self>) {
+        let ends: Vec<i64> = (self.config.borrow().servers.iter())
+            .flat_map(|s| s.topics.iter().map(|t| t.muted_until))
+            .filter(|end| *end > now())
+            .collect();
+        for end in ends {
+            let app = self.clone();
+            spawn_local(async move {
+                tokio::time::sleep(Duration::from_secs((end - now()).max(0) as u64 + 1)).await;
+                app.refresh().await;
+            });
         }
     }
 

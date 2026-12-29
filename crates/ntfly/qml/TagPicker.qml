@@ -50,6 +50,7 @@ Flyout {
     }
 
     Field {
+        look: picker.look
         id: field
         width: parent.width
         placeholderText: `Search ${picker.all.length.toLocaleString(Qt.locale(), "f", 0)} tags, or type your own`
@@ -70,6 +71,7 @@ Flyout {
         Repeater {
             model: picker.tags
             Btn {
+                look: picker.look
                 required property string modelData
                 implicitHeight: 30
                 pad: 10
@@ -79,7 +81,7 @@ Flyout {
                 tail: `${modelData}  ×`
                 text: symbol === "" ? tail : ""
                 tip: `Remove ${modelData}`
-                font.pixelSize: Theme.smallSize
+                font.pixelSize: look.smallSize
                 onClicked: picker.flip(modelData)
             }
         }
@@ -93,13 +95,14 @@ Flyout {
         Repeater {
             model: picker.groups
             Btn {
+                look: picker.look
                 required property string modelData
                 implicitHeight: 30
                 pad: 9
                 plain: true
                 selected: picker.group === modelData
                 text: modelData
-                font.pixelSize: Theme.smallSize
+                font.pixelSize: look.smallSize
                 onClicked: picker.group = modelData
             }
         }
@@ -117,7 +120,7 @@ Flyout {
         cellWidth: Math.floor((width - 10) / columns)
         cellHeight: 42
         model: picker.shown
-        T.ScrollBar.vertical: ScrollBar { on: Theme.card }
+        T.ScrollBar.vertical: ScrollBar { look: picker.look; on: look.card }
         delegate: T.AbstractButton {
             id: cell
             required property var modelData
@@ -130,10 +133,10 @@ Flyout {
             Accessible.name: modelData[0]
             onClicked: picker.flip(modelData[0])
             background: Rectangle {
-                radius: Theme.r
-                color: cell.picked || cell.hovered ? Theme.card.soft : "transparent"
+                radius: look.r
+                color: cell.picked || cell.hovered ? look.card.soft : "transparent"
                 border.width: cell.picked ? 1 : 0
-                border.color: Theme.accent
+                border.color: look.accent
             }
             contentItem: Item {
                 Text {
@@ -150,15 +153,16 @@ Flyout {
                     height: parent.height
                     verticalAlignment: Text.AlignVCenter
                     text: cell.modelData[0]
-                    color: Theme.card.text
-                    font.family: Theme.font
-                    font.pixelSize: Theme.textSize
+                    color: look.card.text
+                    font.family: look.font
+                    font.pixelSize: look.textSize
                     elide: Text.ElideRight
                 }
             }
         }
     }
     Btn {
+        look: picker.look
         id: own
         visible: picker.wanted !== "" && !picker.icons.has(picker.wanted)
         text: `Add “${picker.wanted}” as a text tag`

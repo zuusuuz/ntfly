@@ -5,6 +5,7 @@ import io.github.zuusuuz.ntfly
 /// A small panel above the button that opens it. Nothing else moves for it.
 Item {
     id: flyout
+    property Look look: Theme
 
     property bool opened: false
     property Item button
@@ -59,10 +60,12 @@ Item {
     }
 
     Card {
+        look: flyout.look
         id: panel
         width: parent.width
         height: column.height + 28
-        line: Theme.card.line
+        line: look.card.line
+        floating: true
 
         // Clicks between the buttons must not reach the messages behind.
         MouseArea { anchors.fill: parent; hoverEnabled: true; onWheel: (wheel) => wheel.accepted = true }

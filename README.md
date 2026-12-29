@@ -15,10 +15,12 @@ A native [ntfy](https://ntfy.sh) client for Linux: small, quick, and at home in 
 - Local history, with search
 - A window to read, send (title, tags, priority, schedule, file, with markdown shown as you type) and change settings
 - Friendly names for topics, and a view of all topics together
-- Images and GIFs shown inside messages, and kept after the server has deleted them
-- Deleting messages, with undo
+- A menu for every topic: rename, edit, mute (also for a while), test notification, options, unsubscribe
+- Images, GIFs, videos and sounds shown inside messages, and kept after the server has deleted them
+- Deleting messages, with undo and a list of deleted ones, by topic, to bring back or remove for good
+- Notification sounds, a minimum priority, and popups without the text
 - A GIF button that searches Giphy, with your own free key
-- Six themes, light and dark, with colours you can change. It follows the desktop's look unless you pick one.
+- Six themes, light and dark, with colours you can change. It follows the desktop's look unless you pick one, and Breeze and Darkly take the colours of KDE's colour scheme. A topic can have a theme of its own.
 
 ## Build and run
 
@@ -26,11 +28,11 @@ You need Rust 1.89 or newer, a C++ compiler, and Qt 6.4 or newer with Qt Quick:
 
 | Distribution | Packages |
 | --- | --- |
-| Arch | `qt6-base qt6-declarative qt6-svg noto-fonts-emoji` |
-| Fedora | `qt6-qtbase-devel qt6-qtdeclarative-devel qt6-qtsvg google-noto-color-emoji-fonts` |
-| Debian, Ubuntu | `qt6-base-dev qt6-declarative-dev qt6-svg-dev qml6-module-qtquick qml6-module-qtquick-window qml6-module-qtquick-layouts qml6-module-qtquick-templates qml6-module-qtquick-dialogs qml6-module-qtquick-controls fonts-noto-color-emoji` |
+| Arch | `qt6-base qt6-declarative qt6-svg qt6-imageformats qt6-multimedia noto-fonts-emoji` |
+| Fedora | `qt6-qtbase-devel qt6-qtdeclarative-devel qt6-qtsvg qt6-qtimageformats qt6-qtmultimedia google-noto-color-emoji-fonts` |
+| Debian, Ubuntu | `qt6-base-dev qt6-declarative-dev qt6-svg-dev qml6-module-qtquick qml6-module-qtquick-window qml6-module-qtquick-layouts qml6-module-qtquick-templates qml6-module-qtquick-dialogs qml6-module-qtquick-controls qml6-module-qtmultimedia qt6-image-formats-plugins fonts-noto-color-emoji` |
 
-Only the Ubuntu 24.04 list has been tried so far.
+The Arch and Ubuntu 24.04 lists have been tried so far. The image formats are for WebP and the multimedia package is for videos and sounds: without them, only those are missing.
 
 ```sh
 cargo build --release
@@ -52,7 +54,7 @@ If ntfy is behind a proxy, turn on the proxy's WebSocket support (in Nginx Proxy
 | For | From this folder | Tried |
 | --- | --- | --- |
 | Debian, Ubuntu | `cargo install cargo-deb`, then `cargo deb -p ntfly`. The file is in `target/debian`. | Ubuntu 24.04 |
-| Arch | `cd packaging/arch && makepkg -si` | not yet |
+| Arch | `cd packaging/arch && makepkg -si` | Arch, Qt 6.12 |
 | Fedora, openSUSE | `cargo install cargo-generate-rpm`, then `cargo build --release` and `cargo generate-rpm -p crates/ntfly`. The file is in `target/generate-rpm`. | not yet |
 | Flatpak | The commands are at the top of `packaging/flatpak/io.github.zuusuuz.Ntfly.yml`. | not yet |
 
@@ -65,7 +67,7 @@ Build a deb or rpm on the distribution you want to use it on, or an older one: i
 - The request of an `http` button never carries a server's login or client certificate.
 - Redirects from an ntfy server are refused.
 - Giphy is only contacted after you add a key and press the GIF button, or to show a GIF from there.
-- Images load by themselves only from the ntfy server. For others there is a button, because loading them tells their server that you read the message. Only PNG, JPEG, GIF and WebP files up to 10 MB are accepted.
+- Images load by themselves only from the ntfy server. For others there is a button, because loading them tells their server that you read the message. You can change that in the settings. Videos and sounds load only once you press play. What a file is, is told from its content: PNG, JPEG, GIF and WebP images and common video and sound files are accepted, and anything else opens in the browser.
 
 ## Layout
 

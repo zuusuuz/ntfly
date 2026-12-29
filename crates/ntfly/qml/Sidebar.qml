@@ -12,18 +12,19 @@ Rectangle {
         id: entry
         property bool open: false
         width: parent.width
-        height: 40
+        height: Theme.shape.row
         hoverEnabled: true
         focusPolicy: Qt.TabFocus
         Accessible.name: text
         background: Rectangle {
             radius: Theme.r
             color: entry.open || entry.hovered ? Theme.side.soft : "transparent"
-            border.width: entry.visualFocus ? 2 : 0
+            border.width: entry.visualFocus ? 2 : entry.open && Theme.shape.ring ? 1 : 0
             border.color: Theme.accent
+            opacity: entry.hovered && !entry.open && Theme.shape.ring ? 0.6 : 1
             Rectangle {
                 visible: entry.open && Theme.shape.mark === true
-                y: 12
+                y: (parent.height - height) / 2
                 width: 3
                 height: 16
                 radius: 2
@@ -44,8 +45,37 @@ Rectangle {
         anchors.right: parent.right
         width: 1
         height: parent.height
-        color: Theme.side.line
+        color: Theme.colors.sideEdge
     }
+
+    /// The menu of a topic: at its button, or where the user clicked.
+    function showMenu(server, topic, item, x, y) {
+        menu.server = server
+        menu.topic = topic
+        menu.popup(item, x, y)
+    }
+    Menu {
+        id: menu
+        property string server
+        property var topic: ({})
+        entries: [
+            { name: "Mark as read", path: "M2 9.500l3.500 3.500 6.500-8M8.500 12l1 1 6.500-8", run: () => App.ask({ do: "mark_read", server: server, topic: topic.name }) },
+            { name: "Send test notification", path: "M2.500 9L15.500 3l-4 12.500-3-5zM8.500 10.500L15.500 3", run: () => App.sendTest(server, topic.name) },
+            null,
+            { name: "Change friendly name", path: "M3 15l.8-3.500L12 3.300l2.700 2.700-8.200 8.200zM10.500 4.800l2.700 2.700", run: () => App.showOptions(server, topic.name, "label") },
+            { name: "Edit topic", path: "M7 3L5.500 15M12.500 3L11 15M3.500 7h12M2.500 11h12", run: () => App.showOptions(server, topic.name, "name") },
+            topic.quiet
+                ? { name: "Unmute", path: "M9 2.500a4.500 4.500 0 0 0-4.500 4.500c0 4-1.500 5.500-1.500 5.500h12s-1.500-1.500-1.500-5.500A4.500 4.500 0 0 0 9 2.500zM7.500 15a1.700 1.700 0 0 0 3 0", run: () => App.mute(server, topic, 0) }
+                : { name: "Mute", path: "M5 5.500c-.3.500-.5 1-.5 1.500 0 4-1.500 5.500-1.500 5.500h9.500M6.500 3.300A4.500 4.500 0 0 1 13.500 7c0 1.500.2 2.600.5 3.500M7.500 15a1.700 1.700 0 0 0 3 0M2.500 2.500l13 13", run: () => App.mute(server, topic) },
+            ...(topic.quiet ? [] : [{ name: "Mute for 1 hour", path: "M9 2.500a6.500 6.500 0 1 0 0 13 6.500 6.500 0 0 0 0-13zM9 5.500V9l2.500 1.500", run: () => App.mute(server, topic, 3600) }]),
+            { name: "Copy address", path: "M6.500 6.500h8v8h-8zM11.500 6.500v-3h-8v8h3", run: () => { clipboard.text = `${server}/${topic.name}`; clipboard.selectAll(); clipboard.copy(); App.say("Copied") } },
+            { name: "Options", path: "M3 5h7M14 5h1M3 13h1M8 13h7M12 3v4M6 11v4", run: () => App.showOptions(server, topic.name) },
+            null,
+            { name: "Delete all messages", bad: true, path: "M3 4.500h12M7 4.500V3h4v1.500M4.500 4.500l.7 10.500h7.600l.7-10.500", run: () => App.askToDeleteAll(server, topic.name) },
+            { name: "Unsubscribe", bad: true, path: "M7 3H3.500v12H7M11 5.500L14.500 9 11 12.500M14.500 9H7", run: () => App.askToLeave(server, topic.name) }
+        ]
+    }
+    TextEdit { id: clipboard; visible: false }
 
     Flickable {
         id: flick
@@ -68,7 +98,7 @@ Rectangle {
                 open: App.view === "topic" && App.all
                 onClicked: App.open("", "")
                 contentItem: Label {
-                    leftPadding: Theme.shape.icons !== undefined ? 42 : Theme.shape.mark ? 12 : 8
+                    leftPadding: Theme.shape.icons !== undefined ? 42 : 12
                     text: "All notifications"
                     font.weight: parent.open ? Font.DemiBold : Font.Normal
                     Icon {
@@ -96,8 +126,8 @@ Rectangle {
                         height: 28
                         Label {
                             id: serverName
-                            x: 8
-                            width: Math.min(implicitWidth, parent.width - 34)
+                            x: 12
+                            width: Math.min(implicitWidth, parent.width - 38)
                             height: parent.height
                             text: group.server.url.replace(/^https?:\/\//, "")
                             color: Theme.side.muted
@@ -138,6 +168,25 @@ Rectangle {
                             open: App.view === "topic" && App.current?.server === group.server.url
                                 && App.current?.topic === modelData.name
                             onClicked: App.open(group.server.url, modelData.name)
+                            readonly property bool showsMenu: menu.visible && menu.topic === modelData
+                            MouseArea {
+                                anchors.fill: parent
+                                acceptedButtons: Qt.RightButton
+                                onClicked: (mouse) => sidebar.showMenu(group.server.url, topic.modelData, topic, mouse.x, mouse.y)
+                            }
+                            Keys.onMenuPressed: sidebar.showMenu(group.server.url, modelData, topic, 20, height)
+                            Btn {
+                                id: more
+                                anchors { right: parent.right; rightMargin: 4; verticalCenter: parent.verticalCenter }
+                                on: Theme.side
+                                plain: true
+                                implicitHeight: 28
+                                stroke: 2.6
+                                ink: hovered || topic.showsMenu ? Theme.side.text : Theme.side.muted
+                                path: "M9 4h.01M9 9h.01M9 14h.01"
+                                Accessible.name: `Menu of ${topic.text}`
+                                onClicked: sidebar.showMenu(group.server.url, topic.modelData, more, 0, height + 2)
+                            }
 
                             contentItem: Item {
                                 Rectangle {
@@ -161,7 +210,7 @@ Rectangle {
                                 Label {
                                     anchors.left: parent.left
                                     anchors.right: extra.left
-                                    anchors.leftMargin: topic.icons ? 42 : Theme.shape.mark ? 12 : 8
+                                    anchors.leftMargin: topic.icons ? 42 : 12
                                     anchors.rightMargin: 8
                                     height: parent.height
                                     text: topic.text
@@ -170,11 +219,11 @@ Rectangle {
                                 Row {
                                     id: extra
                                     anchors.right: parent.right
-                                    anchors.rightMargin: 10
+                                    anchors.rightMargin: 36
                                     anchors.verticalCenter: parent.verticalCenter
                                     spacing: 8
                                     Label {
-                                        visible: topic.modelData.muted
+                                        visible: topic.modelData.quiet
                                         text: "Muted"
                                         color: Theme.side.muted
                                         font.pixelSize: 12
@@ -208,13 +257,38 @@ Rectangle {
         anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: 12; bottomMargin: 16 }
         spacing: 2
         Repeater {
-            model: [{ view: "add", name: "Add topic" }, { view: "settings", name: "Settings" }]
+            model: [
+                { name: "Add topic", view: "add", path: "M9 3.500v11M3.500 9h11" },
+                { name: "Deleted notifications", view: "deleted", path: "M3 4.500h12M7 4.500V3h4v1.500M4.500 4.500l.7 10.500h7.600l.7-10.500M7.500 7.500v4.500M10.500 7.500v4.500" },
+                { name: "Documentation", link: "https://docs.ntfy.sh/", path: "M9 5C7.500 3.800 5 3.500 2.500 3.500v10.500C5 14 7.500 14.300 9 15.500c1.500-1.200 4-1.500 6.500-1.500V3.500C13 3.500 10.500 3.800 9 5zM9 5v10.500" },
+                { name: "Settings", view: "settings", path: "M9 6.700a2.300 2.300 0 1 0 0 4.600 2.300 2.300 0 0 0 0-4.600zM7.700 2.500h2.600l.4 1.900 1.300.7 1.800-.6 1.300 2.200-1.400 1.300v1.900l1.400 1.300-1.300 2.200-1.800-.6-1.300.7-.4 1.900H7.700l-.4-1.900-1.300-.7-1.800.6-1.300-2.200L4.300 9.900V8L2.900 6.700l1.300-2.200 1.800.6 1.300-.7z" }
+            ]
             Entry {
+                id: place
                 required property var modelData
                 text: modelData.name
-                open: App.view === modelData.view
-                onClicked: App.view = modelData.view
-                contentItem: Label { leftPadding: 12; text: modelData.name }
+                open: modelData.view !== undefined && App.view === modelData.view
+                onClicked: modelData.link ? Qt.openUrlExternally(modelData.link) : App.view = modelData.view
+                contentItem: Label {
+                    leftPadding: 42
+                    text: place.text
+                    Icon {
+                        x: 12
+                        anchors.verticalCenter: parent.verticalCenter
+                        size: 16
+                        stroke: 1.5
+                        color: Theme.side.muted
+                        path: place.modelData.path
+                    }
+                    Icon {
+                        visible: place.modelData.link !== undefined
+                        anchors { right: parent.right; rightMargin: 12; verticalCenter: parent.verticalCenter }
+                        size: 12
+                        stroke: 1.8
+                        color: Theme.side.muted
+                        path: "M6 12L13 5M7 5h6v6"
+                    }
+                }
             }
         }
     }

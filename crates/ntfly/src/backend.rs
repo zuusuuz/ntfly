@@ -7,7 +7,7 @@ use cxx_qt_lib::QString;
 use ntfly_core::{emoji, message::is_safe_link};
 
 use crate::{
-    prefs,
+    kde, prefs,
     service::{self, Ask, News},
 };
 
@@ -49,6 +49,17 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "loadGiphyKey"]
         fn load_giphy_key(self: &Self, id: i32);
+
+        /// Opens the desktop's own file dialog. Answered with the file's address, or an empty text.
+        /// `endings` are of the files to offer, separated by spaces.
+        #[qinvokable]
+        #[cxx_name = "pickFile"]
+        fn pick_file(self: &Self, id: i32, title: &QString, endings: &QString);
+
+        /// The colours that KDE's settings hold, as JSON: { "Window/BackgroundNormal": "#rrggbb", ... }.
+        #[qinvokable]
+        #[cxx_name = "desktopColors"]
+        fn desktop_colors(self: &Self) -> QString;
 
         /// Every tag that has an icon, as JSON: [[name, icon, group], ...].
         #[qinvokable]
@@ -153,6 +164,15 @@ impl qobject::Backend {
 
     fn load_giphy_key(&self, id: i32) {
         service::ask(Ask::LoadLogin(id, "https://giphy.com".into()));
+    }
+
+    fn pick_file(&self, id: i32, title: &QString, endings: &QString) {
+        let endings = endings.to_string().split_whitespace().map(str::to_owned).collect();
+        service::ask(Ask::PickFile(id, title.to_string(), endings));
+    }
+
+    fn desktop_colors(&self) -> QString {
+        QString::from(&serde_json::json!(kde::colors()).to_string())
     }
 
     fn tags(&self) -> QString {

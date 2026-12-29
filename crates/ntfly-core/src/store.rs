@@ -72,6 +72,10 @@ impl Store {
         if db.prepare("SELECT arrival FROM message").is_err() {
             db.execute_batch("ALTER TABLE message ADD COLUMN arrival INTEGER NOT NULL DEFAULT 0")?;
         }
+        // When the user deleted it, in milliseconds. Such messages can be brought back for a while.
+        if db.prepare("SELECT deleted FROM message").is_err() {
+            db.execute_batch("ALTER TABLE message ADD COLUMN deleted INTEGER")?;
+        }
         Ok(Self { db })
     }
 
@@ -112,7 +116,8 @@ impl Store {
             }
             _ => {
                 let existed: bool = tx.query_row(
-                    "SELECT EXISTS (SELECT 1 FROM message WHERE server = ? AND topic = ? AND sequence = ?)",
+                    "SELECT EXISTS (SELECT 1 FROM message
+                         WHERE server = ? AND topic = ? AND sequence = ? AND deleted IS NULL)",
                     key,
                     |r| r.get(0),
                 )?;
@@ -152,12 +157,22 @@ impl Store {
     /// The newest messages whose title or text contains `search`, newest first.
     /// They are from one topic, or from all of them if `topic` is empty.
     pub fn recent(&self, server: &str, topic: &str, search: &str, limit: u32) -> Result<Vec<Stored>> {
+        self.list(server, topic, search, limit, false)
+    }
+
+    /// The same for messages that were deleted.
+    pub fn deleted(&self, server: &str, topic: &str, search: &str, limit: u32) -> Result<Vec<Stored>> {
+        self.list(server, topic, search, limit, true)
+    }
+
+    fn list(&self, server: &str, topic: &str, search: &str, limit: u32, deleted: bool) -> Result<Vec<Stored>> {
         let place = if topic.is_empty() { "?1 IS NOT NULL AND ?2 = ''" } else { "server = ?1 AND topic = ?2" };
+        let state = if deleted { "NOT NULL" } else { "NULL" };
         let mut query = self.db.prepare_cached(&format!(
             "SELECT json, unread, EXISTS (
                  SELECT 1 FROM sent s WHERE s.server = m.server AND s.topic = m.topic AND s.sequence = m.sequence
              ), server FROM message m
-             WHERE {place} AND (?3 = '' OR
+             WHERE {place} AND deleted IS {state} AND (?3 = '' OR
                  instr(lower(coalesce(json ->> 'title', '') || char(10) || coalesce(json ->> 'message', '')), lower(?3)))
              ORDER BY time DESC, arrival DESC LIMIT ?4",
         ))?;
@@ -171,25 +186,59 @@ impl Store {
         .collect()
     }
 
-    /// The addresses of the files that came with a message, or with all of a topic's messages up to a time.
-    pub fn files(&self, server: &str, topic: &str, sequence: Option<&str>, until: Option<i64>) -> Result<Vec<String>> {
-        let mut query = self.db.prepare(
-            "SELECT json ->> '$.attachment.url' AS url FROM message
-             WHERE server = ?1 AND topic = ?2 AND (?3 IS NULL OR sequence = ?3)
-                 AND (?4 IS NULL OR time <= ?4) AND url IS NOT NULL",
-        )?;
-        let rows = query.query_map(params![server, topic, sequence, until], |r| r.get(0))?;
-        Ok(rows.collect::<Result<_, _>>()?)
-    }
-
-    /// Removes a message, or all of a topic's messages up to a time. They stay away when the server sends them again.
-    pub fn delete(&self, server: &str, topic: &str, sequence: Option<&str>, until: Option<i64>) -> Result<()> {
+    /// Puts a message, or all of a topic's messages, away with the deleted ones. They stay away
+    /// when the server sends them again. `now` is in milliseconds and names this deletion.
+    pub fn delete(&self, server: &str, topic: &str, sequence: Option<&str>, now: i64) -> Result<()> {
         self.db.execute(
-            "DELETE FROM message WHERE server = ?1 AND topic = ?2 AND (?3 IS NULL OR sequence = ?3)
-                 AND (?4 IS NULL OR time <= ?4)",
-            params![server, topic, sequence, until],
+            "UPDATE message SET deleted = ?4, unread = 0
+             WHERE server = ?1 AND topic = ?2 AND (?3 IS NULL OR sequence = ?3) AND deleted IS NULL",
+            params![server, topic, sequence, now],
         )?;
         Ok(())
+    }
+
+    /// Brings back a deleted message, those of one deletion, or all of a topic's.
+    pub fn restore(&self, server: &str, topic: &str, sequence: Option<&str>, deletion: Option<i64>) -> Result<()> {
+        self.db.execute(
+            "UPDATE message SET deleted = NULL
+             WHERE server = ?1 AND topic = ?2 AND (?3 IS NULL OR sequence = ?3) AND (?4 IS NULL OR deleted = ?4)",
+            params![server, topic, sequence, deletion],
+        )?;
+        Ok(())
+    }
+
+    /// Removes deleted messages for good. Returns the server and the address of the files they came with.
+    pub fn purge(&self, server: &str, topic: &str, sequence: Option<&str>) -> Result<Vec<(String, String)>> {
+        self.remove(
+            "deleted IS NOT NULL AND (?2 = '' OR server = ?1 AND topic = ?2) AND (?3 IS NULL OR sequence = ?3)",
+            params![server, topic, sequence],
+        )
+    }
+
+    /// Removes messages, and returns the server and the address of the files they came with.
+    fn remove(&self, which: &str, params: impl rusqlite::Params) -> Result<Vec<(String, String)>> {
+        let mut query = self
+            .db
+            .prepare(&format!("DELETE FROM message WHERE {which} RETURNING server, json ->> '$.attachment.url'"))?;
+        let rows = query.query_map(params, |r| Ok((r.get(0)?, r.get::<_, Option<String>>(1)?)))?;
+        let mut files = Vec::new();
+        for row in rows {
+            let (server, url) = row?;
+            files.extend(url.map(|url| (server, url)));
+        }
+        Ok(files)
+    }
+
+    pub fn count_deleted(&self) -> Result<u32> {
+        Ok(self
+            .db
+            .prepare_cached("SELECT count(*) FROM message WHERE deleted IS NOT NULL")?
+            .query_row([], |r| r.get(0))?)
+    }
+
+    /// The address of the file that came with a message.
+    pub fn file(&self, server: &str, topic: &str, sequence: &str) -> Result<Option<String>> {
+        Ok(self.find(server, topic, sequence)?.and_then(|m| m.attachment).map(|a| a.url))
     }
 
     pub fn find(&self, server: &str, topic: &str, sequence: &str) -> Result<Option<Message>> {
@@ -217,32 +266,50 @@ impl Store {
             .query_row(params![server, topic, sequence], |r| r.get(0))?)
     }
 
-    /// Removes everything about a topic.
-    pub fn forget_topic(&mut self, server: &str, topic: &str) -> Result<()> {
-        let tx = self.db.transaction()?;
+    /// Removes everything about a topic. Returns the server and the address of the files that came with it.
+    pub fn forget_topic(&mut self, server: &str, topic: &str) -> Result<Vec<(String, String)>> {
         // Its ids go too, or the messages would be missing if the topic is added again.
-        tx.execute(
+        self.db.execute(
             "DELETE FROM seen WHERE server = ?1 AND id IN
                  (SELECT json ->> 'id' FROM message WHERE server = ?1 AND topic = ?2)",
             params![server, topic],
         )?;
-        for table in ["message", "cursor", "sent"] {
-            tx.execute(&format!("DELETE FROM {table} WHERE server = ? AND topic = ?"), params![server, topic])?;
+        let files = self.remove("server = ?1 AND topic = ?2", params![server, topic])?;
+        for table in ["cursor", "sent"] {
+            self.db.execute(&format!("DELETE FROM {table} WHERE server = ? AND topic = ?"), params![server, topic])?;
         }
+        Ok(files)
+    }
+
+    /// Gives a topic's messages to another topic. That one is then fetched from its start.
+    pub fn rename_topic(&mut self, server: &str, from: &str, to: &str) -> Result<()> {
+        let tx = self.db.transaction()?;
+        tx.execute(
+            "UPDATE OR REPLACE message SET topic = ?3, json = json_set(json, '$.topic', ?3)
+             WHERE server = ?1 AND topic = ?2",
+            params![server, from, to],
+        )?;
+        tx.execute(
+            "UPDATE OR REPLACE sent SET topic = ?3 WHERE server = ?1 AND topic = ?2",
+            params![server, from, to],
+        )?;
+        tx.execute("DELETE FROM cursor WHERE server = ?1 AND topic IN (?2, ?3)", params![server, from, to])?;
         Ok(tx.commit()?)
     }
 
-    /// Removes messages older than `days`, and ids too old for a server to replay.
-    pub fn prune(&self, now: i64, days: u32) -> Result<()> {
-        const DAY: i64 = 86_400;
-        if days > 0 {
-            self.db.execute("DELETE FROM message WHERE time < ?", [now - i64::from(days) * DAY])?;
-        }
+    /// Removes messages older than `keep` seconds, messages that were deleted longer than
+    /// `keep_deleted` seconds ago, and ids too old for a server to replay. 0 removes none.
+    /// Returns the server and the address of the files that came with them.
+    pub fn prune(&self, now: i64, keep: i64, keep_deleted: i64) -> Result<Vec<(String, String)>> {
+        let files = self.remove(
+            "?2 > 0 AND time < ?1 - ?2 OR ?3 > 0 AND deleted < (?1 - ?3) * 1000",
+            params![now, keep, keep_deleted],
+        )?;
         self.db.execute(
             "DELETE FROM seen WHERE time < ?1 AND time < (SELECT min(time) FROM cursor WHERE cursor.server = seen.server)",
-            [now - 30 * DAY],
+            [now - 30 * 24 * 60 * 60],
         )?;
-        Ok(())
+        Ok(files)
     }
 }
 
@@ -317,14 +384,43 @@ mod tests {
             s.recent("", "", "", 9).unwrap().into_iter().map(|m| format!("{} {}", m.server, m.message.id)).collect()
         };
         assert_eq!(all(&s), ["https://s c", "https://other b", "https://s a"]);
-        s.delete(S, "t", Some("a"), None).unwrap();
+        s.delete(S, "t", Some("a"), 1000).unwrap();
         assert_eq!(all(&s), ["https://s c", "https://other b"]);
         // It does not come back when the server repeats it.
         assert_eq!(s.apply(S, &msg("a", 1, "message", None), true).unwrap(), Change::Nothing);
-        s.delete(S, "t", None, Some(0)).unwrap();
-        assert_eq!(all(&s).len(), 2);
-        s.delete(S, "t", None, Some(1)).unwrap();
-        assert_eq!(all(&s), ["https://other b"]);
+        s.delete(S, "t", None, 2000).unwrap();
+        assert_eq!((all(&s), s.unread(S, "t").unwrap()), (vec!["https://other b".into()], 0));
+        assert_eq!((s.count_deleted().unwrap(), s.deleted("", "", "", 9).unwrap().len()), (2, 2));
+        // Taking back the second deletion leaves the first one.
+        s.restore(S, "t", None, Some(2000)).unwrap();
+        assert_eq!(all(&s), ["https://s c", "https://other b"]);
+        s.purge("", "", None).unwrap();
+        s.restore(S, "t", None, None).unwrap();
+        assert_eq!((s.count_deleted().unwrap(), all(&s).len()), (0, 2));
+    }
+
+    #[test]
+    fn gives_back_files() {
+        let mut s = Store::in_memory().unwrap();
+        for id in ["a", "b"] {
+            let mut m = msg(id, 1, "message", None);
+            m.attachment = serde_json::from_value(serde_json::json!({ "name": id, "url": id })).unwrap();
+            s.apply(S, &m, true).unwrap();
+        }
+        s.delete(S, "t", Some("a"), 5000).unwrap();
+        assert_eq!(s.purge(S, "t", None).unwrap(), [(S.into(), "a".into())]);
+        assert_eq!(s.forget_topic(S, "t").unwrap(), [(S.into(), "b".into())]);
+    }
+
+    #[test]
+    fn renames_a_topic() {
+        let mut s = Store::in_memory().unwrap();
+        s.apply(S, &msg("a", 1, "message", None), true).unwrap();
+        s.mark_sent(S, "t", "a").unwrap();
+        s.rename_topic(S, "t", "new").unwrap();
+        let found = s.recent(S, "new", "", 9).unwrap();
+        assert!(found[0].sent && found[0].message.topic == "new");
+        assert_eq!((s.recent(S, "t", "", 9).unwrap().len(), s.cursor(S, "t").unwrap()), (0, None));
     }
 
     #[test]
@@ -342,7 +438,13 @@ mod tests {
         let mut s = Store::in_memory().unwrap();
         s.apply(S, &msg("old", 0, "message", None), true).unwrap();
         s.apply(S, &msg("new", 86_400 * 100, "message", None), true).unwrap();
-        s.prune(86_400 * 100, 90).unwrap();
+        s.prune(86_400 * 100, 86_400 * 90, 0).unwrap();
         assert_eq!(s.recent(S, "t", "", 9).unwrap().len(), 1);
+        // Deleted ones go by the time of their deletion.
+        s.delete(S, "t", None, 86_400_000 * 100).unwrap();
+        s.prune(86_400 * 110, 0, 86_400 * 30).unwrap();
+        assert_eq!(s.count_deleted().unwrap(), 1);
+        s.prune(86_400 * 131, 0, 86_400 * 30).unwrap();
+        assert_eq!(s.count_deleted().unwrap(), 0);
     }
 }

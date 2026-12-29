@@ -38,7 +38,7 @@ Flickable {
 
     Column {
         id: column
-        x: Math.max(24, (page.width - width) / 2)
+        x: Math.round(Math.max(24, (page.width - width) / 2))
         y: 28
         width: Math.min(560, page.width - 48)
         spacing: 16
@@ -123,7 +123,7 @@ Flickable {
                     enabled: page.complete && !page.busy
                     text: "Add topic"
                     pad: 18
-                    font.weight: Font.DemiBold
+                    weight: Font.DemiBold
                     onClicked: page.add()
                 }
             }

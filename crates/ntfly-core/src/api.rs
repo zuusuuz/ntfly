@@ -8,9 +8,9 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    config::{Popups, Server, Topic},
+    config::{History, Popups, Server, Topic},
     emoji,
-    message::{Action, is_safe_link},
+    message::{Action, Media, is_safe_link},
     render,
     store::Stored,
 };
@@ -36,6 +36,9 @@ pub enum Request {
         #[serde(default)]
         search: String,
         limit: u32,
+        /// Those that the user deleted, instead of the others.
+        #[serde(default)]
+        deleted: bool,
     },
     /// Answers with the time the server will deliver the message at.
     Publish(Publish),
@@ -46,16 +49,30 @@ pub enum Request {
         #[serde(default)]
         topic: String,
     },
-    /// Removes a message from the history, or all of a topic's messages up to a time.
-    /// The server keeps them.
+    /// Puts a message, or all of a topic's messages, away with the deleted ones. The server
+    /// keeps them. Answers with a number that brings back exactly these.
     Delete {
         server: String,
         topic: String,
         sequence: Option<String>,
-        until: Option<i64>,
     },
-    /// Answers with the path of a local copy of the image that came with a message.
-    Image {
+    /// Brings back a deleted message, those of one deletion, or all of a topic's.
+    Restore {
+        server: String,
+        topic: String,
+        sequence: Option<String>,
+        deletion: Option<i64>,
+    },
+    /// Removes a deleted message for good, or all of a topic's. Without a topic, all of them.
+    Purge {
+        #[serde(default)]
+        server: String,
+        #[serde(default)]
+        topic: String,
+        sequence: Option<String>,
+    },
+    /// Answers with a local copy of the picture, video or sound that came with a message, as [`Copy`].
+    File {
         server: String,
         topic: String,
         sequence: String,
@@ -81,10 +98,12 @@ pub enum Request {
     RemoveServer {
         url: String,
     },
-    /// Adds a topic, or changes the one with the same name.
+    /// Adds a topic, or changes the one with the same name. `was` is its name so far, if that changes.
     SaveTopic {
         server: String,
         topic: Topic,
+        #[serde(default)]
+        was: Option<String>,
     },
     RemoveTopic {
         server: String,
@@ -92,6 +111,13 @@ pub enum Request {
     },
     SavePopups {
         popups: Popups,
+    },
+    SaveHistory {
+        history: History,
+    },
+    /// Lets the user hear a sound, named as in [`Popups::sound`].
+    PlaySound {
+        sound: String,
     },
     StartAtLogin {
         on: bool,
@@ -114,6 +140,8 @@ pub struct Publish {
     pub file: Option<PathBuf>,
     /// The address of a file that stays where it is, instead of `file`.
     pub attach: Option<Link>,
+    /// The user wants to see the popup, although the message comes from here.
+    pub test: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -126,7 +154,10 @@ pub struct Link {
 pub struct State {
     pub servers: Vec<ServerState>,
     pub popups: Popups,
+    pub history: History,
     pub starts_at_login: bool,
+    /// How many messages can be brought back.
+    pub deleted: u32,
 }
 
 #[derive(Debug, Serialize)]
@@ -142,7 +173,17 @@ pub struct ServerState {
 pub struct TopicState {
     #[serde(flatten)]
     pub topic: Topic,
+    /// Whether it is muted now, for a while or for good.
+    pub quiet: bool,
     pub unread: u32,
+}
+
+/// A local copy of a file.
+#[derive(Debug, Serialize)]
+pub struct Copy {
+    pub path: PathBuf,
+    /// Whether it is a picture that moves.
+    pub moves: bool,
 }
 
 /// A message, ready to be shown.
@@ -172,8 +213,8 @@ pub struct FileView {
     pub size: Option<u64>,
     pub expires: Option<i64>,
     pub url: Option<String>,
-    /// The format, if it can be shown as a picture.
-    pub image: Option<&'static str>,
+    /// What it can be shown as.
+    pub media: Option<Media>,
     /// The ntfy server keeps it, so that showing it tells nobody else.
     pub on_server: bool,
 }
@@ -208,7 +249,7 @@ impl From<Stored> for MessageView {
             topic: m.topic,
             click: m.click.filter(|url| is_safe_link(url)),
             file: m.attachment.map(|a| FileView {
-                image: a.image_kind(),
+                media: a.media(),
                 on_server: a.on_server(&server).is_some(),
                 name: a.name,
                 size: a.size,

@@ -1,6 +1,6 @@
 //! Popups, through the desktop's own notification service.
 
-use std::{cell::RefCell, collections::HashMap};
+use std::{cell::RefCell, collections::HashMap, path::PathBuf};
 
 use anyhow::Result;
 use ntfly_core::{
@@ -12,7 +12,7 @@ use ntfly_core::{
 };
 use zbus::{Connection, Variant, proxy};
 
-use crate::desktop;
+use crate::{desktop, sounds};
 
 #[proxy(
     interface = "org.freedesktop.Notifications",
@@ -59,18 +59,27 @@ pub struct Popups {
     pub proxy: NotificationsProxy<'static>,
     pub options: RefCell<Options>,
     shown: RefCell<HashMap<u32, Shown>>,
+    /// Where our own sounds are kept.
+    sounds: PathBuf,
 }
 
 impl Popups {
-    pub async fn new(bus: &Connection, options: Options) -> Result<Self> {
+    pub async fn new(bus: &Connection, options: Options, sounds: PathBuf) -> Result<Self> {
         Ok(Self {
             proxy: NotificationsProxy::new(bus).await?,
             options: RefCell::new(options),
             shown: RefCell::default(),
+            sounds,
         })
     }
 
-    pub async fn show(&self, server: &str, m: &Message, label: &str) -> Result<()> {
+    /// Lets a sound be heard, as the settings name it.
+    pub async fn play(&self, sound: &str) -> Result<()> {
+        sounds::play(sounds::file(sound, &self.sounds)?.as_deref()).await
+    }
+
+    /// `sound` is what the topic wants, or empty.
+    pub async fn show(&self, server: &str, m: &Message, label: &str, sound: &str) -> Result<()> {
         // Asked each time, because the desktop's notification service can be replaced while we run.
         let abilities = self.proxy.get_capabilities().await?;
         let can = |what: &str| abilities.iter().any(|a| a == what);
@@ -83,8 +92,8 @@ impl Popups {
         };
 
         let (icons, tags) = emoji::split(&m.tags);
-        let title = if m.title.is_empty() { label } else { &m.title };
-        let mut summary = icons.join(" ");
+        let title = if m.title.is_empty() || options.hide_text { label } else { &m.title };
+        let mut summary = if options.hide_text { String::new() } else { icons.join(" ") };
         if !summary.is_empty() {
             summary.push(' ');
         }
@@ -98,6 +107,9 @@ impl Popups {
         if !tags.is_empty() {
             body.push_str(&plain(format!("\nTags: {}", tags.join(", "))));
         }
+        if options.hide_text {
+            body = "New message".into();
+        }
 
         let click = m.click.clone().filter(|url| is_safe_link(url));
         let actions: Vec<Action> = m.actions.iter().filter(|a| is_supported(a)).cloned().collect();
@@ -106,6 +118,8 @@ impl Popups {
         if can("actions") {
             // Clicking the popup opens its link, or else the window.
             buttons.extend(["default", "Open"]);
+        }
+        if can("actions") && !options.hide_text {
             for (key, action) in keys.iter().zip(&actions) {
                 buttons.extend([key.as_str(), action.label.as_str()]);
             }
@@ -118,10 +132,21 @@ impl Popups {
             _ => 1,
         };
         let mut hints = hints(label, urgency);
-        if priority <= 2 {
+        let sound = if sound.is_empty() { &options.sound } else { sound };
+        if sound == "none" || priority < options.sound_priority {
             hints.insert("suppress-sound", true.into());
-        } else if priority >= 4 && options.sound && can("sound") {
-            hints.insert("sound-name", "message-new-instant".into());
+        } else {
+            match sounds::file(sound, &self.sounds) {
+                // The desktop knows best when to be silent, for example while its user must not be disturbed.
+                Ok(None) if can("sound") => drop(hints.insert("sound-name", "message-new-instant".into())),
+                Ok(Some(file)) if can("sound") => {
+                    hints.insert("sound-file", file.to_string_lossy().into_owned().into());
+                }
+                Ok(file) => {
+                    tokio::task::spawn_local(async move { sounds::play(file.as_deref()).await.ok() });
+                }
+                Err(e) => eprintln!("ntflyd: {e:#}"),
+            }
         }
 
         let replaces = self.find(server, &m.topic, m.sequence()).unwrap_or(0);

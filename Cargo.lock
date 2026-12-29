@@ -1291,12 +1291,14 @@ name = "ntfly-core"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "futures-util",
  "oo7",
  "pulldown-cmark",
  "rusqlite",
  "serde",
  "serde_json",
  "toml",
+ "zbus 6.9.0",
 ]
 
 [[package]]

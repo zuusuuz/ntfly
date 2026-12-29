@@ -4,39 +4,30 @@ import io.github.zuusuuz.ntfly
 
 Item {
     id: item
+    property Look look: Theme
 
     property var message
     /// The oldest and the newest message in the list.
     property bool first
     property bool last
 
-    readonly property bool joined: Theme.shape.join === true
+    readonly property bool joined: look.shape.join === true
     readonly property bool urgent: message.priority === 5
     property string note
     property bool busy: false
     /// Whether moving pictures move.
     property bool playing: true
+    /// It is among the deleted ones, and can only be brought back or removed for good.
+    property bool deleted: false
 
     function asText(text) {
         return text.replace(/&/g, "&amp;").replace(/</g, "&lt;")
     }
     /// The name of the message's topic, where messages of all topics are shown.
-    readonly property string topicName: {
-        if (!App.all) return ""
-        const topic = App.servers.find((s) => s.server.url === message.server)?.topics.find((t) => t.name === message.topic)
-        return topic ? App.label(topic) : message.topic
-    }
+    readonly property string topicName: App.all && !deleted ? App.labelOf(message.server, message.topic) : ""
 
     height: content.height + 28
 
-    function timeText(seconds) {
-        const at = new Date(seconds * 1000), now = new Date()
-        const days = Math.round((new Date(now).setHours(0, 0, 0, 0) - new Date(at).setHours(0, 0, 0, 0)) / 86400000)
-        const clock = at.toLocaleTimeString(Qt.locale(), Qt.locale().timeFormat(Locale.ShortFormat).replace(":ss", ""))
-        if (days === 0) return clock
-        if (days === 1) return `Yesterday ${clock}`
-        return `${at.toLocaleDateString(Qt.locale(), Locale.ShortFormat)} ${clock}`
-    }
     function press(action) {
         note = ""
         if (action.kind === "view") return App.openLink(action.value)
@@ -59,23 +50,27 @@ Item {
     HoverHandler { id: hover }
 
     Card {
+        look: item.look
         anchors.fill: parent
-        line: item.urgent ? Theme.colors.hot : Theme.colors.cardLine
-        radius: item.joined ? 6 : Theme.shape.rc
+        line: item.urgent ? look.colors.hot : look.colors.cardLine
+        fill: item.look.card.bg
+        radius: item.joined ? 6 : item.look.shape.rc
         topRadius: item.joined && item.first ? 20 : radius
         bottomRadius: item.joined && item.last ? 20 : radius
     }
 
     Btn {
+        look: item.look
         x: parent.width - width - 5
         y: 8
         z: 1
         implicitHeight: 26
+        visible: !item.deleted
         opacity: hover.hovered || visualFocus ? 1 : 0
         plain: true
         path: "M5 5l8 8M13 5l-8 8"
         stroke: 1.5
-        ink: Theme.card.muted
+        ink: look.card.muted
         tip: "Delete"
         onClicked: App.remove(item.message.server, item.message.topic, item.message.sequence)
     }
@@ -113,8 +108,8 @@ Item {
                 x: parent.start
                 width: Math.min(implicitWidth, parent.split ? parent.width - parent.besides - 12 : parent.room)
                 text: item.message.title
-                color: Theme.card.text
-                font.family: Theme.font
+                color: look.card.text
+                font.family: look.font
                 font.pixelSize: 16
                 font.weight: Font.DemiBold
                 wrapMode: Text.Wrap
@@ -127,9 +122,9 @@ Item {
                 anchors.baseline: title.baseline
                 x: title.text !== "" ? title.x + title.width + 10 : parent.start
                 text: ["", "Min", "Low", "", "High", "Urgent"][item.message.priority]
-                color: item.message.priority > 3 ? Theme.colors.hot : Theme.card.muted
-                font.family: Theme.font
-                font.pixelSize: Theme.smallSize
+                color: item.message.priority > 3 ? look.colors.hot : look.card.muted
+                font.family: look.font
+                font.pixelSize: look.smallSize
                 font.weight: Font.DemiBold
             }
             Text {
@@ -140,11 +135,11 @@ Item {
                 width: Math.min(implicitWidth, parent.width - 12)
                 elide: Text.ElideRight
                 text: [item.topicName && `<a href="topic">${item.asText(item.topicName)}</a>`, ...item.message.tags.map(item.asText),
-                    item.message.sent ? "Sent from here" : "", item.timeText(item.message.time)].filter((t) => t !== "").join(" · ")
-                color: Theme.card.muted
-                linkColor: Theme.colors.link
-                font.family: Theme.font
-                font.pixelSize: Theme.smallSize
+                    item.message.sent ? "Sent from here" : "", App.timeText(item.message.time)].filter((t) => t !== "").join(" · ")
+                color: look.card.muted
+                linkColor: look.colors.link
+                font.family: look.font
+                font.pixelSize: look.smallSize
                 textFormat: Text.StyledText
                 onLinkActivated: App.open(item.message.server, item.message.topic)
                 HoverHandler {
@@ -167,7 +162,7 @@ Item {
             flickableDirection: Flickable.HorizontalFlick
             boundsBehavior: Flickable.StopAtBounds
             clip: interactive
-            T.ScrollBar.horizontal: ScrollBar { on: Theme.card }
+            T.ScrollBar.horizontal: ScrollBar { look: item.look; on: look.card }
 
             TextEdit {
                 id: body
@@ -177,21 +172,21 @@ Item {
                     p, li { line-height: 122% }
                     ul, ol { margin-left: -20px }
                     h1, h2, h3, h4, h5, h6 { font-size: 17px; font-weight: 600; margin-top: 0; margin-bottom: 6px }
-                    a { color: ${Theme.colors.link} }
-                    code { font-family: monospace; background-color: ${Theme.card.line} }
-                    pre { background-color: ${Theme.page.bg} }
-                    blockquote { color: ${Theme.card.muted}; font-style: italic; margin-left: 12px; margin-right: 0 }
+                    a { color: ${look.colors.link} }
+                    code { font-family: monospace; background-color: ${look.card.line} }
+                    pre { background-color: ${look.page.bg} }
+                    blockquote { color: ${look.card.muted}; font-style: italic; margin-left: 12px; margin-right: 0 }
                     td, th { padding: 4px 10px }
                     </style>` + item.message.html.replace(/<pre><code[^>]*>/g, "<pre>").replace(/\n?<\/code><\/pre>/g, "</pre>")
                 textFormat: TextEdit.RichText
                 readOnly: true
                 selectByMouse: true
                 activeFocusOnPress: true
-                color: Theme.card.text
-                selectionColor: Theme.accent
-                selectedTextColor: Theme.colors.onAccent
-                font.family: Theme.font
-                font.pixelSize: Theme.textSize
+                color: look.card.text
+                selectionColor: look.accent
+                selectedTextColor: look.colors.onAccent
+                font.family: look.font
+                font.pixelSize: look.textSize
                 wrapMode: TextEdit.Wrap
                 onLinkActivated: (link) => App.openLink(link)
                 onActiveFocusChanged: if (!activeFocus) deselect()
@@ -210,47 +205,70 @@ Item {
             // Inside, `item` would be the loader's own.
             readonly property var message: item.message
             readonly property bool playing: item.playing
+            readonly property Look look: item.look
             sourceComponent: Attachment {
+                look: holder.look
                 message: holder.message
                 playing: holder.playing
             }
         }
 
         Flow {
-            visible: item.message.actions.length > 0 || item.message.click !== null
+            visible: !item.deleted && (item.message.actions.length > 0 || item.message.click !== null)
             width: parent.width
             topPadding: 6
             spacing: 8
             Repeater {
                 model: item.message.actions
                 Btn {
+                    look: item.look
                     required property var modelData
                     text: modelData.label
                     enabled: !item.busy
                     pad: 16
-                    ink: Theme.colors.button
-                    font.weight: Font.Medium
-                    font.capitalization: Theme.shape.caps ? Font.AllUppercase : Font.MixedCase
+                    ink: look.colors.button
+                    weight: Font.Medium
+                    font.capitalization: look.shape.caps ? Font.AllUppercase : Font.MixedCase
                     onClicked: item.press(modelData)
                 }
             }
             Btn {
+                look: item.look
                 visible: item.message.click !== null
                 text: "Open link"
                 pad: 16
-                ink: Theme.colors.button
-                font.weight: Font.Medium
-                font.capitalization: Theme.shape.caps ? Font.AllUppercase : Font.MixedCase
+                ink: look.colors.button
+                weight: Font.Medium
+                font.capitalization: look.shape.caps ? Font.AllUppercase : Font.MixedCase
                 onClicked: App.openLink(item.message.click)
+            }
+        }
+        Flow {
+            visible: item.deleted
+            width: parent.width
+            topPadding: 4
+            spacing: 8
+            Btn {
+                look: item.look
+                text: "Restore"
+                ink: look.colors.button
+                onClicked: App.restore(item.message.server, item.message.topic, item.message.sequence)
+            }
+            Btn {
+                look: item.look
+                text: "Delete for good"
+                plain: true
+                ink: look.colors.hot
+                onClicked: App.purge(item.message.server, item.message.topic, item.message.sequence)
             }
         }
         Text {
             visible: text !== ""
             width: parent.width
             text: item.note
-            color: Theme.card.muted
-            font.family: Theme.font
-            font.pixelSize: Theme.smallSize
+            color: look.card.muted
+            font.family: look.font
+            font.pixelSize: look.smallSize
             wrapMode: Text.Wrap
             textFormat: Text.PlainText
         }

@@ -77,19 +77,43 @@ pub struct Attachment {
     pub expires: Option<i64>,
 }
 
+/// What a file can be shown as in the window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Media {
+    Image,
+    Video,
+    Audio,
+}
+
 impl Attachment {
-    /// The format, if it is one that can be shown as a picture.
-    pub fn image_kind(&self) -> Option<&'static str> {
-        let known = ["png", "jpg", "jpeg", "gif", "webp"];
-        match &self.mime {
-            Some(mime) => mime.strip_prefix("image/").and_then(|kind| known.into_iter().find(|k| *k == kind)),
-            // Servers do not know the type of a file that is somewhere else.
-            None => [&self.name, &self.url].iter().find_map(|name| {
-                let name = name.split(['?', '#']).next().unwrap_or_default();
-                let (_, end) = name.rsplit_once('.')?;
-                known.into_iter().find(|k| k.eq_ignore_ascii_case(end))
-            }),
+    /// Goes by the type that the server gives, or else by the file's name.
+    pub fn media(&self) -> Option<Media> {
+        const IMAGES: &[&str] = &["png", "jpg", "jpeg", "gif", "webp"];
+        const VIDEOS: &[&str] = &["mp4", "m4v", "mov", "webm", "mkv", "avi", "quicktime", "x-matroska", "x-msvideo"];
+        const SOUNDS: &[&str] =
+            &["mp3", "ogg", "oga", "opus", "wav", "flac", "m4a", "aac", "mpeg", "mp4", "wave", "x-wav", "x-flac"];
+        let is = |known: &[&str], name: &str| known.iter().any(|k| k.eq_ignore_ascii_case(name));
+        if let Some((group, kind)) = self.mime.as_deref().and_then(|m| m.split(';').next()?.trim().split_once('/')) {
+            match group {
+                "image" if is(IMAGES, kind) => return Some(Media::Image),
+                "video" if is(VIDEOS, kind) || kind == "ogg" => return Some(Media::Video),
+                "audio" if is(SOUNDS, kind) => return Some(Media::Audio),
+                "image" | "video" | "audio" | "text" => return None,
+                // Such as application/octet-stream, which says nothing.
+                _ => {}
+            }
         }
+        [&self.name, &self.url].iter().find_map(|name| {
+            let name = name.split(['?', '#']).next().unwrap_or_default();
+            let (_, end) = name.rsplit_once('.')?;
+            match end {
+                _ if is(IMAGES, end) => Some(Media::Image),
+                _ if is(VIDEOS, end) => Some(Media::Video),
+                _ if is(SOUNDS, end) => Some(Media::Audio),
+                _ => None,
+            }
+        })
     }
 
     /// The path on the ntfy server, if the server keeps the file itself.
@@ -141,7 +165,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn knows_its_images() {
+    fn knows_what_can_be_shown() {
         let file = |name: &str, url: &str, mime: Option<&str>| Attachment {
             name: name.into(),
             url: url.into(),
@@ -149,10 +173,14 @@ mod tests {
             size: None,
             expires: None,
         };
-        assert_eq!(file("a", "https://s/file/a", Some("image/png")).image_kind(), Some("png"));
-        assert_eq!(file("x", "https://e.example/Cat.GIF?size=2", None).image_kind(), Some("gif"));
-        assert_eq!(file("a.png", "https://s/file/a", Some("image/svg+xml")).image_kind(), None);
-        assert_eq!(file("notes.txt", "https://s/file/a.txt", None).image_kind(), None);
+        assert_eq!(file("a", "https://s/file/a", Some("image/png")).media(), Some(Media::Image));
+        assert_eq!(file("x", "https://e.example/Cat.GIF?size=2", None).media(), Some(Media::Image));
+        assert_eq!(file("a.png", "https://s/file/a", Some("image/svg+xml")).media(), None);
+        assert_eq!(file("notes.txt", "https://s/file/a.txt", None).media(), None);
+        assert_eq!(file("a", "https://s/file/a", Some("video/quicktime")).media(), Some(Media::Video));
+        assert_eq!(file("a.mp4", "https://s/file/a", Some("application/octet-stream")).media(), Some(Media::Video));
+        assert_eq!(file("a", "https://s/file/a", Some("audio/mpeg")).media(), Some(Media::Audio));
+        assert_eq!(file("list.m3u8", "https://s/file/a", Some("audio/x-mpegurl")).media(), None);
         let place = |url| file("a", url, None).on_server("https://s").map(str::to_owned);
         assert_eq!(place("https://s/file/abc.png").as_deref(), Some("file/abc.png"));
         for other in [

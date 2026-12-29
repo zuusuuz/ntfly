@@ -1,11 +1,10 @@
 //! What Ntfly leaves with the desktop: its icon and the entry that starts it at login.
 
-use std::{env, fs, path::PathBuf};
+use std::{collections::HashMap, env, fs, path::PathBuf};
 
 use anyhow::{Context, Result, bail};
-use futures_util::StreamExt;
-use ntfly_core::api::APP_ID;
-use zbus::{Connection, OwnedVariant, message::Type, names::OwnedUniqueName};
+use ntfly_core::{api::APP_ID, portal};
+use zbus::{Connection, Variant};
 
 use crate::base_dir;
 
@@ -77,36 +76,18 @@ fn quote(program: &str) -> String {
 
 /// Inside a Flatpak, only the desktop can start us at login, and it may ask the user first.
 async fn ask_portal(bus: &Connection, on: bool) -> Result<()> {
-    let own: &OwnedUniqueName = bus.unique_name().context("not on the bus")?;
-    let token = format!("ntfly{:08x}", fastrand::u32(..));
-    let request =
-        format!("/org/freedesktop/portal/desktop/request/{}/{token}", own.trim_start_matches(':').replace('.', "_"));
-    // Listening first, because the answer may come before the call returns.
-    let rule = zbus::MatchRule::builder()
-        .msg_type(Type::Signal)
-        .interface("org.freedesktop.portal.Request")
-        .member("Response")
-        .path(request)
-        .build()?;
-    let mut answers = zbus::MessageStream::for_match_rule(rule, bus, None).await?;
-    let options: std::collections::HashMap<&str, zbus::Variant<'_>> = std::collections::HashMap::from([
-        ("handle_token", token.into()),
+    let request = portal::Request::new(bus).await?;
+    let options: HashMap<&str, Variant<'_>> = HashMap::from([
+        ("handle_token", request.token.as_str().into()),
         ("reason", "Show notifications while the window is closed".into()),
         ("autostart", on.into()),
         ("commandline", vec!["ntflyd"].into()),
     ]);
-    bus.call_method(
-        Some("org.freedesktop.portal.Desktop"),
-        "/org/freedesktop/portal/desktop",
-        Some("org.freedesktop.portal.Background"),
-        "RequestBackground",
-        &("", options),
-    )
-    .await?;
-    let answer = answers.next().await.context("the desktop did not answer")??;
-    let (code, results): (u32, std::collections::HashMap<String, OwnedVariant>) = answer.body().deserialize()?;
+    let place = Some("org.freedesktop.portal.Background");
+    bus.call_method(Some(portal::NAME), portal::PATH, place, "RequestBackground", &("", options)).await?;
+    let results = request.answer().await?.unwrap_or_default();
     let granted = results.get("autostart").and_then(|v| bool::try_from(v).ok()).unwrap_or(false);
-    if code != 0 || on && !granted {
+    if on && !granted {
         bail!("the desktop did not allow it");
     }
     Ok(())

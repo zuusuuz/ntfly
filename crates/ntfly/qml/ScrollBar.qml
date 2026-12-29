@@ -4,7 +4,8 @@ import QtQuick.Templates as T
 
 T.ScrollBar {
     id: bar
-    property var on: Theme.page
+    property Look look: Theme
+    property var on: look.page
 
     implicitWidth: 10
     implicitHeight: 10

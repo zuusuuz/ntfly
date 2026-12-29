@@ -1,6 +1,7 @@
 //! Ntfly's window. It shows what the background service knows, and exits when closed.
 
 mod backend;
+mod kde;
 mod prefs;
 mod service;
 

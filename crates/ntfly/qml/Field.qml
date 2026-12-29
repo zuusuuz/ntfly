@@ -5,8 +5,9 @@ import QtQuick.Templates as T
 /// One line of text to fill in.
 T.TextField {
     id: field
+    property Look look: Theme
 
-    property var on: Theme.card
+    property var on: look.card
     /// A quiet word inside the field, before the text.
     property string label
     property bool bare: false
@@ -18,18 +19,27 @@ T.TextField {
     verticalAlignment: TextInput.AlignVCenter
     color: on.text
     placeholderTextColor: on.muted
-    selectionColor: Theme.accent
-    selectedTextColor: Theme.colors.onAccent
+    selectionColor: look.accent
+    selectedTextColor: look.colors.onAccent
     selectByMouse: true
-    font.family: Theme.font
-    font.pixelSize: Theme.textSize
+    font.family: look.font
+    font.pixelSize: look.textSize
     Accessible.name: label !== "" ? label : placeholderText
 
     background: Rectangle {
-        radius: Theme.r
+        radius: look.r
         color: field.on.field
-        border.width: field.activeFocus ? 2 : 1
-        border.color: field.activeFocus ? Theme.accent : field.on.line
+        border.width: under ? 1 : field.activeFocus ? 2 : field.look.shape.fieldLine === false ? 0 : 1
+        border.color: field.activeFocus && !under ? field.look.accent : field.on.line
+        readonly property bool under: field.look.shape.under === true
+        Rectangle {
+            visible: parent.under
+            anchors.bottom: parent.bottom
+            x: 2
+            width: parent.width - 4
+            height: field.activeFocus ? 2 : 1
+            color: field.activeFocus ? field.look.accent : field.on.under
+        }
         Text {
             id: labelText
             x: 12

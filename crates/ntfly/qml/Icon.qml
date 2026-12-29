@@ -14,7 +14,8 @@ Image {
     width: size
     height: size
     sourceSize: Qt.size(size * Screen.devicePixelRatio, size * Screen.devicePixelRatio)
-    source: "data:image/svg+xml;utf8," + encodeURIComponent(
+    // Qt complains about a drawing with nothing in it.
+    source: path === "" ? "" : "data:image/svg+xml;utf8," + encodeURIComponent(
         `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${box} ${box}" fill="none" stroke="${color}" `
         + `stroke-width="${stroke}" stroke-linecap="round" stroke-linejoin="round"><path d="${path}"/></svg>`)
 }

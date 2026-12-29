@@ -6,8 +6,9 @@ pkgdesc='Read and send ntfy notifications'
 arch=(x86_64 aarch64)
 url='https://github.com/zuusuuz/ntfly'
 license=(custom)
-depends=(qt6-base qt6-declarative qt6-svg noto-fonts-emoji hicolor-icon-theme xdg-utils)
-optdepends=('qt6-imageformats: show WebP images'
+depends=(qt6-base qt6-declarative qt6-svg qt6-imageformats noto-fonts-emoji hicolor-icon-theme xdg-utils)
+optdepends=('qt6-multimedia: play videos and sounds'
+            'xdg-desktop-portal: file dialogs of the desktop'
             'org.freedesktop.secrets: keep logins')
 makedepends=(cargo)
 options=(!debug !lto)

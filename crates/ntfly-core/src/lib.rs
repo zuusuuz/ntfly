@@ -5,8 +5,10 @@
 pub mod api;
 pub mod config;
 pub mod emoji;
-#[cfg(feature = "keyring")]
+#[cfg(feature = "desktop")]
 pub mod keyring;
 pub mod message;
+#[cfg(feature = "desktop")]
+pub mod portal;
 pub mod render;
 pub mod store;

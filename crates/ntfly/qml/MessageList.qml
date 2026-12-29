@@ -5,6 +5,7 @@ import io.github.zuusuuz.ntfly
 /// The messages of the open topic, with the newest at the bottom.
 Item {
     id: area
+    property Look look: Theme
 
     readonly property int side: width < 600 ? 12 : 24
 
@@ -16,15 +17,19 @@ Item {
         // Set a moment later, because the height decides in turn which messages are made.
         property real wanted: 0
         function fit() { wanted = contentHeight }
+        function show(index) {
+            atNewest = false
+            positionViewAtIndex(index, ListView.Contain)
+        }
         clip: true
         verticalLayoutDirection: ListView.BottomToTop
         boundsBehavior: Flickable.StopAtBounds
         model: App.messages
-        spacing: Theme.shape.gap
+        spacing: look.shape.gap
         header: Item { height: 20 }
         footer: Item { height: 24 }
         cacheBuffer: 400
-        T.ScrollBar.vertical: ScrollBar {}
+        T.ScrollBar.vertical: ScrollBar { look: area.look }
 
         property bool atNewest: true
         onMovementEnded: atNewest = atYEnd
@@ -35,16 +40,29 @@ Item {
         }
         onHeightChanged: if (atNewest) Qt.callLater(positionViewAtBeginning)
 
-        delegate: MessageCard {
+        // As wide as the list, which sets the x of what it holds. So the card inside has to find the middle.
+        delegate: Item {
+            id: row
             required property int index
             required property string json
-            x: Math.max(area.side, (list.width - width) / 2)
-            width: Math.min(820, list.width - 2 * area.side)
-            message: JSON.parse(json)
             readonly property bool isOnScreen: y + height > list.contentY && y < list.contentY + list.height
-            playing: isOnScreen && App.windowActive
-            first: index === list.count - 1
-            last: index === 0
+            width: list.width
+            height: message.height
+            // Hints reach over the next card.
+            z: hover.hovered ? 1 : 0
+            HoverHandler { id: hover }
+            // A player that opens would otherwise push itself out of view.
+            onHeightChanged: if (App.watching !== "" && App.watching === message.message.server + message.message.topic + message.message.sequence) Qt.callLater(list.show, index)
+            MessageCard {
+                id: message
+                look: area.look
+                x: Math.round((parent.width - width) / 2)
+                width: Math.min(820, parent.width - 2 * area.side)
+                message: JSON.parse(row.json)
+                playing: row.isOnScreen
+                first: row.index === list.count - 1
+                last: row.index === 0
+            }
         }
 
         Connections {
@@ -67,54 +85,13 @@ Item {
         }
     }
 
-    Rectangle {
-        id: undo
-        anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: 10 }
-        visible: App.removal.running
-        z: 1
-        width: undoText.width + undoButton.width + 24
-        height: 44
-        radius: Math.min(Theme.shape.rb, 22)
-        color: Theme.page.text
-        Text {
-            id: undoText
-            x: 18
-            anchors.verticalCenter: parent.verticalCenter
-            text: App.removed?.sequence === null ? "All messages deleted" : "Message deleted"
-            color: Theme.page.bg
-            font.family: Theme.font
-            font.pixelSize: Theme.textSize
-            Accessible.role: Accessible.AlertMessage
-        }
-        T.AbstractButton {
-            id: undoButton
-            anchors { right: parent.right; rightMargin: 6 }
-            width: undoLabel.implicitWidth + 28
-            height: parent.height
-            hoverEnabled: true
-            focusPolicy: Qt.TabFocus
-            Accessible.name: "Undo"
-            onClicked: App.undoRemoval()
-            contentItem: Text {
-                id: undoLabel
-                text: "Undo"
-                color: Theme.page.bg
-                font.family: Theme.font
-                font.pixelSize: Theme.textSize
-                font.weight: Font.Bold
-                font.underline: undoButton.hovered || undoButton.visualFocus
-                horizontalAlignment: Text.AlignHCenter
-                verticalAlignment: Text.AlignVCenter
-            }
-        }
-    }
-
     Btn {
-        anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: undo.visible ? 64 : 10 }
+        look: area.look
+        anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: App.notice ? 64 : 10 }
         visible: !list.atNewest && !list.atYEnd
         text: "Newest"
-        on: Theme.page
-        line: Theme.page.line
+        on: look.page
+        line: look.page.line
         onClicked: App.jumpToNewest()
     }
 
@@ -123,8 +100,8 @@ Item {
         y: 72
         visible: App.loaded && App.messages.count === 0
         text: App.search !== "" ? "No messages match your search." : "No messages yet."
-        color: Theme.page.muted
-        font.family: Theme.font
-        font.pixelSize: Theme.textSize
+        color: look.page.muted
+        font.family: look.font
+        font.pixelSize: look.textSize
     }
 }

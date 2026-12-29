@@ -74,18 +74,20 @@ Flyout {
         Text {
             width: parent.width
             text: "Searching for GIFs needs a free key from Giphy. You add it once, in the settings."
-            color: Theme.card.text
-            font.family: Theme.font
-            font.pixelSize: Theme.textSize
+            color: look.card.text
+            font.family: look.font
+            font.pixelSize: look.textSize
             wrapMode: Text.Wrap
         }
         Btn {
+            look: picker.look
             text: "Open settings"
             onClicked: { picker.close(); App.showSetting("giphy") }
         }
     }
 
     Field {
+        look: picker.look
         id: field
         visible: App.hasGiphyKey
         width: parent.width
@@ -110,7 +112,7 @@ Flyout {
         cellHeight: 112
         cacheBuffer: 0
         model: picker.found
-        T.ScrollBar.vertical: ScrollBar { on: Theme.card }
+        T.ScrollBar.vertical: ScrollBar { look: picker.look; on: look.card }
         delegate: T.AbstractButton {
             id: cell
             required property var modelData
@@ -121,9 +123,9 @@ Flyout {
             Accessible.name: modelData.title
             onClicked: picker.chosen({ url: modelData.url, name: `${modelData.title.replace(/ GIF( by .*)?$/, "")}.gif` })
             background: Rectangle {
-                color: Theme.card.soft
+                color: look.card.soft
                 border.width: cell.hovered || cell.visualFocus ? 2 : 0
-                border.color: Theme.accent
+                border.color: look.accent
             }
             contentItem: Item {
                 clip: true
@@ -143,9 +145,9 @@ Flyout {
             width: parent.width - 40
             visible: picker.found.length === 0
             text: picker.busy ? "Searching…" : picker.problem !== "" ? picker.problem : "No GIFs found."
-            color: Theme.card.muted
-            font.family: Theme.font
-            font.pixelSize: Theme.textSize
+            color: look.card.muted
+            font.family: look.font
+            font.pixelSize: look.textSize
             horizontalAlignment: Text.AlignHCenter
             wrapMode: Text.Wrap
         }
@@ -154,9 +156,9 @@ Flyout {
         visible: App.hasGiphyKey
         width: parent.width
         text: "Powered By GIPHY"
-        color: Theme.card.text
-        font.family: Theme.font
-        font.pixelSize: Theme.smallSize
+        color: look.card.text
+        font.family: look.font
+        font.pixelSize: look.smallSize
         font.weight: Font.Bold
         horizontalAlignment: Text.AlignRight
     }

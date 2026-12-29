@@ -2,10 +2,13 @@
 
 use std::{env, fs, io, path::PathBuf};
 
-fn path() -> Option<PathBuf> {
+pub fn config_dir() -> Option<PathBuf> {
     let set = env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).filter(|dir| dir.is_absolute());
-    let dir = set.or_else(|| Some(PathBuf::from(env::var_os("HOME")?).join(".config")))?;
-    Some(dir.join("ntfly/window.json"))
+    set.or_else(|| Some(PathBuf::from(env::var_os("HOME")?).join(".config")))
+}
+
+fn path() -> Option<PathBuf> {
+    Some(config_dir()?.join("ntfly/window.json"))
 }
 
 /// Empty if there are none yet.

@@ -15,7 +15,7 @@ Btn {
     width: Math.min(implicitWidth + 20, 280)
     rightPadding: 20
     pad: 10
-    font.pixelSize: Theme.smallSize
+    font.pixelSize: look.smallSize
 
     T.AbstractButton {
         id: cross
@@ -29,16 +29,16 @@ Btn {
         background: Rectangle {
             anchors.fill: parent
             anchors.margins: 3
-            radius: Math.max(0, Theme.r - 3)
-            color: cross.hovered || cross.down ? Theme.card.line : "transparent"
+            radius: Math.max(0, look.r - 3)
+            color: cross.hovered || cross.down ? look.card.line : "transparent"
             border.width: cross.visualFocus ? 2 : 0
-            border.color: Theme.accent
+            border.color: look.accent
         }
         contentItem: Text {
             text: "×"
             color: pill.ink
-            font.family: Theme.font
-            font.pixelSize: Theme.textSize
+            font.family: look.font
+            font.pixelSize: look.textSize
             horizontalAlignment: Text.AlignHCenter
             verticalAlignment: Text.AlignVCenter
         }

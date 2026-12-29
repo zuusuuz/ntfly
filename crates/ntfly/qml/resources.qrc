@@ -1,0 +1,8 @@
+<RCC>
+  <qresource prefix="/ntfly">
+    <file>themes.js</file>
+    <file alias="shadow-4.png">../assets/shadow-4.png</file>
+    <file alias="shadow-12.png">../assets/shadow-12.png</file>
+    <file alias="shadow-popup.png">../assets/shadow-popup.png</file>
+  </qresource>
+</RCC>

@@ -4,6 +4,7 @@ import io.github.zuusuuz.ntfly
 /// A setting's name above its control, and an explanation below it.
 Column {
     id: labelled
+    property Look look: Theme
 
     property string name
     property string help
@@ -12,9 +13,9 @@ Column {
     spacing: 6
     Text {
         text: labelled.name
-        color: Theme.card.text
-        font.family: Theme.font
-        font.pixelSize: Theme.textSize
+        color: look.card.text
+        font.family: look.font
+        font.pixelSize: look.textSize
     }
     Item {
         id: slot
@@ -25,9 +26,9 @@ Column {
         width: parent.width
         visible: text !== ""
         text: labelled.help
-        color: Theme.card.muted
-        font.family: Theme.font
-        font.pixelSize: Theme.smallSize
+        color: look.card.muted
+        font.family: look.font
+        font.pixelSize: look.smallSize
         wrapMode: Text.Wrap
     }
 }

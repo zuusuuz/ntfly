@@ -284,7 +284,7 @@ async fn shows_updates_and_survives_a_restart() {
 
     // A picture is kept here, and only if it really is one. A picture elsewhere waits for the user.
     let image = async |sequence: &serde_json::Value| {
-        ask(json!({"do": "image", "server": setup.url, "topic": "quiet", "sequence": sequence})).await
+        ask(json!({"do": "file", "server": setup.url, "topic": "quiet", "sequence": sequence})).await
     };
     let newest = async |name: &str| {
         wait_for("the file", async || list("quiet", "").await.get(0).filter(|m| m["file"]["name"] == name).cloned())
@@ -297,8 +297,10 @@ async fn shows_updates_and_survives_a_restart() {
     };
     const PICTURE: &[u8] = b"\x89PNG\r\n\x1a\n and the rest";
     let picture = upload("cat.png", PICTURE).await;
-    assert_eq!((&picture["html"], &picture["file"]["image"]), (&json!(""), &json!("png")));
-    let copy = PathBuf::from(image(&picture["sequence"]).await.unwrap().as_str().unwrap());
+    assert_eq!((&picture["html"], &picture["file"]["media"]), (&json!(""), &json!("image")));
+    let copy = image(&picture["sequence"]).await.unwrap();
+    assert_eq!(copy["moves"], false);
+    let copy = PathBuf::from(copy["path"].as_str().unwrap());
     assert_eq!(fs::read(&copy).unwrap(), PICTURE);
     let fake = upload("fake.png", b"<svg onload='bad()'></svg>").await;
     assert_eq!(fake["file"]["on_server"], true);
@@ -308,7 +310,7 @@ async fn shows_updates_and_survives_a_restart() {
         .publish(json!({"topic": "quiet", "message": "x", "attach": "http://127.0.0.1:9/a.gif", "filename": "a.gif"}))
         .await;
     let elsewhere = newest("a.gif").await;
-    assert_eq!((&elsewhere["file"]["on_server"], &elsewhere["file"]["image"]), (&json!(false), &json!("gif")));
+    assert_eq!((&elsewhere["file"]["on_server"], &elsewhere["file"]["media"]), (&json!(false), &json!("image")));
     let refusal = image(&elsewhere["sequence"]).await.unwrap_err().to_string();
     assert!(refusal.contains("another server"), "{refusal}");
 
@@ -318,9 +320,38 @@ async fn shows_updates_and_survives_a_restart() {
     assert!(topics.contains(&"home".into()) && topics.contains(&"quiet".into()));
     let delete = json!({"do": "delete", "server": setup.url, "topic": "quiet", "sequence": picture["sequence"]});
     ask(delete).await.unwrap();
-    assert!(!copy.exists() && all().await.len() == topics.len() - 1);
-    ask(json!({"do": "delete", "server": setup.url, "topic": "quiet"})).await.unwrap();
+    assert!(copy.exists() && all().await.len() == topics.len() - 1);
+    let before = list("quiet", "").await.as_array().unwrap().len();
+    let deletion = ask(json!({"do": "delete", "server": setup.url, "topic": "quiet"})).await.unwrap();
     assert_eq!(list("quiet", "").await, json!([]));
+    ask(json!({"do": "restore", "server": setup.url, "topic": "quiet", "deletion": deletion})).await.unwrap();
+    assert_eq!(list("quiet", "").await.as_array().unwrap().len(), before);
+    let deleted = ask(json!({"do": "messages", "limit": 9, "deleted": true})).await.unwrap();
+    assert_eq!((deleted.as_array().unwrap().len(), &deleted[0]["file"]["name"]), (1, &json!("cat.png")));
+    ask(json!({"do": "purge"})).await.unwrap();
+    assert!(!copy.exists() && ask(json!({"do": "state"})).await.unwrap()["deleted"] == 0);
+
+    // A test pops up although it comes from here and its topic is muted.
+    let base = setup.popup_count();
+    let topic = json!({"name": "quiet", "muted": true});
+    ask(json!({"do": "publish", "server": setup.url, "topic": "quiet", "message": "test", "test": true}))
+        .await
+        .unwrap();
+    assert_eq!(setup.popup(base).await.body, "test");
+    // A new name keeps the messages.
+    let count = list("quiet", "").await.as_array().unwrap().len();
+    let rename =
+        json!({"do": "save_topic", "server": setup.url, "was": "quiet", "topic": {"name": "calm", "muted": true}});
+    ask(rename).await.unwrap();
+    assert_eq!(list("calm", "").await.as_array().unwrap().len(), count);
+    let taken = json!({"do": "save_topic", "server": setup.url, "was": "home", "topic": {"name": "calm"}});
+    assert!(ask(taken).await.unwrap_err().to_string().contains("already have"));
+    ask(json!({"do": "save_topic", "server": setup.url, "was": "calm", "topic": topic})).await.unwrap();
+    wait_for("the reconnection", async || {
+        ask(json!({"do": "state"})).await.unwrap()["servers"][0]["problem"].is_null().then_some(())
+    })
+    .await;
+    let base = setup.popup_count();
     ask(json!({"do": "mark_read"})).await.unwrap();
     let state = ask(json!({"do": "state"})).await.unwrap();
     assert!(state["servers"][0]["topics"].as_array().unwrap().iter().all(|t| t["unread"] == 0));

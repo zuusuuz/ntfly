@@ -8,14 +8,30 @@ fn main() {
         "Attachment",
         "Btn",
         "Card",
+        "ColorPicker",
+        "Confirm",
+        "DeletedPage",
         "Field",
         "Icon",
         "Labelled",
+        "theme/Look",
         "Main",
         "MessageCard",
         "MessageList",
+        "Menu",
+        "Notice",
+        "Page",
+        "PlainFileDialog",
+        "Player",
         "ReplyBar",
         "ScrollBar",
+        "Section",
+        "Select",
+        "Setting",
+        "Shadow",
+        "SoundPicker",
+        "TopicPage",
+        "Words",
         "Segments",
         "ServerForm",
         "SettingsPage",
@@ -30,7 +46,7 @@ fn main() {
     let module = QmlModule::new("io.github.zuusuuz.ntfly").qml_files(singletons).qml_files(files);
     CxxQtBuilder::new_qml_module(module)
         .qt_module("Quick")
-        .qrc("qml/scripts.qrc")
+        .qrc("qml/resources.qrc")
         .file("src/backend.rs")
         .cpp_file("cpp/highlighter.cpp")
         .include_dir("cpp")

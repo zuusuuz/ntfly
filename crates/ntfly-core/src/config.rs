@@ -58,12 +58,33 @@ pub struct Topic {
     pub display_name: String,
     #[serde(default)]
     pub muted: bool,
+    /// Muted until this time, in seconds since 1970. 0 if it is not.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub muted_until: i64,
     /// Messages below this priority are kept but show no popup.
     #[serde(default = "lowest")]
     pub min_priority: u8,
+    /// Like [`Popups::sound`], for this topic alone. Empty means the same as for the others.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub sound: String,
 }
 
 impl Topic {
+    pub fn new(name: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            display_name: String::new(),
+            muted: false,
+            muted_until: 0,
+            min_priority: lowest(),
+            sound: String::new(),
+        }
+    }
+
+    pub fn is_muted(&self, now: i64) -> bool {
+        self.muted || now < self.muted_until
+    }
+
     pub fn label(&self) -> &str {
         if self.display_name.is_empty() { &self.name } else { &self.display_name }
     }
@@ -71,6 +92,10 @@ impl Topic {
 
 fn lowest() -> u8 {
     1
+}
+
+fn is_zero(n: &i64) -> bool {
+    *n == 0
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
@@ -83,12 +108,47 @@ pub enum Markdown {
     Never,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct Popups {
     pub markdown: Markdown,
-    /// Play a sound for high and urgent messages, on desktops that can.
-    pub sound: bool,
+    /// `none`, `desktop` for the desktop's own message sound, the name of a sound of ours,
+    /// or the path of a sound file.
+    #[serde(deserialize_with = "sound")]
+    pub sound: String,
+    /// Messages below this priority make no sound.
+    pub sound_priority: u8,
+    /// Messages below this priority are kept but show no popup, whatever their topic.
+    pub min_priority: u8,
+    /// Say only which topic has a new message, for a screen that others can see.
+    pub hide_text: bool,
+}
+
+impl Default for Popups {
+    fn default() -> Self {
+        Self {
+            markdown: Markdown::Auto,
+            sound: "none".into(),
+            sound_priority: lowest(),
+            min_priority: lowest(),
+            hide_text: false,
+        }
+    }
+}
+
+/// Older versions could only turn the sound on or off.
+fn sound<'de, D: serde::Deserializer<'de>>(from: D) -> Result<String, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Either {
+        On(bool),
+        Name(String),
+    }
+    Ok(match Either::deserialize(from)? {
+        Either::On(true) => "desktop".into(),
+        Either::On(false) => "none".into(),
+        Either::Name(name) => name,
+    })
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -96,11 +156,32 @@ pub struct Popups {
 pub struct History {
     /// Messages older than this are removed. 0 keeps everything.
     pub days: u32,
+    /// Added to the days.
+    #[serde(skip_serializing_if = "is_none")]
+    pub hours: u32,
+    /// How long messages that the user deleted can be brought back. 0 is for as long as others are kept.
+    pub deleted_days: u32,
+}
+
+fn is_none(n: &u32) -> bool {
+    *n == 0
+}
+
+impl History {
+    /// How long messages are kept, in seconds. 0 is forever.
+    pub fn seconds(&self) -> i64 {
+        (i64::from(self.days) * 24 + i64::from(self.hours)) * 60 * 60
+    }
+
+    /// The same for deleted messages.
+    pub fn deleted_seconds(&self) -> i64 {
+        i64::from(self.deleted_days) * 24 * 60 * 60
+    }
 }
 
 impl Default for History {
     fn default() -> Self {
-        Self { days: 90 }
+        Self { days: 90, hours: 0, deleted_days: 30 }
     }
 }
 
@@ -189,6 +270,24 @@ mod tests {
     #[test]
     fn empty_file_is_fine() {
         assert_eq!(Config::parse("").unwrap().history.days, 90);
+    }
+
+    #[test]
+    fn reads_older_settings() {
+        let sound = |value| Config::parse(&format!("[popups]\nsound = {value}")).unwrap().popups.sound;
+        assert_eq!(
+            (sound("true"), sound("false"), sound("\"ding\"")),
+            ("desktop".into(), "none".into(), "ding".into())
+        );
+        assert_eq!(Config::default().popups.sound, "none");
+    }
+
+    #[test]
+    fn mutes_for_a_while() {
+        let mut topic = Topic::new("t");
+        assert!(!topic.is_muted(100));
+        topic.muted_until = 101;
+        assert!(topic.is_muted(100) && !topic.is_muted(101));
     }
 
     #[test]

@@ -16,7 +16,8 @@ Window {
     minimumHeight: 480
     visible: true
     title: inTopic ? `${App.currentLabel} – Ntfly` : "Ntfly"
-    color: Theme.page.bg
+    // The sidebar shows behind the round corner of the sheet, in themes that have one.
+    color: Theme.side.bg
 
     onActiveChanged: App.windowActive = active
     onNarrowChanged: drawer = false
@@ -25,7 +26,6 @@ Window {
             App.setPref("width", width)
             App.setPref("height", height)
         }
-        App.finishRemoval()
         if (!App.prefs.tray) App.ask({ do: "quit" })
     }
     Component.onCompleted: App.backend.start()
@@ -38,6 +38,12 @@ Window {
             window.requestActivate()
         }
         function onViewChanged() { window.drawer = false }
+        function onConfirm(question) { confirm.ask(question) }
+        function onPickHere(title, done) {
+            files.done = done
+            files.title = title
+            files.active = true
+        }
         function onCurrentChanged() { window.drawer = false }
     }
 
@@ -49,6 +55,45 @@ Window {
     Shortcut {
         sequences: [StandardKey.Close, StandardKey.Quit]
         onActivated: window.close()
+    }
+
+    /// How the messages of the open topic look, and the bar below them.
+    Look {
+        id: topicLook
+        readonly property var wanted: App.current && !App.all ? App.topicLook(App.current.server, App.current.topic) : { theme: "", mode: "" }
+        name: wanted.theme || Theme.name
+        dark: wanted.mode === "" ? Theme.dark : wanted.mode === "dark"
+        owns: Theme.owns
+        desktopColors: Theme.desktopColors
+    }
+    readonly property bool ownLook: inTopic && (topicLook.name !== Theme.name || topicLook.dark !== Theme.dark)
+
+    Confirm { id: confirm }
+    // Only for desktops without a portal, which is the usual way to the desktop's own dialog.
+    Loader {
+        id: files
+        property var done
+        property string title
+        active: false
+        source: "PlainFileDialog.qml"
+        onLoaded: {
+            item.title = title
+            item.picked.connect((address) => { active = false; done(address) })
+            item.closed.connect(() => active = false)
+            item.open()
+        }
+    }
+
+    Rectangle {
+        readonly property bool sheet: Theme.shape.layer === true && !window.narrow
+        x: window.narrow ? 0 : 256
+        // Its other corners are out of sight.
+        width: parent.width - x + (sheet ? 9 : 0)
+        height: parent.height + (sheet ? 9 : 0)
+        radius: sheet ? 8 : 0
+        color: Theme.page.bg
+        border.width: sheet ? 1 : 0
+        border.color: Theme.colors.sheetEdge
     }
 
     RowLayout {
@@ -71,10 +116,16 @@ Window {
                 Layout.fillWidth: true
                 Layout.preferredHeight: 64
                 z: 2
-                gradient: Gradient {
-                    orientation: Gradient.Horizontal
-                    GradientStop { position: 0.3; color: Theme.head.bg }
-                    GradientStop { position: 1; color: Theme.colors.headEnd }
+                color: "transparent"
+                Rectangle {
+                    anchors.fill: parent
+                    // On a sheet, the header is part of it.
+                    visible: Theme.shape.layer !== true
+                    gradient: Gradient {
+                        orientation: Gradient.Horizontal
+                        GradientStop { position: 0.3; color: Theme.head.bg }
+                        GradientStop { position: 1; color: Theme.colors.headEnd }
+                    }
                 }
                 Rectangle {
                     anchors.bottom: parent.bottom
@@ -98,11 +149,14 @@ Window {
                     }
                     Text {
                         Layout.fillWidth: true
-                        text: App.view === "settings" ? "Settings" : App.view === "add" ? "Add topic" : App.currentLabel
+                        text: ({
+                            settings: "Settings", add: "Add topic", deleted: "Deleted notifications",
+                            options: App.optionsOf ? `Options for ${App.labelOf(App.optionsOf.server, App.optionsOf.topic)}` : ""
+                        })[App.view] ?? App.currentLabel
                         color: Theme.head.text
                         font.family: Theme.font
-                        font.pixelSize: 20
-                        font.weight: Font.DemiBold
+                        font.pixelSize: Theme.shape.title[0]
+                        font.weight: Theme.shape.title[1]
                         elide: Text.ElideRight
                         textFormat: Text.PlainText
                         Accessible.role: Accessible.Heading
@@ -130,6 +184,7 @@ Window {
                         visible: window.inTopic && App.all
                         enabled: App.servers.some((s) => s.topics.some((t) => t.unread > 0))
                         on: Theme.head
+                        plain: Theme.shape.bare === true
                         text: window.narrow ? "" : "Mark all as read"
                         path: window.narrow ? "M1.500 9.500l3.500 3.500 7-8M8.500 12l1 1 7-8" : ""
                         tip: window.narrow ? "Mark all as read" : ""
@@ -139,20 +194,37 @@ Window {
                         visible: window.inTopic && !App.all
                         enabled: App.messages.count > 0
                         on: Theme.head
+                        plain: Theme.shape.bare === true
                         path: "M3 4.500h12M7 4.500V3h4v1.500M4.500 4.500l.7 10.500h7.600l.7-10.500M7.500 7.500v4.500M10.500 7.500v4.500"
                         stroke: 1.5
                         tip: "Delete all messages"
-                        onClicked: App.remove(App.current.server, App.current.topic, null)
+                        onClicked: App.askToDeleteAll(App.current.server, App.current.topic)
                     }
                     Btn {
                         // A narrow window has no room for it, but the settings have it as well.
                         visible: window.inTopic && !App.all && !window.narrow
                         on: Theme.head
-                        text: App.currentTopic?.muted ? "Unmute" : "Mute"
-                        onClicked: App.changeTopic(App.current.server, App.currentTopic, { muted: !App.currentTopic.muted })
+                        plain: Theme.shape.bare === true
+                        text: App.currentTopic?.quiet ? "Unmute" : "Mute"
+                        onClicked: App.mute(App.current.server, App.currentTopic, App.currentTopic.quiet ? 0 : undefined)
+                    }
+                    Btn {
+                        visible: App.view === "deleted"
+                        enabled: App.deleted.count > 0
+                        on: Theme.head
+                        plain: Theme.shape.bare === true
+                        path: "M3 4.500h12M7 4.500V3h4v1.500M4.500 4.500l.7 10.500h7.600l.7-10.500M7.500 7.500v4.500M10.500 7.500v4.500"
+                        stroke: 1.5
+                        tip: "Delete all for good"
+                        onClicked: App.confirm({
+                            title: "Delete these messages for good?", yes: "Delete for good",
+                            text: `This removes all ${App.deletedCount} deleted messages. They cannot be brought back after this.`,
+                            run: () => App.purge("", "", null)
+                        })
                     }
                     Btn {
                         on: Theme.head
+                        plain: Theme.shape.bare === true
                         path: Theme.dark
                             ? "M9 6a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM9 1.800v1.400M9 14.800v1.400M1.800 9h1.400M14.800 9h1.400M3.900 3.900l1 1M13.100 13.100l1 1M3.900 14.100l1-1M13.100 4.900l1-1"
                             : "M14.500 10.500A6 6 0 0 1 7.500 3.500a6 6 0 1 0 7 7z"
@@ -187,23 +259,35 @@ Window {
                 }
             }
 
-            MessageList {
+            Rectangle {
                 visible: window.inTopic
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-            }
-            ReplyBar {
-                visible: window.inTopic && !App.all
-                Layout.fillWidth: true
-                Layout.leftMargin: window.narrow ? 12 : 24
-                Layout.rightMargin: window.narrow ? 12 : 24
-                Layout.bottomMargin: window.narrow ? 12 : 20
+                color: window.ownLook ? topicLook.page.bg : "transparent"
+                ColumnLayout {
+                    anchors.fill: parent
+                    spacing: 0
+                    MessageList {
+                        look: topicLook
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                    }
+                    ReplyBar {
+                        id: replyBar
+                        look: topicLook
+                        visible: window.inTopic && !App.all
+                        Layout.fillWidth: true
+                        Layout.leftMargin: window.narrow ? 12 : 24
+                        Layout.rightMargin: window.narrow ? 12 : 24
+                        Layout.bottomMargin: window.narrow ? 12 : 20
+                    }
+                }
             }
             // Loaded only while they are open, so that they cost nothing otherwise.
             Loader {
                 visible: active
                 active: App.ready && App.view !== "topic"
-                source: App.view === "settings" ? "SettingsPage.qml" : "AddTopicPage.qml"
+                source: ({ settings: "SettingsPage.qml", options: "TopicPage.qml", deleted: "DeletedPage.qml" })[App.view] ?? "AddTopicPage.qml"
                 Layout.fillWidth: true
                 Layout.fillHeight: true
             }
@@ -213,6 +297,13 @@ Window {
                 Layout.fillHeight: true
             }
         }
+    }
+
+    Notice {
+        z: 4
+        anchors { horizontalCenter: parent.horizontalCenter; horizontalCenterOffset: window.narrow ? 0 : 128 }
+        // Above the reply bar, where there is one.
+        y: parent.height - height - (window.inTopic && !App.all ? replyBar.height + 34 : 20)
     }
 
     // The sidebar slides over the messages in a narrow window.

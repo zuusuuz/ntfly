@@ -1,6 +1,5 @@
 import QtQuick
 import io.github.zuusuuz.ntfly
-import QtQuick.Dialogs
 
 /// A server's address, login and certificates.
 Column {
@@ -115,15 +114,8 @@ Column {
                 id: choose
                 implicitHeight: 38
                 text: "Choose"
-                onClicked: { files.key = modelData.key; files.open() }
+                onClicked: App.pickFile("Choose a certificate", "pem crt cer", (path) => form[modelData.key] = path)
             }
         }
-    }
-    FileDialog {
-        id: files
-        property string key
-        title: "Choose a certificate"
-        nameFilters: ["Certificates (*.pem *.crt *.cer)", "All files (*)"]
-        onAccepted: form[key] = decodeURIComponent(selectedFile.toString().replace(/^file:\/\//, ""))
     }
 }

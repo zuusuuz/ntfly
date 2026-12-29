@@ -21,9 +21,15 @@ name = "example-topic"
 # display_name = "Nightly backups"
 # muted = false
 # min_priority = 1             # 1 to 5; lower messages show no popup
+# sound = "chime"              # instead of the sound below
 
 [popups]
 markdown = "auto"              # "auto", "always" or "never"
+sound = "none"                 # "none", "desktop", "ding", "chime", "pop", "drop", "beep", "knock" or the path of a sound file
+sound_priority = 1             # 1 to 5; lower messages make no sound
+min_priority = 1               # 1 to 5; lower messages show no popup, whatever the topic says
+hide_text = false              # true: popups only say which topic has a new message
 
 [history]
 days = 90                      # 0 keeps everything
+deleted_days = 30              # how long deleted messages can be brought back

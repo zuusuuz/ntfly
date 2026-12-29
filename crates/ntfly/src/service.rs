@@ -1,6 +1,7 @@
 //! Talks to the background service, on a thread of its own so that the window never waits.
 
 use std::{
+    collections::HashMap,
     env,
     path::PathBuf,
     process::Stdio,
@@ -12,7 +13,7 @@ use anyhow::{Context, Result};
 use futures_util::StreamExt;
 use ntfly_core::{
     api::{APP_ID, WINDOW_NAME, WINDOW_PATH},
-    keyring,
+    keyring, portal,
 };
 use tokio::{
     process::Command,
@@ -26,6 +27,8 @@ pub enum Ask {
     /// An empty secret removes the one that is there.
     StoreLogin(i32, String, String),
     LoadLogin(i32, String),
+    /// Lets the user pick a file. The endings are of the files to offer, or none for all.
+    PickFile(i32, String, Vec<String>),
     Finish(std::sync::mpsc::Sender<()>),
 }
 
@@ -233,6 +236,15 @@ async fn run(
                         tell(News::Reply(id, secret.map_err(|e| format!("{e:#}"))));
                     });
                 }
+                Ask::PickFile(id, title, endings) => {
+                    let (bus, tell) = (bus.clone(), tell.clone());
+                    // Not among the pending ones, which the window waits for when it closes.
+                    tokio::spawn(async move {
+                        let picked = pick_file(&bus, &title, &endings).await;
+                        let picked = picked.map(|address| serde_json::json!(address).to_string());
+                        tell(News::Reply(id, picked.map_err(|e| format!("{e:#}"))));
+                    });
+                }
                 Ask::Finish(done) => {
                     while pending.join_next().await.is_some() {}
                     let _ = done.send(());
@@ -241,6 +253,24 @@ async fn run(
             else => return Ok(()),
         }
     }
+}
+
+/// Opens the desktop's own file dialog. Returns the address of the file, or an empty text.
+async fn pick_file(bus: &Connection, title: &str, endings: &[String]) -> Result<String> {
+    let request = portal::Request::new(bus).await?;
+    let mut options: HashMap<&str, Variant<'_>> =
+        HashMap::from([("handle_token", request.token.as_str().into()), ("modal", true.into())]);
+    if !endings.is_empty() {
+        let patterns = |list: Vec<String>| list.into_iter().map(|pattern| (0u32, pattern)).collect::<Vec<_>>();
+        let known = endings.iter().flat_map(|e| [format!("*.{e}"), format!("*.{}", e.to_uppercase())]).collect();
+        let filters = vec![("Matching files", patterns(known)), ("All files", patterns(vec!["*".into()]))];
+        options.insert("filters", filters.into());
+    }
+    let place = Some("org.freedesktop.portal.FileChooser");
+    bus.call_method(Some(portal::NAME), portal::PATH, place, "OpenFile", &("", title, options)).await?;
+    let Some(mut results) = request.answer().await? else { return Ok(String::new()) };
+    let files = results.remove("uris").context("the desktop named no file")?;
+    Ok(Vec::<String>::try_from(files)?.into_iter().next().unwrap_or_default())
 }
 
 /// Starts the background service, which stays when the window closes.

@@ -1,11 +1,11 @@
 import QtQuick
-import QtQuick.Dialogs
 import QtQuick.Templates as T
 import io.github.zuusuuz.ntfly
 
 /// Everything needed to send a message, in one place.
 Item {
     id: bar
+    property Look look: Theme
 
     // What was not sent yet stays with its topic.
     property var drafts: ({})
@@ -70,6 +70,13 @@ Item {
         area.forceActiveFocus()
     }
 
+    function pickFile() {
+        App.pickFile("Attach a file", "", (path) => {
+            file = path
+            area.forceActiveFocus()
+        })
+    }
+
     function send() {
         if (!canSend) return
         const at = App.current, delay = whenField.text.trim()
@@ -95,7 +102,7 @@ Item {
     }
 
     function highlight() {
-        App.backend.highlight(area.textDocument, Theme.card.muted, Theme.colors.link, Theme.card.line)
+        App.backend.highlight(area.textDocument, look.card.muted, look.colors.link, look.card.line)
     }
     Connections {
         target: Theme
@@ -103,13 +110,30 @@ Item {
     }
 
     Card {
+        look: bar.look
         id: box
         readonly property int most: 820
         x: Math.max(0, (parent.width - width) / 2)
         width: Math.min(most, parent.width)
         height: column.height
-        radius: Theme.shape.rb
-        line: area.activeFocus ? Theme.accent : Theme.card.line
+        radius: look.shape.rb
+        readonly property bool under: look.shape.under === true
+        line: area.activeFocus && !under ? look.accent : look.card.line
+        // The line that Windows draws below a field, inside its round corners.
+        Item {
+            visible: box.under
+            anchors.bottom: parent.bottom
+            width: parent.width
+            height: area.activeFocus ? 2 : 1
+            clip: true
+            Rectangle {
+                anchors.bottom: parent.bottom
+                width: parent.width
+                height: 2 * box.radius
+                radius: box.radius
+                color: area.activeFocus ? bar.look.accent : bar.look.card.under
+            }
+        }
 
         Column {
             id: column
@@ -122,7 +146,7 @@ Item {
                 contentHeight: area.implicitHeight
                 clip: true
                 boundsBehavior: Flickable.StopAtBounds
-                T.ScrollBar.vertical: ScrollBar { on: Theme.card }
+                T.ScrollBar.vertical: ScrollBar { look: bar.look; on: look.card }
 
                 function follow(cursor) {
                     if (cursor.y < contentY) contentY = Math.max(0, cursor.y - 14)
@@ -139,14 +163,14 @@ Item {
                     rightPadding: 16
                     topPadding: 14
                     bottomPadding: 6
-                    color: Theme.card.text
-                    selectionColor: Theme.accent
-                    selectedTextColor: Theme.colors.onAccent
+                    color: look.card.text
+                    selectionColor: look.accent
+                    selectedTextColor: look.colors.onAccent
                     selectByMouse: true
                     wrapMode: TextEdit.Wrap
                     textFormat: TextEdit.PlainText
-                    font.family: Theme.font
-                    font.pixelSize: Theme.textSize
+                    font.family: look.font
+                    font.pixelSize: look.textSize
                     Accessible.name: "Message"
                     onCursorRectangleChanged: scroll.follow(cursorRectangle)
                     Component.onCompleted: bar.highlight()
@@ -154,7 +178,9 @@ Item {
                     Keys.onPressed: (event) => {
                         const ctrl = event.modifiers & Qt.ControlModifier
                         if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
-                            if (event.modifiers & Qt.ShiftModifier) return
+                            // The other way round for those who like Enter to start a line.
+                            const plain = !ctrl && !(event.modifiers & Qt.ShiftModifier)
+                            if (App.prefs.enter === "send" ? !plain && !ctrl : !ctrl) return
                             bar.send()
                         } else if (ctrl && event.key === Qt.Key_B) bar.wrap("**", "**", "bold")
                         else if (ctrl && event.key === Qt.Key_I) bar.wrap("*", "*", "italic")
@@ -168,7 +194,7 @@ Item {
                         y: 14
                         visible: area.length === 0 && area.preeditText === ""
                         text: `Message ${App.currentLabel}`
-                        color: Theme.card.muted
+                        color: look.card.muted
                         font: area.font
                         textFormat: Text.PlainText
                     }
@@ -182,9 +208,9 @@ Item {
                 topPadding: 4
                 bottomPadding: 4
                 text: bar.note
-                color: bar.failed ? Theme.colors.hot : Theme.card.muted
-                font.family: Theme.font
-                font.pixelSize: Theme.smallSize
+                color: bar.failed ? look.colors.hot : look.card.muted
+                font.family: look.font
+                font.pixelSize: look.smallSize
                 wrapMode: Text.Wrap
                 textFormat: Text.PlainText
             }
@@ -200,6 +226,7 @@ Item {
                 spacing: 6
 
                 Pill {
+                    look: bar.look
                     id: titlePill
                     what: "title"
                     used: titleFlyout.opened || titleField.text.trim() !== ""
@@ -208,6 +235,7 @@ Item {
                     onRemoved: { titleField.clear(); titleFlyout.close() }
                 }
                 Pill {
+                    look: bar.look
                     id: tagsPill
                     readonly property var first: bar.tags.slice(0, 5)
                     readonly property string names: first.filter((t) => picker.iconOf(t) === "").join(", ")
@@ -221,15 +249,17 @@ Item {
                     onRemoved: { bar.tags = []; picker.close() }
                 }
                 Pill {
+                    look: bar.look
                     id: priorityPill
                     what: "priority"
                     used: priorityFlyout.opened || bar.priority !== 3
                     text: `Priority: ${bar.names[bar.priority - 1]}`
-                    ink: bar.priority > 3 ? Theme.colors.hot : Theme.card.text
+                    ink: bar.priority > 3 ? look.colors.hot : look.card.text
                     onClicked: priorityFlyout.toggle()
                     onRemoved: { bar.priority = 3; priorityFlyout.close() }
                 }
                 Pill {
+                    look: bar.look
                     id: whenPill
                     what: "schedule"
                     used: whenFlyout.opened || whenField.text.trim() !== ""
@@ -238,6 +268,7 @@ Item {
                     onRemoved: { whenField.clear(); whenFlyout.close() }
                 }
                 Pill {
+                    look: bar.look
                     id: gifPill
                     what: "GIF"
                     used: gifs.opened || bar.gif !== null
@@ -246,11 +277,12 @@ Item {
                     onRemoved: { bar.gif = null; gifs.close() }
                 }
                 Pill {
+                    look: bar.look
                     id: filePill
                     what: "file"
                     used: bar.file !== ""
                     text: `File: ${bar.file.split("/").pop()}`
-                    onClicked: fileDialog.open()
+                    onClicked: bar.pickFile()
                     onRemoved: { bar.file = ""; area.forceActiveFocus() }
                 }
             }
@@ -278,12 +310,13 @@ Item {
                                 { tip: "List", stroke: 1.8, path: "M7 4.500h8M7 9h8M7 13.500h8M3 4.500h.01M3 9h.01M3 13.500h.01", run: () => bar.list() }
                             ]
                             Btn {
+                                look: bar.look
                                 required property var modelData
                                 plain: true
                                 path: modelData.path
                                 stroke: modelData.stroke
                                 tip: modelData.tip
-                                ink: Theme.card.muted
+                                ink: look.card.muted
                                 onClicked: modelData.run()
                             }
                         }
@@ -291,12 +324,12 @@ Item {
                             // Only between two groups on the same line.
                             opacity: options.y === 0 ? 1 : 0
                             width: 13
-                            height: Theme.control
+                            height: look.control
                             Rectangle {
                                 anchors.centerIn: parent
                                 width: 1
                                 height: 22
-                                color: Theme.card.line
+                                color: look.card.line
                             }
                         }
                     }
@@ -313,6 +346,7 @@ Item {
 
                         // These never change, so that everything stays where it is.
                         Btn {
+                            look: bar.look
                             id: titleButton
                             text: "Title"
                             pad: options.pad
@@ -320,6 +354,7 @@ Item {
                             onClicked: titleFlyout.toggle()
                         }
                         Btn {
+                            look: bar.look
                             id: tagsButton
                             text: "Tags"
                             pad: options.pad
@@ -327,6 +362,7 @@ Item {
                             onClicked: picker.toggle()
                         }
                         Btn {
+                            look: bar.look
                             id: priorityButton
                             text: "Priority"
                             pad: options.pad
@@ -334,6 +370,7 @@ Item {
                             onClicked: priorityFlyout.toggle()
                         }
                         Btn {
+                            look: bar.look
                             id: whenButton
                             text: "Schedule"
                             pad: options.pad
@@ -341,6 +378,7 @@ Item {
                             onClicked: whenFlyout.toggle()
                         }
                         Btn {
+                            look: bar.look
                             id: gifButton
                             text: "GIF"
                             pad: options.pad
@@ -348,23 +386,25 @@ Item {
                             onClicked: gifs.toggle()
                         }
                         Btn {
+                            look: bar.look
                             id: fileButton
                             text: "File"
                             pad: options.pad
-                            onClicked: fileDialog.open()
+                            onClicked: bar.pickFile()
                         }
                     }
                 }
 
                 Btn {
+                    look: bar.look
                     id: sendButton
                     anchors { right: parent.right; rightMargin: 10; bottom: parent.bottom; bottomMargin: 10 }
                     primary: bar.canSend
                     enabled: bar.canSend
                     text: "Send"
                     pad: 18
-                    font.weight: Font.DemiBold
-                    font.capitalization: Theme.shape.caps ? Font.AllUppercase : Font.MixedCase
+                    weight: Font.DemiBold
+                    font.capitalization: look.shape.caps ? Font.AllUppercase : Font.MixedCase
                     onClicked: bar.send()
                 }
             }
@@ -373,6 +413,7 @@ Item {
     }
 
     Flyout {
+        look: bar.look
         id: titleFlyout
         button: titleButton
         pill: titlePill
@@ -381,6 +422,7 @@ Item {
         onOpenedChanged: if (opened) Qt.callLater(titleField.forceActiveFocus)
         onClosed: area.forceActiveFocus()
         Field {
+            look: bar.look
             id: titleField
             width: parent.width
             placeholderText: "Title"
@@ -388,6 +430,7 @@ Item {
         }
     }
     TagPicker {
+        look: bar.look
         id: picker
         button: tagsButton
         pill: tagsPill
@@ -398,6 +441,7 @@ Item {
         onClosed: area.forceActiveFocus()
     }
     Flyout {
+        look: bar.look
         id: priorityFlyout
         button: priorityButton
         pill: priorityPill
@@ -405,6 +449,7 @@ Item {
         width: Math.min(380, box.width)
         onClosed: area.forceActiveFocus()
         Segments {
+            look: bar.look
             width: parent.width
             choices: bar.names.map((name, i) => ({ value: i + 1, name: name }))
             value: bar.priority
@@ -412,6 +457,7 @@ Item {
         }
     }
     Flyout {
+        look: bar.look
         id: whenFlyout
         button: whenButton
         pill: whenPill
@@ -420,6 +466,7 @@ Item {
         onOpenedChanged: if (opened) Qt.callLater(whenField.forceActiveFocus)
         onClosed: area.forceActiveFocus()
         Field {
+            look: bar.look
             id: whenField
             width: parent.width
             label: "Send"
@@ -432,11 +479,12 @@ Item {
             Repeater {
                 model: [{ name: "In 30 minutes", when: "30m" }, { name: "In 2 hours", when: "2h" }, { name: "Tomorrow 9am", when: "tomorrow, 9am" }]
                 Btn {
+                    look: bar.look
                     required property var modelData
                     implicitHeight: 30
                     pad: 10
                     text: modelData.name
-                    font.pixelSize: Theme.smallSize
+                    font.pixelSize: look.smallSize
                     onClicked: { whenField.text = modelData.when; whenFlyout.close() }
                 }
             }
@@ -444,6 +492,7 @@ Item {
     }
 
     GifPicker {
+        look: bar.look
         id: gifs
         button: gifButton
         pill: gifPill
@@ -453,11 +502,6 @@ Item {
         onClosed: area.forceActiveFocus()
     }
 
-    FileDialog {
-        id: fileDialog
-        title: "Attach a file"
-        onAccepted: { bar.file = decodeURIComponent(selectedFile.toString().replace(/^file:\/\//, "")); area.forceActiveFocus() }
-    }
     DropArea {
         width: parent.width
         height: parent.height

@@ -5,18 +5,19 @@ import QtQuick.Templates as T
 /// A row of choices, of which one is picked.
 Rectangle {
     id: segments
+    property Look look: Theme
 
     /// [{ value, name }, ...]
     property var choices: []
     property var value
-    property var on: Theme.card
+    property var on: look.card
     /// Same width for all, instead of as wide as their names.
     property bool even: true
     signal picked(var value)
 
-    implicitHeight: Theme.control
+    implicitHeight: look.control
     implicitWidth: row.implicitWidth
-    radius: Theme.r
+    radius: look.r
     color: on.field
     border.color: on.line
     Accessible.role: Accessible.Grouping
@@ -41,17 +42,17 @@ Rectangle {
                 Accessible.checked: isPicked
                 onClicked: segments.picked(modelData.value)
                 background: Rectangle {
-                    radius: Math.max(0, Theme.r - 1)
+                    radius: Math.max(0, look.r - 1)
                     color: choice.isPicked || choice.hovered ? segments.on.soft : "transparent"
                     border.width: choice.visualFocus ? 2 : 0
-                    border.color: Theme.accent
+                    border.color: look.accent
                 }
                 contentItem: Text {
                     id: name
                     text: choice.modelData.name
                     color: segments.on.text
-                    font.family: Theme.font
-                    font.pixelSize: Theme.textSize
+                    font.family: look.font
+                    font.pixelSize: look.textSize
                     font.weight: choice.isPicked ? Font.DemiBold : Font.Normal
                     horizontalAlignment: Text.AlignHCenter
                     verticalAlignment: Text.AlignVCenter
