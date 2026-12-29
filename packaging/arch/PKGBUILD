@@ -1,6 +1,10 @@
 # Builds from this checkout: cd packaging/arch && makepkg -si
 pkgname=ntfly
+# Every commit has its own version. Otherwise makepkg takes the package of the last build
+# after a git pull. A pkgver() function would edit this file, and the next pull would trip over that.
 pkgver=0.1.0
+_commit=$(git -C "$startdir" log -1 --format=%h --abbrev=7 2>/dev/null) &&
+    pkgver+=".r$(git -C "$startdir" rev-list --count HEAD).g$_commit"
 pkgrel=1
 pkgdesc='Read and send ntfy notifications'
 arch=(x86_64 aarch64)

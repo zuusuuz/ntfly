@@ -57,7 +57,7 @@ If ntfy is behind a proxy, turn on the proxy's WebSocket support (in Nginx Proxy
 | For | From this folder | Tried |
 | --- | --- | --- |
 | Debian, Ubuntu | `cargo install cargo-deb`, then `cargo deb -p ntfly`. The file is in `target/debian`. | Ubuntu 24.04 |
-| Arch | `cd packaging/arch && makepkg -si` | Arch, Qt 6.12 |
+| Arch | `cd packaging/arch && makepkg -si`. The same after a `git pull` updates it. | Arch, Qt 6.12 |
 | Fedora, openSUSE | `cargo install cargo-generate-rpm`, then `cargo build --release` and `cargo generate-rpm -p crates/ntfly`. The file is in `target/generate-rpm`. | not yet |
 | Flatpak | The commands are at the top of `packaging/flatpak/io.github.zuusuuz.Ntfly.yml`. | not yet |
 
