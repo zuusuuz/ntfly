@@ -7,7 +7,8 @@ T.Menu {
     id: menu
     property Look look: Theme
 
-    /// [{ name, path, run, bad }, ...]. `null` is a line between groups. `bad` is for what cannot be undone.
+    /// [{ name, path, run, bad, off }, ...]. `null` is a line between groups. `bad` is for what cannot be
+    /// undone, and `off` for what cannot be done now.
     property var entries: []
 
     implicitWidth: 236
@@ -39,7 +40,8 @@ T.Menu {
             readonly property bool gap: modelData === null
             width: menu.availableWidth
             height: gap ? 9 : 34
-            enabled: !gap
+            enabled: !gap && modelData.off !== true
+            opacity: modelData?.off === true ? 0.45 : 1
             hoverEnabled: true
             text: modelData?.name ?? ""
             Accessible.ignored: gap

@@ -48,6 +48,7 @@ Item {
             })
     }
 
+    property bool menuOpen: false
     /// The menu is only made when it is asked for. With `file`, it also has what can be done with that.
     function showMenu(on, x, y, file) {
         const m = message, files = file ? holder.item.entries() : [], selected = body.selectedText
@@ -60,12 +61,18 @@ Item {
             ...(m.snoozed ? [{ name: "Cancel the snooze", path: "M9 2.500a6.500 6.500 0 1 0 0 13 6.500 6.500 0 0 0 0-13zM9 5.500V9l2.500 1.500", run: () => App.snooze(m, null) }] : [
                 { name: "Snooze for 1 hour", path: "M9 2.500a6.500 6.500 0 1 0 0 13 6.500 6.500 0 0 0 0-13zM9 5.500V9l2.500 1.500", run: () => App.snooze(m, Math.round(Date.now() / 1000) + 3600) },
                 { name: "Snooze until the morning", path: "M9 2.500a6.500 6.500 0 1 0 0 13 6.500 6.500 0 0 0 0-13zM9 5.500V9l2.500 1.500", run: () => App.snooze(m, App.nextMorning()) },
-                { name: "Snooze for…", path: "M9 2.500a6.500 6.500 0 1 0 0 13 6.500 6.500 0 0 0 0-13zM9 5.500V9l2.500 1.500", run: () => App.askHowLong("Show the popup again in", "Snooze", "It comes back", (seconds) => App.snooze(m, Math.round(Date.now() / 1000) + seconds)) }]),
+                { name: "Snooze for…", path: "M9 2.500a6.500 6.500 0 1 0 0 13 6.500 6.500 0 0 0 0-13zM9 5.500V9l2.500 1.500", run: () => {
+                    menu.asks = true
+                    App.askHowLong("Show the popup again in", "Snooze", "It comes back", (seconds) => App.snooze(m, Math.round(Date.now() / 1000) + seconds))
+                } }]),
             null,
             { name: "Delete", bad: true, path: "M3 4.500h12M7 4.500V3h4v1.500M4.500 4.500l.7 10.500h7.600l.7-10.500", run: () => App.remove(m.server, m.topic, m.sequence) }
         ]
         const entries = [...files, ...(files.length > 0 && own.length > 0 ? [null] : []), ...own]
-        if (entries.length > 0) menuOf.createObject(item, { entries: entries }).popup(on, x, y)
+        if (entries.length === 0) return
+        menuOpen = true
+        const menu = menuOf.createObject(item, { entries: entries })
+        menu.popup(on, x, y)
     }
     function wholeText() {
         return [message.title, body.getText(0, body.length)].filter((t) => t !== "").join("\n").replace(/[\u2028\u2029]/g, "\n").trim()
@@ -74,8 +81,15 @@ Item {
         id: menuOf
         Menu {
             look: item.look
+            /// An entry opened a dialog, which needs the focus.
+            property bool asks: false
             // Its entries still have to do their work.
-            onClosed: destroy(500)
+            onClosed: {
+                // Back to the marked text, which is unmarked once the user goes elsewhere.
+                if (body.selectedText !== "" && !asks) body.forceActiveFocus()
+                item.menuOpen = false
+                destroy(500)
+            }
         }
     }
     TapHandler {
@@ -254,7 +268,9 @@ Item {
                 font.pixelSize: look.textSize
                 wrapMode: TextEdit.Wrap
                 onLinkActivated: (link) => App.openLink(link)
-                onActiveFocusChanged: if (!activeFocus) deselect()
+                // The menu takes the focus, but what it is about to copy stays marked.
+                persistentSelection: true
+                onActiveFocusChanged: if (!activeFocus && !item.menuOpen) deselect()
                 HoverHandler {
                     enabled: body.hoveredLink !== ""
                     cursorShape: Qt.PointingHandCursor

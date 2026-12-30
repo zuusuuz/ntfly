@@ -12,6 +12,7 @@ fn main() {
         "ColorPicker",
         "Confirm",
         "DeletedPage",
+        "EditMenu",
         "Field",
         "Icon",
         "IconPicker",

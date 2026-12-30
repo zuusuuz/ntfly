@@ -77,7 +77,7 @@ Column {
             readonly property var times: [0, 1, 2, 5, 10, 15, 30, 60]
             name: "Delete messages with login codes"
             help: App.codes.delete_after === 0 ? "Messages with login codes are kept like all others."
-                : `New messages with a login code move to “Deleted notifications” ${App.spanText(App.codes.delete_after)} after they arrive. Pinned messages stay.`
+                : `New messages with a login code are permanently deleted ${App.spanText(App.codes.delete_after)} after they arrive, except pinned ones.`
             Select {
                 choices: (codes.times.includes(App.codes.delete_after) ? codes.times : [...codes.times, App.codes.delete_after])
                     .map((minutes) => ({ value: minutes, name: minutes === 0 ? "Never" : `After ${App.spanText(minutes)}` }))

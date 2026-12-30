@@ -86,7 +86,7 @@ Build a deb or rpm on the distribution you want to use it on, or an older one: i
 - Giphy is only contacted after you add a key and press the GIF button, or to show a GIF from there.
 - Images load by themselves only from the ntfy server. For others there is a button, because loading them tells their server that you read the message. You can change that in the settings. Videos and sounds load only once you press play. What a file is, is told from its content: PNG, JPEG, GIF and WebP images and common video and sound files are accepted, and anything else opens in the browser.
 
-- Login codes are looked for on your computer only. Messages that are deleted for having one move to the deleted ones, and are removed for good when those are.
+- Login codes are looked for on your computer only. Messages that are deleted for having one are deleted permanently from this computer. The ntfy server keeps its copy until that expires, usually 12 hours.
 
 ## Layout
 

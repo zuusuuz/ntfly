@@ -28,7 +28,12 @@ Window {
         }
         if (!App.prefs.tray) App.ask({ do: "quit" })
     }
-    Component.onCompleted: App.backend.start()
+    Component.onCompleted: {
+        // These end the bindings above. Otherwise every change of a preference would set the size again.
+        width = width
+        height = height
+        App.backend.start()
+    }
 
     Connections {
         target: App
@@ -320,6 +325,7 @@ Window {
                         look: topicLook
                         visible: window.inTopic && !App.all
                         Layout.fillWidth: true
+                        Layout.topMargin: 10
                         Layout.leftMargin: window.narrow ? 12 : 24
                         Layout.rightMargin: window.narrow ? 12 : 24
                         Layout.bottomMargin: window.narrow ? 12 : 20

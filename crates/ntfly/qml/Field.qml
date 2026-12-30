@@ -50,6 +50,8 @@ T.TextField {
             font: field.font
         }
     }
+    Keys.onMenuPressed: menu.showMenu(cursorRectangle.x, height)
+    EditMenu { id: menu; field: field; look: field.look }
     Text {
         x: field.leftPadding
         width: field.width - field.leftPadding - field.rightPadding

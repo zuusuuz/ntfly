@@ -181,12 +181,10 @@ QtObject {
     function refresh() {
         ask({ do: "state" }, (ok, state) => {
             if (!ok) return
-            servers = state.servers
-            popups = state.popups
-            history = state.history
-            quiet = state.quiet
-            codes = state.codes
-            rules = state.rules
+            // Only what is different, so that nothing on screen is made anew without a reason.
+            for (const part of ["servers", "popups", "history", "quiet", "codes", "rules"]) {
+                if (JSON.stringify(app[part]) !== JSON.stringify(state[part])) app[part] = state[part]
+            }
             sendsFromFiles = state.send_from_files
             deletedCount = state.deleted
             startsAtLogin = state.starts_at_login
@@ -241,14 +239,22 @@ QtObject {
         setPref("last", current)
         loaded = false
         limit = 60
-        messages.clear()
-        pinned.clear()
+        // The messages stay until those of the new topic are there, which is a matter of milliseconds.
+        // With an empty list in between, the window would flicker.
+        leaving.restart()
         // Each of these loads the messages by itself.
         const plain = search === "" && when === null
         search = ""
         when = null
         if (plain) loadMessages()
         tellViewing()
+    }
+    readonly property Timer leaving: Timer {
+        interval: 250
+        onTriggered: if (!app.loaded) {
+            app.messages.clear()
+            app.pinned.clear()
+        }
     }
     /// The service shows no popups for the topic on screen, and marks it as read.
     function tellViewing() {
@@ -266,17 +272,26 @@ QtObject {
             range.to = new Date(end.getFullYear(), end.getMonth(), end.getDate() + 1).getTime() / 1000
         }
         if (span && (span.start >= 0 || span.end >= 0)) range.clock = [Math.max(0, span.start), span.end >= 0 ? span.end : 1439]
-        ask(Object.assign({ do: "messages", server: at.server, topic: at.topic, search: text, limit: limit }, range), (ok, list) => {
+        // Both are shown at once, so that the messages do not move down for the pinned ones.
+        let list = null, pins = at.topic === "" ? [] : null
+        const show = () => {
             // The user may have gone elsewhere in the meantime.
-            if (!ok || at !== current || text !== search || span !== when) return
+            if (list === null || pins === null || at !== current || text !== search || span !== when) return
             const first = !loaded
             loaded = true
             mayHaveOlder = list.length === limit
+            showMessages(pins, pinned)
             showMessages(list, messages)
             if (first) jumpToNewest()
+        }
+        ask(Object.assign({ do: "messages", server: at.server, topic: at.topic, search: text, limit: limit }, range), (ok, answer) => {
+            if (!ok) return
+            list = answer
+            show()
         })
-        if (at.topic !== "") ask({ do: "messages", server: at.server, topic: at.topic, pinned: true, limit: 50 }, (ok, list) => {
-            if (ok && at === current) showMessages(list, pinned)
+        if (pins === null) ask({ do: "messages", server: at.server, topic: at.topic, pinned: true, limit: 50 }, (ok, answer) => {
+            pins = ok ? answer : []
+            show()
         })
     }
     function loadDeleted() {

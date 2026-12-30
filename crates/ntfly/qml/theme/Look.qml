@@ -14,9 +14,13 @@ QtObject {
 
     readonly property string mode: dark ? "dark" : "light"
     readonly property string slot: `${name}-${mode}`
-    readonly property var own: owns[slot] ?? ({})
+    // As texts, because those only count as changed when they are different. Other settings
+    // would otherwise make the whole window work out its colours again.
+    readonly property string ownText: JSON.stringify(owns[slot] ?? {})
+    readonly property string givenText: JSON.stringify(Themes.fromDesktop(name, mode, desktopColors))
+    readonly property var own: JSON.parse(ownText)
     /// What the desktop makes of this theme's colours. Empty if it has nothing to say about them.
-    readonly property var given: Themes.fromDesktop(name, mode, desktopColors)
+    readonly property var given: JSON.parse(givenText)
 
     readonly property var shape: Themes.THEMES[name]
     readonly property var colors: Themes.resolve(name, mode, given, own)

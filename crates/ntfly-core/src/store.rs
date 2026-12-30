@@ -189,13 +189,14 @@ impl Store {
         Ok(self.db.query_row("SELECT min(time) FROM plan", [], |r| r.get(0))?)
     }
 
-    /// The plans whose time has come. They are done with after this. Messages that are gone are left out.
+    /// The plans whose time has come. They are done with after this. Deleted messages do not come
+    /// back, but those that should vanish still do.
     pub fn take_plans(&mut self, now: i64) -> Result<Vec<(Place, Plan)>> {
         let tx = self.db.transaction()?;
         let due = {
             let mut query = tx.prepare(
                 "SELECT p.server, p.topic, p.sequence, p.what FROM plan p JOIN message m USING (server, topic, sequence)
-                 WHERE p.time <= ? AND m.deleted IS NULL ORDER BY p.time",
+                 WHERE p.time <= ? AND (m.deleted IS NULL OR p.what = 'delete') ORDER BY p.time",
             )?;
             let rows = query.query_map([now], |r| Ok(((r.get(0)?, r.get(1)?, r.get(2)?), r.get::<_, String>(3)?)))?;
             rows.map(|row| row.map(|(at, what)| (at, if what == "delete" { Plan::Delete } else { Plan::Remind })))
