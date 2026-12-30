@@ -38,7 +38,7 @@ Item {
         // Few messages start at the top. More of them fill the area and stay at the newest.
         y: span.height
         width: parent.width
-        height: Math.min(parent.height - y - (area.down ? 12 : 0), Math.max(112, wanted))
+        height: Math.min(parent.height - y, Math.max(112, wanted))
         // Set a moment later, because the height decides in turn which messages are made.
         property real wanted: 0
         function fit() { wanted = contentHeight }
@@ -51,7 +51,8 @@ Item {
         boundsBehavior: Flickable.StopAtBounds
         model: App.messages
         spacing: look.shape.gap
-        header: Item { height: area.down ? 24 : 20 }
+        // The reply bar keeps a distance of its own.
+        header: Item { height: area.down ? 24 : App.all ? 20 : 10 }
         footer: Item { height: area.down ? 20 : 24 }
         section.property: "day"
         cacheBuffer: 400

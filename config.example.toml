@@ -38,7 +38,7 @@ snooze = true                  # a button that brings the popup back later
 
 [codes]
 copy = true                    # a button on popups that copies a login code
-delete_after = 0               # minutes after which messages with a login code are deleted; 0 keeps them
+delete_after = 0               # minutes after which messages with a login code are deleted for good; 0 keeps them
 
 [history]
 days = 90                      # 0 keeps everything

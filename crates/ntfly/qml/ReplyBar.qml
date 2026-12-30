@@ -233,6 +233,8 @@ Item {
                     onCursorRectangleChanged: scroll.follow(cursorRectangle)
                     Component.onCompleted: bar.highlight()
 
+                    Keys.onMenuPressed: areaMenu.showMenu(cursorRectangle.x, cursorRectangle.y + cursorRectangle.height)
+                    EditMenu { id: areaMenu; field: area; look: bar.look }
                     Keys.onPressed: (event) => {
                         const ctrl = event.modifiers & Qt.ControlModifier
                         if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {

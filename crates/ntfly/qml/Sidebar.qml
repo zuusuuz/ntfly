@@ -113,10 +113,12 @@ Rectangle {
             }
 
             Repeater {
-                model: App.servers
+                // By number, so that news changes what is here instead of making all of it anew.
+                model: App.servers.length
                 Column {
                     id: group
-                    required property var modelData
+                    required property int index
+                    readonly property var modelData: App.servers[index] ?? ({ server: { url: "" }, topics: [], problem: null })
                     readonly property var server: modelData.server
                     width: list.width
                     spacing: 2
@@ -158,16 +160,17 @@ Rectangle {
                     }
 
                     Repeater {
-                        model: group.modelData.topics
+                        model: group.modelData.topics.length
                         Entry {
                             id: topic
-                            required property var modelData
+                            required property int index
+                            readonly property var modelData: group.modelData.topics[index] ?? ({ name: "", unread: 0, quiet: false })
                             readonly property bool icons: Theme.shape.icons !== undefined
                             text: App.label(modelData)
                             open: App.view === "topic" && App.current?.server === group.server.url
                                 && App.current?.topic === modelData.name
                             onClicked: App.open(group.server.url, modelData.name)
-                            readonly property bool showsMenu: menu.visible && menu.topic === modelData
+                            readonly property bool showsMenu: menu.visible && menu.server === group.server.url && menu.topic.name === modelData.name
                             MouseArea {
                                 anchors.fill: parent
                                 acceptedButtons: Qt.RightButton

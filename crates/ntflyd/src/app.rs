@@ -717,6 +717,9 @@ impl App {
                     let pinned = self.store.borrow().is_pinned(&server, &topic, &sequence)?;
                     if !pinned {
                         self.store.borrow().delete(&server, &topic, Some(&sequence), deletion)?;
+                        // Codes do not belong among the deleted messages, where they would stay for weeks.
+                        let files = self.store.borrow().purge(&server, &topic, Some(&sequence))?;
+                        self.files.forget(&files);
                         self.popups.close(&server, &topic, &sequence).await;
                     }
                 }
