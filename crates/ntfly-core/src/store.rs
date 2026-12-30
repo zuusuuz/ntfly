@@ -137,6 +137,12 @@ impl Store {
         Ok(Self { db })
     }
 
+    /// Frees the memory that is only there to make the next questions faster.
+    pub fn rest(&self) -> Result<()> {
+        self.db.flush_prepared_statement_cache();
+        Ok(self.db.release_memory()?)
+    }
+
     /// The time of day on the user's clock, in minutes since midnight.
     pub fn minute_of_day(&self, time: i64) -> Result<u16> {
         let query = "SELECT strftime('%H', ?1, 'unixepoch', 'localtime') * 60

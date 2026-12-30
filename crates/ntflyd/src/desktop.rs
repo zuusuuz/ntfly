@@ -1,6 +1,12 @@
 //! What Ntfly leaves with the desktop: its icon and the entry that starts it at login.
 
-use std::{collections::HashMap, env, fs, os::unix::fs::PermissionsExt, path::PathBuf, process::Stdio};
+use std::{
+    collections::HashMap,
+    env, fs,
+    os::unix::fs::{DirBuilderExt, PermissionsExt},
+    path::PathBuf,
+    process::Stdio,
+};
 
 use anyhow::{Context, Result, bail};
 use futures_util::StreamExt;
@@ -11,7 +17,47 @@ use tokio::{
 };
 use zbus::{Connection, Variant};
 
-use crate::base_dir;
+/// What has to come before everything else.
+pub fn prepare() {
+    #[cfg(target_env = "gnu")]
+    // SAFETY: there is no other thread yet. Threads that help out for a moment then share one heap
+    // instead of leaving an own one behind each.
+    unsafe {
+        libc::mallopt(libc::M_ARENA_MAX, 1);
+    }
+}
+
+/// Hands memory back that is not in use while nothing happens.
+pub fn give_back() {
+    #[cfg(target_env = "gnu")]
+    // SAFETY: it only looks at memory that was freed.
+    unsafe {
+        libc::malloc_trim(0);
+    }
+}
+
+pub fn config_path() -> Result<PathBuf> {
+    Ok(base_dir("XDG_CONFIG_HOME", ".config")?.join("ntfly/config.toml"))
+}
+
+/// The folder for the history, readable only by its owner.
+pub fn data_dir() -> Result<PathBuf> {
+    let dir = base_dir("XDG_DATA_HOME", ".local/share")?.join("ntfly");
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&dir)
+        .and_then(|()| fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)))
+        .with_context(|| format!("cannot create {}", dir.display()))?;
+    Ok(dir)
+}
+
+fn base_dir(variable: &str, fallback: &str) -> Result<PathBuf> {
+    if let Some(dir) = env::var_os(variable).map(PathBuf::from).filter(|d| d.is_absolute()) {
+        return Ok(dir);
+    }
+    Ok(PathBuf::from(env::var_os("HOME").context("HOME is not set")?).join(fallback))
+}
 
 /// The name of an icon of ours if it is installed, or one that every desktop has.
 pub fn icon(ours: &'static str, otherwise: &'static str) -> &'static str {

@@ -4,6 +4,8 @@
 //! Needs a D-Bus session of its own and the ntfy server program:
 //! NTFY_BIN=/path/to/ntfy dbus-run-session -- cargo test -p ntflyd -- --ignored
 
+#![cfg(unix)]
+
 use std::{
     collections::HashMap,
     fs,

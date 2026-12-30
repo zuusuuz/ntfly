@@ -4,7 +4,6 @@ use std::{
     f32::consts::TAU,
     fs,
     path::{Path, PathBuf},
-    process::Stdio,
 };
 
 use anyhow::{Context, Result, bail};
@@ -47,7 +46,7 @@ pub fn file(sound: &str, dir: &Path) -> Result<Option<PathBuf>> {
     if sound == "desktop" {
         return Ok(None);
     }
-    if sound.starts_with('/') {
+    if Path::new(sound).is_absolute() {
         return Ok(Some(sound.into()));
     }
     let Some((name, tones)) = OURS.iter().find(|(name, _)| *name == sound) else {
@@ -61,7 +60,17 @@ pub fn file(sound: &str, dir: &Path) -> Result<Option<PathBuf>> {
     Ok(Some(path))
 }
 
+#[cfg(windows)]
+pub async fn play(file: Option<&Path>) -> Result<()> {
+    let file = file.map(|file| file.to_str().context("the sound file has an unusual name")).transpose()?;
+    if !crate::desktop::help(&["play"].into_iter().chain(file).collect::<Vec<_>>()).await? {
+        bail!("Windows cannot play it");
+    }
+    Ok(())
+}
+
 /// Plays a sound where the desktop's notification service cannot.
+#[cfg(unix)]
 pub async fn play(file: Option<&Path>) -> Result<()> {
     let ways: Vec<Vec<&str>> = match file {
         None => vec![vec!["canberra-gtk-play", "-i", "message-new-instant"]],
@@ -74,6 +83,7 @@ pub async fn play(file: Option<&Path>) -> Result<()> {
     };
     for way in ways {
         let mut command = tokio::process::Command::new(way[0]);
+        use std::process::Stdio;
         command.args(&way[1..]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
         if command.status().await.is_ok_and(|status| status.success()) {
             return Ok(());

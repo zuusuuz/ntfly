@@ -34,6 +34,8 @@ use crate::{
 };
 
 const PAUSE: Duration = Duration::from_secs(60 * 60);
+/// How long nothing must happen before memory is handed back.
+const REST: Duration = Duration::from_secs(5);
 /// When it is morning for a message that is to come back then.
 const MORNING: u16 = 8 * 60;
 /// How long messages may take to arrive after the computer wakes up or the service starts. Before that,
@@ -80,6 +82,8 @@ pub struct App {
     viewing: RefCell<Option<(String, String)>>,
     /// Fires when there is something new to wait for, see [`App::keep_time`].
     planned: Notify,
+    /// Fires when something was done, see [`App::rest`].
+    busy: Notify,
     /// Fires when the computer wakes up, because connections rarely survive that.
     pub resumed: Notify,
 }
@@ -114,6 +118,7 @@ pub async fn run(config_path: PathBuf, data: &Path) -> Result<()> {
         outgoing: RefCell::default(),
         viewing: RefCell::default(),
         planned: Notify::new(),
+        busy: Notify::new(),
         resumed: Notify::new(),
     });
 
@@ -131,6 +136,7 @@ pub async fn run(config_path: PathBuf, data: &Path) -> Result<()> {
             spawn_local(app.clone().prune_hourly());
             spawn_local(app.clone().watch_sleep());
             spawn_local(app.clone().keep_time());
+            spawn_local(app.clone().rest());
             loop {
                 tokio::select! {
                     command = inbox.recv() => match command {
@@ -184,6 +190,7 @@ impl App {
     }
 
     async fn handle(self: Rc<Self>, request: Request) -> Result<String> {
+        self.busy.notify_one();
         match request {
             Request::State => return Ok(serde_json::to_string(&self.state())?),
             Request::Messages { server, topic, search, limit, deleted, from, to, clock, pinned } => {
@@ -809,20 +816,26 @@ impl App {
     /// Brings the tray and the window up to date.
     async fn refresh(&self) {
         bus::emit_changed(&self.bus).await;
+        self.busy.notify_one();
         let Some(tray) = &self.tray else { return };
-        let mut topics = Vec::new();
-        let mut problems = Vec::new();
-        for ServerState { server, problem, topics: list } in self.state().servers {
-            problems.extend(problem.map(|_| format!("Not connected to {}", server.url)));
-            topics.extend(list.into_iter().map(|t| TopicLine {
-                server: server.url.clone(),
-                label: t.topic.label().to_owned(),
-                topic: t.topic.name,
-                unread: t.unread,
-            }));
+        tray.update(self.overview()).await;
+    }
+
+    fn overview(&self) -> Overview {
+        let (config, store, problems) = (self.config.borrow(), self.store.borrow(), self.problems.borrow());
+        let problems = config.servers.iter().filter(|s| problems.contains_key(&s.url));
+        let topics = config.servers.iter().flat_map(|s| s.topics.iter().map(move |t| (s, t)));
+        let topics = topics.map(|(s, t)| TopicLine {
+            server: s.url.clone(),
+            topic: t.name.clone(),
+            label: t.label().to_owned(),
+            unread: store.unread(&s.url, &t.name).unwrap_or(0),
+        });
+        Overview {
+            topics: topics.collect(),
+            problems: problems.map(|s| format!("Not connected to {}", s.url)).collect(),
+            paused: self.is_paused(),
         }
-        let paused = self.is_paused();
-        tray.update(Overview { topics, problems, paused }).await;
     }
 
     async fn toggle_pause(self: Rc<Self>) {
@@ -838,6 +851,16 @@ impl App {
             });
         }
         self.refresh().await;
+    }
+
+    /// Hands back the memory that work has left behind, once there was none for a while.
+    async fn rest(self: Rc<Self>) {
+        loop {
+            self.busy.notified().await;
+            while tokio::time::timeout(REST, self.busy.notified()).await.is_ok() {}
+            self.log(self.store.borrow().rest());
+            desktop::give_back();
+        }
     }
 
     fn prune(&self) -> Result<()> {

@@ -1,0 +1,56 @@
+# Builds and tests the background service on real Windows, and prints how much memory it takes.
+name: Windows
+
+on:
+  pull_request:
+    paths: [".cargo/**", ".github/workflows/windows.yml", "crates/ntflyd/**", "crates/ntfly-core/**", "Cargo.lock", "packaging/windows/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  service:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      # The build of the cryptography library needs no other tool then.
+      AWS_LC_SYS_PREBUILT_NASM: 1
+      CARGO_TERM_COLOR: never
+      NTFY: v2.41.0
+      NTFY_URL: http://127.0.0.1:2586
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: windows-${{ hashFiles('Cargo.lock', '.cargo/config.toml') }}
+      - name: Build
+        run: cargo test --locked --no-run -p ntflyd -p ntfly-core; if ($?) { cargo build --locked --release -p ntflyd }
+      - name: Start an ntfy server
+        run: |
+          $zip = "ntfy_$($env:NTFY.TrimStart('v'))_windows_amd64.zip"
+          Invoke-WebRequest "https://github.com/binwiederhier/ntfy/releases/download/$env:NTFY/$zip" -OutFile $zip
+          Expand-Archive $zip ntfy
+          $exe = (Get-ChildItem ntfy -Recurse -Filter ntfy.exe).FullName
+          "NTFY_EXE=$exe" >> $env:GITHUB_ENV
+      - name: Test
+        run: |
+          $data = "$env:RUNNER_TEMP\ntfy"; New-Item -ItemType Directory $data | Out-Null
+          $server = Start-Process $env:NTFY_EXE "serve --listen-http 127.0.0.1:2586 --base-url $env:NTFY_URL --cache-file $data\cache.db --attachment-cache-dir $data\files" -PassThru
+          Start-Sleep 3
+          cargo test --locked -p ntflyd -p ntfly-core -- --include-ignored --skip reaches_windows
+          $failed = $LASTEXITCODE
+          Stop-Process $server
+          exit $failed
+      - name: Popups
+        run: cargo test --locked -p ntflyd --bin ntflyd -- --ignored --nocapture reaches_windows
+      - name: Memory
+        if: always()
+        run: packaging/windows/memory.ps1 target/release/ntflyd.exe $env:NTFY_EXE
