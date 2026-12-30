@@ -2,17 +2,22 @@
 
 use std::{env, path::PathBuf, process::Stdio};
 
-use anyhow::{Context, Result};
-use ntfly_core::api::{Request, SERVICE_PATH, WINDOW_NAME, WINDOW_PATH};
+use anyhow::{Context, Result, bail};
+use ntfly_core::api::{APP_ID, Request, SERVICE_PATH, WINDOW_NAME, WINDOW_PATH};
 use tokio::sync::{mpsc::UnboundedSender, oneshot};
-use zbus::{Connection, fdo, interface};
+use zbus::{fdo, interface};
+
+use crate::runner::{self, Runner};
 
 const INTERFACE: &str = "io.github.zuusuuz.Ntfly1";
+
+/// The connection to everything else on the desktop.
+pub type Bus = zbus::Connection;
 
 pub type Answer = oneshot::Sender<Result<String>>;
 
 /// The object that the window calls. Requests are JSON, see [`Request`].
-pub struct Api(pub UnboundedSender<(Request, Answer)>);
+struct Api(UnboundedSender<(Request, Answer)>);
 
 #[interface(name = "io.github.zuusuuz.Ntfly1")]
 impl Api {
@@ -25,25 +30,40 @@ impl Api {
     }
 }
 
+/// Makes this the one service that programs reach, and passes on what they ask.
+pub async fn start(requests: UnboundedSender<(Request, Answer)>) -> Result<Bus> {
+    let bus = Bus::session().await.context("no desktop session was found")?;
+    bus.object_server().at(runner::PATH, Runner::new(requests.clone())).await?;
+    bus.object_server().at(SERVICE_PATH, Api(requests)).await?;
+    // Owning the name also makes sure that only one copy runs. The default flags would let a
+    // second copy take the name over, so ask only not to wait for it.
+    match bus.request_name_with_flags(APP_ID, fdo::RequestNameFlags::DO_NOT_QUEUE).await {
+        Ok(fdo::RequestNameReply::PrimaryOwner) => {}
+        Ok(_) | Err(zbus::Error::NameTaken) => bail!("Ntfly is already running"),
+        Err(e) => return Err(e.into()),
+    }
+    Ok(bus)
+}
+
 /// Tells the window that something it shows may have changed.
-pub async fn emit_changed(bus: &Connection) {
+pub async fn emit_changed(bus: &Bus) {
     // Without a window there is nobody to tell.
     let _ = bus.emit_signal(None::<&str>, SERVICE_PATH, INTERFACE, "Changed", &()).await;
 }
 
-pub async fn window_is_open(bus: &Connection) -> bool {
+pub async fn window_is_open(bus: &Bus) -> bool {
     let Ok(proxy) = fdo::DBusProxy::new(bus).await else { return false };
     proxy.name_has_owner(WINDOW_NAME.try_into().expect("a valid name")).await.unwrap_or(false)
 }
 
-pub async fn close_window(bus: &Connection) {
+pub async fn close_window(bus: &Bus) {
     if window_is_open(bus).await {
         let _ = bus.call_method(Some(WINDOW_NAME), WINDOW_PATH, Some(WINDOW_NAME), "Quit", &()).await;
     }
 }
 
 /// Opens the window, or brings it to the front, at a topic if one is given, with something to search there.
-pub async fn open_window(bus: &Connection, at: Option<(&str, &str)>, search: &str, token: Option<&str>) -> Result<()> {
+pub async fn open_window(bus: &Bus, at: Option<(&str, &str)>, search: &str, token: Option<&str>) -> Result<()> {
     let (server, topic) = at.unwrap_or_default();
     if window_is_open(bus).await {
         let arguments = (server, topic, "", search, token.unwrap_or_default());

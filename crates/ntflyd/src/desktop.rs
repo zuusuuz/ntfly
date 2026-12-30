@@ -1,9 +1,14 @@
 //! What Ntfly leaves with the desktop: its icon and the entry that starts it at login.
 
-use std::{collections::HashMap, env, fs, os::unix::fs::PermissionsExt, path::PathBuf};
+use std::{collections::HashMap, env, fs, os::unix::fs::PermissionsExt, path::PathBuf, process::Stdio};
 
 use anyhow::{Context, Result, bail};
+use futures_util::StreamExt;
 use ntfly_core::{api::APP_ID, portal};
+use tokio::{
+    process::Command,
+    signal::unix::{SignalKind, signal},
+};
 use zbus::{Connection, Variant};
 
 use crate::base_dir;
@@ -17,6 +22,54 @@ pub fn icon(ours: &'static str, otherwise: &'static str) -> &'static str {
     let own = base_dir("XDG_DATA_HOME", ".local/share").ok();
     let is_there = own.into_iter().chain(shared.split(':').map(PathBuf::from)).any(|dir| dir.join(&place).exists());
     if is_there { ours } else { otherwise }
+}
+
+/// Opens a link that is known to be safe.
+pub async fn open_link(url: &str, token: Option<&str>) -> Result<()> {
+    let mut command = Command::new("xdg-open");
+    command.arg(url).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    if let Some(token) = token {
+        command.env("XDG_ACTIVATION_TOKEN", token);
+    }
+    let status = command.status().await.context("cannot start xdg-open")?;
+    if !status.success() {
+        bail!("no program could open the link");
+    }
+    Ok(())
+}
+
+/// Waits until the user or the system wants this program to end.
+pub async fn told_to_end() {
+    let interrupted = async { tokio::signal::ctrl_c().await.ok() };
+    match signal(SignalKind::terminate()) {
+        Ok(mut terminate) => tokio::select! { _ = interrupted => {} _ = terminate.recv() => {} },
+        Err(_) => drop(interrupted.await),
+    }
+}
+
+#[zbus::proxy(
+    interface = "org.freedesktop.login1.Manager",
+    default_service = "org.freedesktop.login1",
+    default_path = "/org/freedesktop/login1"
+)]
+trait LoginManager {
+    #[zbus(signal)]
+    fn prepare_for_sleep(&self, starting: bool) -> zbus::Result<()>;
+}
+
+/// Calls `woken` whenever the computer has woken up.
+pub async fn watch_sleep(woken: impl Fn()) {
+    let _: zbus::Result<()> = async {
+        let bus = Connection::system().await?;
+        let mut signals = LoginManagerProxy::new(&bus).await?.receive_prepare_for_sleep().await?;
+        while let Some(signal) = signals.next().await {
+            if !signal.args()?.starting {
+                woken();
+            }
+        }
+        Ok(())
+    }
+    .await;
 }
 
 pub fn in_flatpak() -> bool {

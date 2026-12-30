@@ -1,47 +1,20 @@
-//! Popups, through the desktop's own notification service.
+//! What popups say. How they get on screen is up to `notifier`, which differs between systems.
 
-use std::{cell::RefCell, collections::HashMap, path::PathBuf};
+use std::{
+    cell::RefCell,
+    path::{Path, PathBuf},
+};
 
 use anyhow::Result;
 use ntfly_core::{
-    api::APP_ID,
     codes,
     config::{Markdown, Popups as Options, Topic},
     emoji,
     message::{Action, Message, is_safe_link},
     render::{self, Target},
 };
-use zbus::{Connection, Variant, proxy};
 
-use crate::{desktop, sounds};
-
-#[proxy(
-    interface = "org.freedesktop.Notifications",
-    default_service = "org.freedesktop.Notifications",
-    default_path = "/org/freedesktop/Notifications"
-)]
-pub trait Notifications {
-    fn get_capabilities(&self) -> zbus::Result<Vec<String>>;
-    #[allow(clippy::too_many_arguments)]
-    fn notify(
-        &self,
-        app_name: &str,
-        replaces_id: u32,
-        app_icon: &str,
-        summary: &str,
-        body: &str,
-        actions: &[&str],
-        hints: HashMap<&str, Variant<'_>>,
-        expire_timeout: i32,
-    ) -> zbus::Result<u32>;
-    fn close_notification(&self, id: u32) -> zbus::Result<()>;
-    #[zbus(signal)]
-    fn action_invoked(&self, id: u32, action_key: String) -> zbus::Result<()>;
-    #[zbus(signal)]
-    fn notification_closed(&self, id: u32, reason: u32) -> zbus::Result<()>;
-    #[zbus(signal)]
-    fn activation_token(&self, id: u32, activation_token: String) -> zbus::Result<()>;
-}
+use crate::{notifier::Notifier, sounds};
 
 /// The keys of our own buttons. Those of a message have numbers.
 pub const COPY: &str = "copy";
@@ -52,37 +25,82 @@ pub const SNOOZES: [(&str, &str); 3] =
 /// Stands for the sequence of a message in the popup about a silent topic.
 pub const SILENCE: &str = "(silence)";
 
-/// A popup that is on screen, or in the desktop's notification list.
-#[derive(Clone)]
+/// A popup that is on screen, or in the desktop's notification list. What its buttons do is looked up
+/// in the history when one is pressed, so that waiting popups cost next to nothing.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Shown {
     pub server: String,
     pub topic: String,
     /// None for a summary of several messages.
     pub sequence: Option<String>,
-    pub click: Option<String>,
-    pub actions: Vec<Action>,
-    /// The login code that its button copies.
-    pub code: Option<String>,
     /// Lets a program opened from this popup come to the front.
     pub token: Option<String>,
 }
 
+impl Shown {
+    fn new(server: &str, topic: &str, sequence: Option<&str>) -> Self {
+        Self { server: server.to_owned(), topic: topic.to_owned(), sequence: sequence.map(str::to_owned), token: None }
+    }
+}
+
+/// What the desktop's popups are able to do.
+pub struct Abilities {
+    pub markup: bool,
+    pub buttons: bool,
+}
+
+pub enum Sound {
+    /// Nothing is said about it.
+    Usual,
+    Silent,
+    /// The desktop's own sound for messages.
+    Desktop,
+    File(PathBuf),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Sign {
+    Message,
+    Warning,
+    Problem,
+}
+
+/// A popup, as far as it is the same on every desktop.
+pub struct Notice<'a> {
+    /// The topic's name for the user.
+    pub label: &'a str,
+    pub title: &'a str,
+    pub body: &'a str,
+    pub sign: Sign,
+    pub image: Option<&'a Path>,
+    /// Keys and texts. The key `default` stands for a click on the popup itself.
+    pub buttons: &'a [(&'a str, &'a str)],
+    /// From 0 to 2.
+    pub urgency: u8,
+    /// It stays until the user has seen it.
+    pub lasting: bool,
+    pub sound: Sound,
+}
+
+const OPEN: (&str, &str) = ("default", "Open");
+
+impl<'a> Notice<'a> {
+    fn new(label: &'a str, title: &'a str, body: &'a str) -> Self {
+        let (sign, sound) = (Sign::Message, Sound::Usual);
+        Self { label, title, body, sign, image: None, buttons: &[OPEN], urgency: 1, lasting: false, sound }
+    }
+}
+
 pub struct Popups {
-    pub proxy: NotificationsProxy<'static>,
+    pub notifier: Notifier,
     pub options: RefCell<Options>,
-    shown: RefCell<HashMap<u32, Shown>>,
     /// Where our own sounds are kept.
     sounds: PathBuf,
 }
 
 impl Popups {
-    pub async fn new(bus: &Connection, options: Options, sounds: PathBuf) -> Result<Self> {
-        Ok(Self {
-            proxy: NotificationsProxy::new(bus).await?,
-            options: RefCell::new(options),
-            shown: RefCell::default(),
-            sounds,
-        })
+    pub fn new(notifier: Notifier, options: Options, sounds: PathBuf) -> Self {
+        Self { notifier, options: RefCell::new(options), sounds }
     }
 
     /// Lets a sound be heard, as the settings name it.
@@ -93,11 +111,9 @@ impl Popups {
     /// `silent` is for popups without a sound, whatever the settings say. `offer_code` adds a button for a login code.
     pub async fn show(&self, server: &str, m: &Message, topic: &Topic, silent: bool, offer_code: bool) -> Result<()> {
         let label = topic.label();
-        // Asked each time, because the desktop's notification service can be replaced while we run.
-        let abilities = self.proxy.get_capabilities().await?;
-        let can = |what: &str| abilities.iter().any(|a| a == what);
+        let can = self.notifier.abilities().await?;
         let options = self.options.borrow().clone();
-        let target = if can("body-markup") { Target::Markup } else { Target::Plain };
+        let target = if can.markup { Target::Markup } else { Target::Plain };
         let markdown = match options.markdown {
             Markdown::Auto => m.is_markdown(),
             Markdown::Always => true,
@@ -124,199 +140,87 @@ impl Popups {
             body = "New message".into();
         }
 
-        let click = m.click.clone().filter(|url| is_safe_link(url));
-        let actions: Vec<Action> = m.actions.iter().filter(|a| is_supported(a)).cloned().collect();
+        let actions = buttons(m);
         let keys: Vec<String> = (0..actions.len()).map(|i| i.to_string()).collect();
-        let code = codes::find(&m.title, &m.message).filter(|_| offer_code);
-        let copy =
-            code.as_ref().map(|code| if options.hide_text { "Copy code".into() } else { format!("Copy {code}") });
+        let copy = codes::find(&m.title, &m.message).filter(|_| offer_code);
+        let copy = copy.map(|code| if options.hide_text { "Copy code".into() } else { format!("Copy {code}") });
         let mut buttons = Vec::new();
-        if can("actions") {
+        if can.buttons {
             // Clicking the popup opens its link, or else the window.
-            buttons.extend(["default", "Open"]);
-        }
-        if can("actions") && !options.hide_text {
-            for (key, action) in keys.iter().zip(&actions) {
-                buttons.extend([key.as_str(), action.label.as_str()]);
+            buttons.push(OPEN);
+            if !options.hide_text {
+                buttons.extend(keys.iter().zip(&actions).map(|(key, action)| (key.as_str(), action.label.as_str())));
             }
-        }
-        if can("actions") {
-            if let Some(copy) = &copy {
-                buttons.extend([COPY, copy]);
-            }
+            buttons.extend(copy.as_deref().map(|copy| (COPY, copy)));
             if options.snooze {
-                buttons.extend([SNOOZE, "Snooze"]);
+                buttons.push((SNOOZE, "Snooze"));
             }
         }
 
         let priority = m.priority();
-        let urgency: u8 = match priority {
+        let urgency = match priority {
             1 | 2 => 0,
             5 => 2,
             _ => 1,
         };
-        let mut hints = hints(label, urgency);
-        if let Some(image) = topic.icon_image.as_ref().filter(|image| image.exists()) {
-            hints.insert("image-path", image.to_string_lossy().into_owned().into());
-        }
         let sound = if topic.sound.is_empty() { &options.sound } else { &topic.sound };
-        if silent || sound == "none" || priority < options.sound_priority {
-            hints.insert("suppress-sound", true.into());
+        let sound = if silent || sound == "none" || priority < options.sound_priority {
+            Sound::Silent
         } else {
             match sounds::file(sound, &self.sounds) {
-                // The desktop knows best when to be silent, for example while its user must not be disturbed.
-                Ok(None) if can("sound") => drop(hints.insert("sound-name", "message-new-instant".into())),
-                Ok(Some(file)) if can("sound") => {
-                    hints.insert("sound-file", file.to_string_lossy().into_owned().into());
+                Ok(None) => Sound::Desktop,
+                Ok(Some(file)) => Sound::File(file),
+                Err(e) => {
+                    eprintln!("ntflyd: {e:#}");
+                    Sound::Usual
                 }
-                Ok(file) => {
-                    tokio::task::spawn_local(async move { sounds::play(file.as_deref()).await.ok() });
-                }
-                Err(e) => eprintln!("ntflyd: {e:#}"),
             }
-        }
-
-        let replaces = self.find(server, &m.topic, m.sequence()).unwrap_or(0);
-        let id = self
-            .proxy
-            .notify("Ntfly", replaces, desktop::icon(APP_ID, "mail-message-new"), &summary, &body, &buttons, hints, -1)
-            .await?;
-        self.shown.borrow_mut().insert(
-            id,
-            Shown {
-                server: server.to_owned(),
-                topic: m.topic.clone(),
-                sequence: Some(m.sequence().to_owned()),
-                click,
-                actions,
-                code,
-                token: None,
-            },
-        );
-        Ok(())
+        };
+        let image = topic.icon_image.as_deref().filter(|image| image.exists());
+        let notice = Notice { image, buttons: &buttons, urgency, sound, ..Notice::new(label, &summary, &body) };
+        self.notifier.show(Shown::new(server, &m.topic, Some(m.sequence())), &notice).await
     }
 
     /// One popup for many messages, after a time without connection.
     pub async fn show_summary(&self, server: &str, topic: &str, label: &str, count: usize) -> Result<()> {
-        let summary = format!("{count} new messages in {label}");
-        let id = self
-            .proxy
-            .notify(
-                "Ntfly",
-                0,
-                desktop::icon(APP_ID, "mail-message-new"),
-                &summary,
-                "",
-                &["default", "Open"],
-                hints(label, 1),
-                -1,
-            )
-            .await?;
-        let shown = Shown {
-            server: server.to_owned(),
-            topic: topic.to_owned(),
-            sequence: None,
-            click: None,
-            actions: Vec::new(),
-            code: None,
-            token: None,
-        };
-        self.shown.borrow_mut().insert(id, shown);
-        Ok(())
+        let title = format!("{count} new messages in {label}");
+        self.notifier.show(Shown::new(server, topic, None), &Notice::new(label, &title, "")).await
     }
 
     /// Asks when a message should come back, in place of its popup.
     pub async fn ask_when(&self, shown: Shown, label: &str, title: &str) -> Result<()> {
-        let mut buttons = vec!["default", "Open"];
-        for (key, name) in SNOOZES {
-            buttons.extend([key, name]);
-        }
-        let text = "When should this come back?";
-        let mut hints = hints(label, 1);
-        hints.insert("suppress-sound", true.into());
-        let icon = desktop::icon(APP_ID, "mail-message-new");
-        let id = self.proxy.notify("Ntfly", 0, icon, title, text, &buttons, hints, -1).await?;
-        self.shown.borrow_mut().insert(id, shown);
-        Ok(())
+        let [a, b, c] = SNOOZES;
+        let notice = Notice::new(label, title, "When should this come back?");
+        let notice = Notice { buttons: &[OPEN, a, b, c], sound: Sound::Silent, ..notice };
+        self.notifier.show(shown, &notice).await
     }
 
     /// Warns that a topic was silent for too long. This stays until the user has seen it.
     pub async fn show_silence(&self, server: &str, topic: &str, label: &str, text: &str) -> Result<()> {
         self.close(server, topic, SILENCE).await;
-        let (summary, icon) = (format!("No news from {label}"), desktop::icon(APP_ID, "dialog-warning"));
-        let id = self.proxy.notify("Ntfly", 0, icon, &summary, text, &["default", "Open"], hints(label, 1), 0).await?;
-        let shown = Shown {
-            server: server.to_owned(),
-            topic: topic.to_owned(),
-            sequence: Some(SILENCE.into()),
-            click: None,
-            actions: Vec::new(),
-            code: None,
-            token: None,
-        };
-        self.shown.borrow_mut().insert(id, shown);
-        Ok(())
+        let title = format!("No news from {label}");
+        let notice = Notice { sign: Sign::Warning, lasting: true, ..Notice::new(label, &title, text) };
+        self.notifier.show(Shown::new(server, topic, Some(SILENCE)), &notice).await
     }
 
     /// Tells the user about a problem with something they clicked.
     pub async fn show_problem(&self, topic: &str, text: &str) -> Result<()> {
-        self.proxy.notify("Ntfly", 0, "dialog-warning", text, "", &[], hints(topic, 1), -1).await?;
-        Ok(())
-    }
-
-    fn find(&self, server: &str, topic: &str, sequence: &str) -> Option<u32> {
-        let shown = self.shown.borrow();
-        shown
-            .iter()
-            .find(|(_, s)| s.server == server && s.topic == topic && s.sequence.as_deref() == Some(sequence))
-            .map(|(&id, _)| id)
+        let notice = Notice { sign: Sign::Problem, buttons: &[], ..Notice::new(topic, text, "") };
+        self.notifier.tell(&notice).await
     }
 
     pub async fn close(&self, server: &str, topic: &str, sequence: &str) {
-        if let Some(id) = self.find(server, topic, sequence) {
-            self.close_id(id).await;
-        }
-    }
-
-    pub async fn close_id(&self, id: u32) {
-        self.shown.borrow_mut().remove(&id);
-        // It may be gone already, which is what we want.
-        let _ = self.proxy.close_notification(id).await;
+        self.notifier.close(server, topic, Some(sequence)).await;
     }
 
     pub async fn close_topic(&self, server: &str, topic: &str) {
-        let ids: Vec<u32> = {
-            let shown = self.shown.borrow();
-            shown.iter().filter(|(_, s)| s.server == server && s.topic == topic).map(|(&id, _)| id).collect()
-        };
-        for id in ids {
-            self.close_id(id).await;
-        }
-    }
-
-    pub fn get(&self, id: u32) -> Option<Shown> {
-        self.shown.borrow().get(&id).cloned()
-    }
-
-    pub fn forget(&self, id: u32) {
-        self.shown.borrow_mut().remove(&id);
-    }
-
-    pub fn set_token(&self, id: u32, token: String) {
-        if let Some(shown) = self.shown.borrow_mut().get_mut(&id) {
-            shown.token = Some(token);
-        }
+        self.notifier.close_topic(server, topic).await;
     }
 }
 
-fn hints(topic: &str, urgency: u8) -> HashMap<&'static str, Variant<'static>> {
-    HashMap::from([
-        ("urgency", urgency.into()),
-        ("category", "im.received".into()),
-        ("desktop-entry", APP_ID.into()),
-        // KDE shows this beside the app name.
-        ("x-kde-origin-name", topic.to_owned().into()),
-    ])
+/// The buttons of a message that work here, in the order of their keys.
+pub fn buttons(m: &Message) -> Vec<&Action> {
+    m.actions.iter().filter(|a| is_supported(a)).collect()
 }
 
 /// `broadcast` exists only on Android.
