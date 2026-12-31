@@ -56,6 +56,12 @@ T.Popup {
         shown.running ? shown.pause() : shown.play()
     }
 
+    // What it shows may be from a locked topic.
+    Connections {
+        target: App
+        function onClosing() { viewer.close() }
+    }
+
     parent: T.Overlay.overlay
     width: parent?.width ?? 0
     height: parent?.height ?? 0

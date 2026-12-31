@@ -44,6 +44,11 @@ QtObject {
     property var quiet: ({ on: false, from: "22:00", to: "07:00", priority: 5, silent: false })
     property var codes: ({ copy: true, delete_after: 0 })
     property var rules: []
+    /// The PIN of locked topics: whether there is one, whether it was entered, and after how many
+    /// minutes without use the topics are locked again.
+    property var lock: ({ pin: false, salt: "", open: false, after: 5 })
+    readonly property string lockPath: "M4 8h10v7.500H4zM6 8V5.500a3 3 0 0 1 6 0V8M9 11v1.500"
+    readonly property string openLockPath: "M4 8h10v7.500H4zM6 8V5a3 3 0 0 1 5.800-1.100M9 11v1.500"
     property bool startsAtLogin: false
     property bool sendsFromFiles: false
     /// Whether the first state has arrived.
@@ -58,6 +63,13 @@ QtObject {
     }
     /// The view of all topics together is a place without a topic.
     readonly property bool all: current !== null && current.topic === ""
+    /// Whether the PIN is needed to see the current topic.
+    readonly property bool closed: currentTopic?.closed === true
+    onClosedChanged: {
+        if (closed) forgetMessages()
+        tellViewing()
+    }
+    readonly property int closedCount: servers.reduce((sum, s) => sum + s.topics.filter((t) => t.closed).length, 0)
     readonly property string currentLabel: all ? "All notifications" : currentTopic ? label(currentTopic) : ""
     property string search: ""
     /// Which days and times to show, or null for all: { first, last, start, end }. The days are like
@@ -126,6 +138,10 @@ QtObject {
     signal attach(string file)
     /// Asks which topic a file should go to.
     signal chooseTopic(string file)
+    /// Asks for the PIN: to "unlock", "choose", "change" or "remove" it. `done` is only called if that worked.
+    signal askPin(string kind, var done)
+    /// Locked topics are closed again.
+    signal closing()
     /// The list should show its newest message.
     signal jumpToNewest()
 
@@ -192,7 +208,7 @@ QtObject {
         ask({ do: "state" }, (ok, state) => {
             if (!ok) return
             // Only what is different, so that nothing on screen is made anew without a reason.
-            for (const part of ["servers", "popups", "history", "quiet", "codes", "rules"]) {
+            for (const part of ["servers", "popups", "history", "quiet", "codes", "rules", "lock"]) {
                 if (JSON.stringify(app[part]) !== JSON.stringify(state[part])) app[part] = state[part]
             }
             sendsFromFiles = state.send_from_files
@@ -268,12 +284,12 @@ QtObject {
     }
     /// The service shows no popups for the topic on screen, and marks it as read.
     function tellViewing() {
-        const visible = windowActive && view === "topic" && current && !all
+        const visible = windowActive && view === "topic" && current && !all && !closed
         ask({ do: "viewing", at: visible ? [current.server, current.topic] : null })
     }
 
     function loadMessages() {
-        if (!current) return
+        if (!current || closed) return
         const at = current, text = search, span = when
         const range = {}
         if (span && span.first !== "") {
@@ -286,7 +302,7 @@ QtObject {
         let list = null, pins = at.topic === "" ? [] : null
         const show = () => {
             // The user may have gone elsewhere in the meantime.
-            if (list === null || pins === null || at !== current || text !== search || span !== when) return
+            if (closed || list === null || pins === null || at !== current || text !== search || span !== when) return
             const first = !loaded
             loaded = true
             mayHaveOlder = list.length === limit
@@ -502,9 +518,71 @@ QtObject {
         return Object.assign({
             name: topic.name, display_name: topic.display_name ?? "", muted: topic.muted, muted_until: topic.muted_until ?? 0,
             min_priority: topic.min_priority, sound: topic.sound ?? "",
+            locked: topic.locked === true, locked_popup_text: topic.locked_popup_text === true,
             silence_after: topic.silence_after ?? 0, silence_by: topic.silence_by ?? "",
             icon: topic.icon ?? "", icon_color: topic.icon_color ?? "", icon_image: topic.icon_image ?? null
         }, change)
+    }
+    function forgetMessages() {
+        messages.clear()
+        pinned.clear()
+        loaded = false
+    }
+    /// Whether the topics are open now. While they are, the service has to hear from the window all the time.
+    readonly property bool lockOpen: lock.open === true
+    onLockOpenChanged: {
+        // Counts from here on.
+        if (lockOpen) backend.idleSeconds()
+        else closing()
+    }
+    readonly property Timer staying: Timer {
+        interval: 10000
+        running: app.lockOpen
+        repeat: true
+        triggeredOnStart: true
+        onTriggered: {
+            const idle = app.lock.after > 0 && app.backend.idleSeconds() >= app.lock.after * 60
+            app.ask({ do: idle ? "lock" : "stay_unlocked" })
+        }
+    }
+    /// Sends the proof of a PIN, or tells why that is not possible.
+    function withProof(pin, salt, done, use) {
+        backend.provePin(wait((ok, proof) => ok ? use(proof) : done(false, proof)), pin, salt)
+    }
+    function unlock(pin, done) {
+        withProof(pin, lock.salt, done, (proof) => ask({ do: "unlock", proof: proof }, done))
+    }
+    function setPin(pin, old, done) {
+        const salt = backend.newSalt()
+        withProof(pin, salt, done, (proof) => {
+            const set = (oldProof) => ask({ do: "set_pin", salt: salt, proof: proof, old: oldProof }, done)
+            if (lock.pin) withProof(old, lock.salt, done, set)
+            else set(null)
+        })
+    }
+    function removePin(pin, done) {
+        withProof(pin, lock.salt, done, (proof) => ask({ do: "remove_pin", proof: proof }, done))
+    }
+    function askToResetPin() {
+        const names = [].concat(...servers.map((s) => s.topics.filter((t) => t.locked).map((t) => label(t))))
+        confirm({
+            title: "Remove the forgotten PIN?", yes: "Delete messages and remove PIN",
+            text: `This permanently deletes all messages of your locked topics from this computer: ${names.join(", ")}. The topics stay subscribed, but are no longer locked.`,
+            run: () => ask({ do: "reset_pin" }, (ok, why) => say(ok ? "The PIN was removed" : why))
+        })
+    }
+    /// Locks a topic with the PIN, which the user chooses first if there is none yet.
+    function lockTopic(server, name) {
+        const run = () => {
+            const topic = findTopic(server, name)
+            if (topic) changeTopic(server, topic, { locked: true })
+        }
+        if (lock.pin) run()
+        else askPin("choose", run)
+    }
+    function saveLock(change) {
+        const next = Object.assign({ after: lock.after }, change)
+        ask({ do: "save_lock", lock: next }, (ok, why) => { if (!ok) say(why) })
     }
     /// Mutes a topic for some seconds, for good without a number, or no longer if that is 0.
     function mute(server, topic, seconds) {

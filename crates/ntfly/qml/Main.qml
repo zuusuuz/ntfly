@@ -8,6 +8,8 @@ Window {
 
     readonly property bool narrow: width < 760
     property bool drawer: false
+    /// The options of a locked topic can be changed only once it is open.
+    readonly property bool optionsClosed: App.view === "options" && App.findTopic(App.optionsOf?.server, App.optionsOf?.topic)?.closed === true
     readonly property bool inTopic: App.view === "topic" && (App.all || App.currentTopic !== null)
 
     width: App.prefs.width ?? 1080
@@ -26,6 +28,7 @@ Window {
             App.setPref("width", width)
             App.setPref("height", height)
         }
+        if (App.lockOpen) App.ask({ do: "lock" })
         if (!App.prefs.tray) App.ask({ do: "quit" })
     }
     Component.onCompleted: {
@@ -44,6 +47,7 @@ Window {
         }
         function onViewChanged() { window.drawer = false }
         function onConfirm(question) { confirm.ask(question) }
+        function onAskPin(kind, done) { pinDialog.ask(kind, done) }
         function onAskHowLong(title, yes, before, done) { howLong.ask(title, yes, before, done) }
         function onEnlarge(what) { viewer.show(what) }
         function onChooseTopic(file) { sendTo.ask(file) }
@@ -58,7 +62,7 @@ Window {
 
     Shortcut {
         sequences: [StandardKey.Find]
-        enabled: window.inTopic
+        enabled: searchField.visible
         onActivated: searchField.forceActiveFocus()
     }
     Shortcut {
@@ -78,6 +82,7 @@ Window {
     readonly property bool ownLook: inTopic && (topicLook.name !== Theme.name || topicLook.dark !== Theme.dark)
 
     Confirm { id: confirm }
+    PinDialog { id: pinDialog }
     SendTo { id: sendTo }
     HowLong { id: howLong }
     Viewer {
@@ -192,7 +197,7 @@ Window {
                     }
                     Field {
                         id: searchField
-                        visible: window.inTopic
+                        visible: window.inTopic && !App.closed
                         on: Theme.head
                         Layout.preferredWidth: window.narrow ? 130 : 220
                         placeholderText: "Search"
@@ -229,6 +234,15 @@ Window {
                         }
                     }
                     Btn {
+                        visible: window.inTopic && App.lockOpen && (App.all || App.currentTopic?.locked === true)
+                        on: Theme.head
+                        plain: Theme.shape.bare === true
+                        path: App.openLockPath
+                        stroke: 1.5
+                        tip: "Lock now"
+                        onClicked: App.ask({ do: "lock" })
+                    }
+                    Btn {
                         visible: window.inTopic && App.all
                         enabled: App.servers.some((s) => s.topics.some((t) => t.unread > 0))
                         on: Theme.head
@@ -239,7 +253,7 @@ Window {
                         onClicked: App.ask({ do: "mark_read" })
                     }
                     Btn {
-                        visible: window.inTopic && !App.all
+                        visible: window.inTopic && !App.all && !App.closed
                         enabled: App.messages.count > 0
                         on: Theme.head
                         plain: Theme.shape.bare === true
@@ -250,7 +264,7 @@ Window {
                     }
                     Btn {
                         // A narrow window has no room for it, but the settings have it as well.
-                        visible: window.inTopic && !App.all && !window.narrow
+                        visible: window.inTopic && !App.all && !App.closed && !window.narrow
                         on: Theme.head
                         plain: Theme.shape.bare === true
                         text: App.currentTopic?.quiet ? "Unmute" : "Mute"
@@ -307,8 +321,52 @@ Window {
                 }
             }
 
+            // Says so when locked topics are left out.
             Rectangle {
-                visible: window.inTopic
+                visible: App.closedCount > 0 && (window.inTopic && App.all || App.view === "deleted")
+                Layout.fillWidth: true
+                implicitHeight: 48
+                color: Theme.card.bg
+                Icon {
+                    id: closedIcon
+                    x: window.narrow ? 12 : 24
+                    anchors.verticalCenter: parent.verticalCenter
+                    size: 16
+                    stroke: 1.5
+                    color: Theme.card.muted
+                    path: App.lockPath
+                }
+                Words {
+                    anchors { left: closedIcon.right; leftMargin: 10; right: openTopics.left; rightMargin: 12; verticalCenter: parent.verticalCenter }
+                    text: App.closedCount === 1 ? "Messages of 1 locked topic are not shown." : `Messages of ${App.closedCount} locked topics are not shown.`
+                    color: Theme.card.muted
+                    font.pixelSize: Theme.smallSize
+                    maximumLineCount: 2
+                    elide: Text.ElideRight
+                }
+                Btn {
+                    id: openTopics
+                    anchors { right: parent.right; rightMargin: window.narrow ? 12 : 24; verticalCenter: parent.verticalCenter }
+                    implicitHeight: 30
+                    text: "Unlock"
+                    onClicked: App.askPin(App.lock.pin ? "unlock" : "choose", null)
+                }
+            }
+
+            LockPane {
+                visible: window.inTopic && App.closed
+                look: topicLook
+                label: App.currentLabel
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                Rectangle {
+                    z: -1
+                    anchors.fill: parent
+                    color: window.ownLook ? topicLook.page.bg : "transparent"
+                }
+            }
+            Rectangle {
+                visible: window.inTopic && !App.closed
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 color: window.ownLook ? topicLook.page.bg : "transparent"
@@ -330,7 +388,9 @@ Window {
                     ReplyBar {
                         id: replyBar
                         look: topicLook
-                        visible: window.inTopic && !App.all
+                        visible: window.inTopic && !App.all && !App.closed
+                        // A PIN that is typed while it is hidden must never end up in here.
+                        enabled: visible
                         Layout.fillWidth: true
                         Layout.topMargin: 10
                         Layout.leftMargin: window.narrow ? 12 : 24
@@ -342,8 +402,14 @@ Window {
             // Loaded only while they are open, so that they cost nothing otherwise.
             Loader {
                 visible: active
-                active: App.ready && App.view !== "topic"
+                active: App.ready && App.view !== "topic" && !window.optionsClosed
                 source: ({ settings: "SettingsPage.qml", options: "TopicPage.qml", deleted: "DeletedPage.qml" })[App.view] ?? "AddTopicPage.qml"
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+            }
+            LockPane {
+                visible: window.optionsClosed
+                label: visible ? App.labelOf(App.optionsOf.server, App.optionsOf.topic) : ""
                 Layout.fillWidth: true
                 Layout.fillHeight: true
             }
@@ -359,7 +425,7 @@ Window {
         z: 4
         anchors { horizontalCenter: parent.horizontalCenter; horizontalCenterOffset: window.narrow ? 0 : 128 }
         // Above the reply bar, where there is one.
-        y: parent.height - height - (window.inTopic && !App.all ? replyBar.height + 34 : 20)
+        y: parent.height - height - (window.inTopic && !App.all && !App.closed ? replyBar.height + 34 : 20)
     }
 
     // The sidebar slides over the messages in a narrow window.

@@ -7,7 +7,7 @@ use cxx_qt_lib::QString;
 use ntfly_core::{emoji, message::is_safe_link};
 
 use crate::{
-    browser, kde, prefs,
+    browser, kde, pin, prefs,
     service::{self, Ask, News},
 };
 
@@ -20,6 +20,9 @@ pub mod qobject {
         include!("icon.h");
         fn make_icon(from: &QString, to: &QString) -> bool;
         fn copy_picture(file: &QString) -> bool;
+
+        include!("idle.h");
+        fn idle_seconds() -> i32;
 
         include!("highlighter.h");
         unsafe fn highlight_markdown(document: *mut QObject, quiet: &QString, link: &QString, code: &QString);
@@ -53,6 +56,21 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "loadGiphyKey"]
         fn load_giphy_key(self: &Self, id: i32);
+
+        /// Makes the proof of a PIN, which is what the service compares. Also answered by `replied`.
+        #[qinvokable]
+        #[cxx_name = "provePin"]
+        fn prove_pin(self: &Self, id: i32, pin: &QString, salt: &QString);
+
+        /// The salt for a new PIN, or an empty text if there is none to be had.
+        #[qinvokable]
+        #[cxx_name = "newSalt"]
+        fn new_salt(self: &Self) -> QString;
+
+        /// For how long the user has not used the window, from the first call on.
+        #[qinvokable]
+        #[cxx_name = "idleSeconds"]
+        fn idle_seconds(self: &Self) -> i32;
 
         /// Opens the desktop's own file dialog. Answered with the file's address, or an empty text.
         /// `endings` are of the files to offer, separated by spaces.
@@ -205,6 +223,24 @@ impl qobject::Backend {
 
     fn load_giphy_key(&self, id: i32) {
         service::ask(Ask::LoadLogin(id, "https://giphy.com".into()));
+    }
+
+    fn prove_pin(&self, id: i32, pin: &QString, salt: &QString) {
+        let (thread, pin, salt) = (self.qt_thread(), pin.to_string(), salt.to_string());
+        // It takes a moment, in which the window should not stand still.
+        std::thread::spawn(move || {
+            let proof = pin::prove(&pin, &salt).map(|proof| serde_json::json!(proof).to_string());
+            let reply = News::Reply(id, proof.map_err(|e| format!("{e:#}")));
+            let _ = thread.queue(move |backend| backend.receive(reply));
+        });
+    }
+
+    fn new_salt(&self) -> QString {
+        QString::from(&pin::new_salt().unwrap_or_default())
+    }
+
+    fn idle_seconds(&self) -> i32 {
+        qobject::idle_seconds()
     }
 
     fn pick_file(&self, id: i32, title: &QString, endings: &QString) {

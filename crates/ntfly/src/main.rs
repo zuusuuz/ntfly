@@ -7,6 +7,7 @@ mod backend;
 mod browser;
 mod cli;
 mod kde;
+mod pin;
 mod prefs;
 #[cfg_attr(windows, path = "service_windows.rs")]
 mod service;

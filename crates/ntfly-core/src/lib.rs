@@ -11,6 +11,7 @@ pub mod folders;
 #[cfg(feature = "desktop")]
 #[cfg_attr(windows, path = "keyring_windows.rs")]
 pub mod keyring;
+pub mod lock;
 pub mod message;
 pub mod pipe;
 #[cfg(all(unix, feature = "desktop"))]

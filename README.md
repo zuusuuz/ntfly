@@ -22,6 +22,7 @@ A native [ntfy](https://ntfy.sh) client for Linux and Windows: small, quick, and
 - Images, GIFs, videos and sounds shown inside messages, and kept after the server has deleted them. A click shows a picture or video large, with zoom and play controls
 - Deleting messages, with undo and a list of deleted ones, by topic, to bring back or remove for good
 - Pinned messages at the top of a topic, and saved messages that you send with one click
+- A PIN lock for single topics: their messages stay hidden until you enter the PIN, and their popups only say that something came
 - Snooze: a popup comes back in 15 minutes, in an hour or in the morning
 - Login codes (2FA) are recognised: a button on the popup copies the code, and these messages can be deleted by themselves after some minutes
 - A silence alert for topics that should report regularly, such as nightly backups
@@ -105,6 +106,7 @@ GitHub does the same for every pull request: the installer is among the files of
 - Giphy is only contacted after you add a key and press the GIF button, or to show a GIF from there.
 - Images load by themselves only from the ntfy server. For others there is a button, because loading them tells their server that you read the message. You can change that in the settings. Videos and sounds load only once you press play. What a file is, is told from its content: PNG, JPEG, GIF and WebP images and common video and sound files are accepted, and anything else opens in the browser.
 
+- The PIN lock is for people who look at your screen or use your session. The background service refuses to hand out messages of locked topics, to the window, KRunner and other programs, until the PIN is entered. The PIN is kept only as a slow hash (Argon2id), and wrong attempts make you wait. Messages are not encrypted on the disk, so the PIN does not stop someone who can read your files. A topic is not locked on the server or on other devices either. If you forget the PIN, it can be removed together with the messages of all locked topics.
 - Login codes are looked for on your computer only. Messages that are deleted for having one are deleted permanently from this computer. The ntfy server keeps its copy until that expires, usually 12 hours.
 
 ## Layout

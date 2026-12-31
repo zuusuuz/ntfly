@@ -19,14 +19,16 @@ Flickable {
 
     function add() {
         if (!complete || busy) return
-        busy = true
-        problem = ""
         const topic = name.text.trim()
         const finish = (url) => App.ask({ do: "save_topic", server: url, topic: { name: topic, display_name: label.text.trim() } }, (ok, why) => {
             busy = false
             if (ok) App.open(url, topic)
             else problem = why
         })
+        // One that is there already keeps its settings, such as its lock.
+        if (App.findTopic(server, topic)) return App.open(server, topic)
+        busy = true
+        problem = ""
         if (server !== "") return finish(server)
         const value = form.value()
         App.saveServer(value, form.secretText, (ok, why) => {

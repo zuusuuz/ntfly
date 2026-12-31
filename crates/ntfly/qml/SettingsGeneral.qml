@@ -153,6 +153,41 @@ Column {
     }
 
     Section {
+        name: "PIN lock"
+        Setting {
+            name: "PIN for locked topics"
+            help: App.lock.pin ? "The PIN only locks topics in Ntfly on this device, so that private messages don't show on screen. Topics are not locked on the server or on other devices."
+                : "No PIN is set. To lock a topic, open the topic's menu in the sidebar and choose “Lock with a PIN”. The PIN only works in Ntfly on this device, not on the server or on other devices."
+            Btn {
+                text: App.lock.pin ? "Change PIN" : "Choose a PIN"
+                onClicked: App.askPin(App.lock.pin ? "change" : "choose", () => App.say("PIN saved"))
+            }
+            Btn {
+                visible: App.lock.pin
+                text: "Remove PIN"
+                onClicked: App.askPin("remove", () => App.say("The PIN was removed, and all topics are unlocked"))
+            }
+        }
+        Setting {
+            visible: App.lock.pin
+            name: "Lock topics again"
+            help: "Topics are also locked when you close the window, and when the computer wakes from sleep."
+            Select {
+                choices: [[1, "After 1 minute without use"], [5, "After 5 minutes without use"], [15, "After 15 minutes without use"],
+                    [60, "After 1 hour without use"], [0, "Only when the window closes"]].map((t) => ({ value: t[0], name: t[1] }))
+                value: App.lock.after
+                onPicked: (value) => App.lock.open ? App.saveLock({ after: value }) : App.askPin("unlock", () => App.saveLock({ after: value }))
+            }
+        }
+        Words {
+            width: parent.width
+            text: "The PIN does not encrypt messages. Someone who can open your files on this computer can still read the messages there."
+            color: Theme.card.muted
+            font.pixelSize: Theme.smallSize
+        }
+    }
+
+    Section {
         id: giphy
         name: "GIFs"
         Component.onCompleted: {

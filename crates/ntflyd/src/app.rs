@@ -10,10 +10,11 @@ use std::{
 
 use anyhow::{Context, Result, bail};
 use ntfly_core::{
-    api::{self, Found, MessageView, Publish, Request, ServerState, State, TopicState, pending_login},
+    api::{self, Found, LockState, MessageView, Publish, Request, ServerState, State, TopicState, pending_login},
     codes,
     config::{Auth, Config, Effect, Server, Topic, minutes},
     keyring,
+    lock::Lock,
     message::{Action, Event, Message, is_safe_link},
     store::{Change, Filter, Plan, Store},
 };
@@ -28,7 +29,7 @@ use crate::{
     clipboard, desktop,
     files::{Files, MAX_UNASKED},
     notifier::Notifier,
-    popup::{self, COPY, Popups, SILENCE, SNOOZE, Shown},
+    popup::{self, COPY, OPEN_KEY, PIN, Popups, SILENCE, SNOOZE, Shown},
     server,
     tray::{Command, Overview, TopicLine, Tray},
 };
@@ -71,6 +72,8 @@ pub struct App {
     store: RefCell<Store>,
     popups: Popups,
     files: Files,
+    /// The PIN of locked topics, and whether it was entered.
+    lock: Lock,
     tray: Option<Tray>,
     /// The running connections by server address, with the settings they were made with.
     connections: RefCell<HashMap<String, (Server, AbortHandle)>>,
@@ -95,6 +98,13 @@ pub async fn run(config_path: PathBuf, data: &Path) -> Result<()> {
 
     let history = data.join("history.db");
     let store = Store::open(&history).with_context(|| format!("cannot open {}", history.display()))?;
+    let pin = data.join("pin.json");
+    let lock = Lock::load(&pin).or_else(|e| {
+        // Messages must still come. Locked topics stay locked until there is a new PIN.
+        eprintln!("ntflyd: {e:#}");
+        std::fs::rename(&pin, pin.with_extension("damaged"))?;
+        Lock::load(&pin)
+    })?;
     let (commands, mut inbox) = mpsc::unbounded_channel();
     let tray = match Tray::start(&bus, commands).await {
         Ok(tray) => Some(tray),
@@ -106,6 +116,7 @@ pub async fn run(config_path: PathBuf, data: &Path) -> Result<()> {
     let app = Rc::new(App {
         popups: Popups::new(Notifier::new(&bus).await?, config.popups.clone(), data.join("sounds")),
         files: Files::new(data.join("images")),
+        lock,
         bus,
         config: RefCell::new(config),
         config_path,
@@ -189,13 +200,94 @@ impl App {
         self.topic(server, topic).map_or_else(|| topic.to_owned(), |t| t.label().to_owned())
     }
 
+    /// Whether a topic's messages must not be read now, because the PIN was not entered.
+    fn is_closed(&self, server: &str, topic: &str) -> bool {
+        !self.lock.is_open() && self.topic(server, topic).is_some_and(|t| t.locked)
+    }
+
+    fn locked_topics(&self) -> Vec<(String, String)> {
+        let config = self.config.borrow();
+        let topics = config.servers.iter().flat_map(|s| s.topics.iter().map(move |t| (s, t)));
+        topics.filter(|(_, t)| t.locked).map(|(s, t)| (s.url.clone(), t.name.clone())).collect()
+    }
+
+    /// The topics that must be left out of everything that shows several.
+    fn closed_topics(&self) -> Vec<(String, String)> {
+        if self.lock.is_open() { Vec::new() } else { self.locked_topics() }
+    }
+
+    /// Refuses what would show or change something of a locked topic. It names every request, so that
+    /// nobody forgets to think of this when there is a new one.
+    fn guard(&self, request: &Request) -> Result<()> {
+        let closed = match request {
+            Request::Messages { server, topic, .. }
+            | Request::Pin { server, topic, .. }
+            | Request::Snooze { server, topic, .. }
+            | Request::Delete { server, topic, .. }
+            | Request::Restore { server, topic, .. }
+            | Request::Purge { server, topic, .. }
+            | Request::File { server, topic, .. }
+            | Request::SaveFile { server, topic, .. }
+            | Request::Act { server, topic, .. }
+            | Request::RemoveTopic { server, topic } => self.is_closed(server, topic),
+            Request::SaveTopic { server, topic, was } => {
+                self.is_closed(server, &topic.name) || was.as_ref().is_some_and(|was| self.is_closed(server, was))
+            }
+            Request::RemoveServer { url } => self.closed_topics().iter().any(|(server, _)| server == url),
+            Request::SaveLock { .. } => self.lock.has_pin() && !self.lock.is_open(),
+            // These leave out what is locked, or tell nothing of it.
+            Request::State
+            | Request::Find { .. }
+            | Request::Show { .. }
+            | Request::Publish(_)
+            | Request::MarkRead { .. }
+            | Request::Viewing { .. }
+            | Request::SaveServer { .. }
+            | Request::SignIn { .. }
+            | Request::SignOut { .. }
+            | Request::Account { .. }
+            | Request::SavePopups { .. }
+            | Request::SaveHistory { .. }
+            | Request::SaveQuiet { .. }
+            | Request::SaveRules { .. }
+            | Request::SaveCodes { .. }
+            | Request::SendFromFiles { .. }
+            | Request::PlaySound { .. }
+            | Request::StartAtLogin { .. }
+            | Request::Quit => false,
+            // These check the PIN themselves, or need none.
+            Request::SetPin { .. }
+            | Request::RemovePin { .. }
+            | Request::ResetPin
+            | Request::Unlock { .. }
+            | Request::StayUnlocked
+            | Request::Lock => false,
+        };
+        if closed {
+            bail!("Locked. Enter your PIN first.");
+        }
+        Ok(())
+    }
+
+    /// Tells the window once locked topics are closed again.
+    fn close_later(self: Rc<Self>) {
+        spawn_local(async move {
+            while let Some(left) = self.lock.left() {
+                tokio::time::sleep(left).await;
+            }
+            self.refresh().await;
+        });
+    }
+
     async fn handle(self: Rc<Self>, request: Request) -> Result<String> {
         self.busy.notify_one();
+        self.guard(&request)?;
         match request {
             Request::State => return Ok(serde_json::to_string(&self.state())?),
             Request::Messages { server, topic, search, limit, deleted, from, to, clock, pinned } => {
-                let filter =
-                    Filter { server: &server, topic: &topic, search: &search, from, to, clock, deleted, pinned };
+                let without = &self.closed_topics();
+                let (server, topic, search) = (&server, &topic, &search);
+                let filter = Filter { server, topic, search, from, to, clock, deleted, pinned, without };
                 let found = self.store.borrow().list(&filter, limit)?;
                 let rules = &self.config.borrow().rules;
                 let views: Vec<MessageView> = found.into_iter().map(|m| MessageView::new(m, rules)).collect();
@@ -223,7 +315,12 @@ impl App {
                 self.store.borrow().restore(&server, &topic, sequence.as_deref(), deletion)?;
             }
             Request::Purge { server, topic, sequence } => {
-                self.files.forget(&self.store.borrow().purge(&server, &topic, sequence.as_deref())?);
+                self.files.forget(&self.store.borrow().purge(
+                    &server,
+                    &topic,
+                    sequence.as_deref(),
+                    &self.closed_topics(),
+                )?);
             }
             Request::File { server, topic, sequence, anywhere } => {
                 let message = self.store.borrow().find(&server, &topic, &sequence)?.context("the message is gone")?;
@@ -233,7 +330,8 @@ impl App {
             }
             Request::Find { search, limit } => {
                 let store = self.store.borrow();
-                let found = store.list(&Filter { search: &search, ..Filter::default() }, limit)?;
+                let found = store
+                    .list(&Filter { search: &search, without: &self.closed_topics(), ..Filter::default() }, limit)?;
                 let found = found.into_iter().map(|stored| {
                     let (server, m) = (stored.server, stored.message);
                     let about = format!("{}, {}", self.label(&server, &m.topic), store.moment(m.time)?);
@@ -267,6 +365,7 @@ impl App {
                 }
             }
             Request::Viewing { at } => {
+                let at = at.filter(|(server, topic)| !self.is_closed(server, topic));
                 if let Some((server, topic)) = &at {
                     self.mark_read(server, topic).await?;
                 }
@@ -322,7 +421,12 @@ impl App {
                     bail!("you already have the topic {}", topic.name);
                 }
                 self.server(&server)?;
+                if topic.locked && !self.lock.has_pin() {
+                    bail!("choose a PIN first");
+                }
+                let hides = topic.hides_text();
                 let (name, old_name) = (topic.name.clone(), renamed.as_ref().unwrap_or(&topic.name).clone());
+                let hid = self.topic(&server, &old_name).is_some_and(|old| old.hides_text());
                 let was_expected = self.topic(&server, &old_name).map(|old| (old.silence_after, old.silence_by));
                 let expected_anew = was_expected != Some((topic.silence_after, topic.silence_by.clone()));
                 let old_icon = self.topic(&server, &old_name).and_then(|old| old.icon_image);
@@ -335,6 +439,10 @@ impl App {
                     }
                 })?;
                 self.forget_icon(old_icon);
+                if hides && !hid {
+                    // Those that are on screen may still tell what a message says.
+                    self.popups.close_topic(&server, &old_name).await;
+                }
                 if renamed.is_some() {
                     // Nothing may arrive under the old name anymore.
                     self.disconnect(&server);
@@ -371,6 +479,31 @@ impl App {
                 }
                 self.change_config(|config| config.codes = codes)?;
             }
+            Request::SaveLock { lock } => self.change_config(|config| config.lock = lock)?,
+            Request::SetPin { salt, proof, old } => {
+                self.lock.set(salt, proof, old.as_deref(), now())?;
+                self.clone().close_later();
+            }
+            Request::Unlock { proof } => {
+                self.lock.open(&proof, now())?;
+                self.clone().close_later();
+            }
+            Request::StayUnlocked => {
+                self.lock.stay();
+                return Ok("null".into());
+            }
+            Request::Lock => self.lock.close(),
+            Request::RemovePin { proof } => {
+                self.lock.check(&proof, now())?;
+                self.unlock_for_good()?;
+            }
+            Request::ResetPin => {
+                for (server, topic) in self.locked_topics() {
+                    self.files.forget(&self.store.borrow().clear_topic(&server, &topic)?);
+                    self.popups.close_topic(&server, &topic).await;
+                }
+                self.unlock_for_good()?;
+            }
             Request::SaveRules { rules } => self.change_config(|config| config.rules = rules)?,
             Request::SendFromFiles { on } => desktop::set_send_from_files(on)?,
             Request::PlaySound { sound } => self.popups.play(&sound).await?,
@@ -401,6 +534,7 @@ impl App {
                     silent_since: (store.heard(&s.url, &t.name).ok().flatten())
                         .filter(|(_, warned)| t.warns_of_silence() && *warned > 0)
                         .map(|(time, _)| time),
+                    closed: t.locked && !self.lock.is_open(),
                 })
                 .collect(),
         });
@@ -411,10 +545,26 @@ impl App {
             quiet: config.quiet.clone(),
             codes: config.codes.clone(),
             rules: config.rules.clone(),
+            lock: LockState {
+                settings: config.lock.clone(),
+                pin: self.lock.has_pin(),
+                salt: self.lock.salt(),
+                open: self.lock.is_open(),
+            },
             send_from_files: desktop::sends_from_files(),
             starts_at_login: desktop::starts_at_login(),
-            deleted: store.count_deleted().unwrap_or(0),
+            deleted: store.count_deleted(&self.closed_topics()).unwrap_or(0),
         }
+    }
+
+    /// Locks no topic anymore, and forgets the PIN.
+    fn unlock_for_good(&self) -> Result<()> {
+        self.change_config(|config| {
+            for topic in config.servers.iter_mut().flat_map(|s| &mut s.topics) {
+                (topic.locked, topic.locked_popup_text) = (false, false);
+            }
+        })?;
+        self.lock.forget()
     }
 
     fn change_config(&self, change: impl FnOnce(&mut Config)) -> Result<()> {
@@ -537,7 +687,7 @@ impl App {
     async fn is_on_screen(&self, server: &str, topic: &str) -> bool {
         let viewing = self.viewing.borrow().as_ref().is_some_and(|(s, t)| s == server && t == topic);
         // The window cannot say goodbye if it crashes.
-        viewing && bus::window_is_open(&self.bus).await
+        viewing && !self.is_closed(server, topic) && bus::window_is_open(&self.bus).await
     }
 
     fn is_paused(&self) -> bool {
@@ -725,7 +875,7 @@ impl App {
                     if !pinned {
                         self.store.borrow().delete(&server, &topic, Some(&sequence), deletion)?;
                         // Codes do not belong among the deleted messages, where they would stay for weeks.
-                        let files = self.store.borrow().purge(&server, &topic, Some(&sequence))?;
+                        let files = self.store.borrow().purge(&server, &topic, Some(&sequence), &[])?;
                         self.files.forget(&files);
                         self.popups.close(&server, &topic, &sequence).await;
                     }
@@ -896,7 +1046,13 @@ impl App {
 
     async fn watch_sleep(self: Rc<Self>) {
         // Where the system does not tell, a lost connection is still noticed by its silence.
-        desktop::watch_sleep(|| self.resumed.notify_waiters()).await;
+        desktop::watch_sleep(|| {
+            self.lock.close();
+            self.resumed.notify_waiters();
+            let app = self.clone();
+            spawn_local(async move { app.refresh().await });
+        })
+        .await;
     }
 
     async fn listen_to_popups(self: Rc<Self>) {
@@ -909,6 +1065,14 @@ impl App {
             return self.log(self.snooze(when.trim(), shown).await);
         }
         let token = shown.token.as_deref();
+        if self.topic(&shown.server, &shown.topic).is_some_and(|t| t.hides_text()) {
+            // Its links and buttons would tell something of the message, so the window asks for the PIN first.
+            if key == OPEN_KEY || key == PIN {
+                self.log(bus::open_window(&self.bus, Some((&shown.server, &shown.topic)), "", token).await);
+                self.popups.notifier.close(&shown.server, &shown.topic, shown.sequence.as_deref()).await;
+            }
+            return;
+        }
         let find = |sequence: &String| self.store.borrow().find(&shown.server, &shown.topic, sequence).ok()?;
         let message = shown.sequence.as_ref().and_then(find);
         let action = message.as_ref().and_then(|m| popup::buttons(m).get(key.parse::<usize>().ok()?).copied());
@@ -917,7 +1081,7 @@ impl App {
                 Some(code) => clipboard::copy(&self.bus, &code).await,
                 None => return,
             },
-            None if key != "default" => return,
+            None if key != OPEN_KEY => return,
             None => match message.as_ref().and_then(|m| m.click.as_ref()).filter(|url| is_safe_link(url)) {
                 Some(url) => open_link(url, token).await,
                 None => bus::open_window(&self.bus, Some((&shown.server, &shown.topic)), "", token).await,
@@ -952,7 +1116,8 @@ impl App {
             "" => {
                 let message = self.store.borrow().find(&shown.server, &shown.topic, &sequence)?;
                 let label = self.label(&shown.server, &shown.topic);
-                let hidden = self.config.borrow().popups.hide_text;
+                let known = self.topic(&shown.server, &shown.topic);
+                let hidden = self.config.borrow().popups.hide_text || known.is_some_and(|t| t.hides_text());
                 let title = message.map(|m| m.title).filter(|title| !title.is_empty() && !hidden);
                 self.popups.close(&shown.server, &shown.topic, &sequence).await;
                 let title = title.unwrap_or_else(|| label.clone());
