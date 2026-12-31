@@ -18,10 +18,25 @@ pub struct Config {
     pub history: History,
     pub quiet: Quiet,
     pub codes: Codes,
+    pub lock: Lock,
     #[serde(rename = "rule", skip_serializing_if = "Vec::is_empty")]
     pub rules: Vec<Rule>,
     #[serde(rename = "server")]
     pub servers: Vec<Server>,
+}
+
+/// When topics that were opened with the PIN are locked again.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct Lock {
+    /// After this many minutes without a key or the mouse in the window. 0 is only when it closes.
+    pub after: u32,
+}
+
+impl Default for Lock {
+    fn default() -> Self {
+        Self { after: 5 }
+    }
 }
 
 /// What to do with messages that hold a login code.
@@ -180,6 +195,12 @@ pub struct Topic {
     /// Warn at this time of day, like `07:00`, when nothing came since the same time a day before.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub silence_by: String,
+    /// Its messages can only be read after the user has entered the PIN.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub locked: bool,
+    /// Popups show the text all the same.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub locked_popup_text: bool,
 }
 
 impl Topic {
@@ -196,6 +217,8 @@ impl Topic {
             icon_image: None,
             silence_after: 0,
             silence_by: String::new(),
+            locked: false,
+            locked_popup_text: false,
         }
     }
 
@@ -206,6 +229,11 @@ impl Topic {
     /// Whether the user wants to know when nothing comes.
     pub fn warns_of_silence(&self) -> bool {
         self.silence_after > 0 || !self.silence_by.is_empty()
+    }
+
+    /// Whether popups must not tell what a message says.
+    pub fn hides_text(&self) -> bool {
+        self.locked && !self.locked_popup_text
     }
 
     pub fn label(&self) -> &str {

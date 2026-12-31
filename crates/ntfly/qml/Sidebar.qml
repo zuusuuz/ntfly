@@ -57,7 +57,12 @@ Rectangle {
         id: menu
         property string server
         property var topic: ({})
-        entries: [
+        // Most of what can be done with a locked topic needs the PIN first.
+        entries: topic.closed ? [
+            { name: "Unlock", path: App.openLockPath, run: () => App.open(server, topic.name) },
+            { name: "Mark as read", path: "M2 9.500l3.500 3.500 6.500-8M8.500 12l1 1 6.500-8", run: () => App.ask({ do: "mark_read", server: server, topic: topic.name }) },
+            { name: "Send test notification", path: "M2.500 9L15.500 3l-4 12.500-3-5zM8.500 10.500L15.500 3", run: () => App.sendTest(server, topic.name) }
+        ] : [
             { name: "Mark as read", path: "M2 9.500l3.500 3.500 6.500-8M8.500 12l1 1 6.500-8", run: () => App.ask({ do: "mark_read", server: server, topic: topic.name }) },
             { name: "Send test notification", path: "M2.500 9L15.500 3l-4 12.500-3-5zM8.500 10.500L15.500 3", run: () => App.sendTest(server, topic.name) },
             null,
@@ -69,6 +74,8 @@ Rectangle {
                 : { name: "Mute", path: "M5 5.500c-.3.500-.5 1-.5 1.500 0 4-1.500 5.500-1.500 5.500h9.500M6.500 3.300A4.500 4.500 0 0 1 13.500 7c0 1.500.2 2.600.5 3.500M7.500 15a1.700 1.700 0 0 0 3 0M2.500 2.500l13 13", run: () => App.mute(server, topic) },
             ...(topic.quiet ? [] : [{ name: "Mute for 1 hour", path: "M9 2.500a6.500 6.500 0 1 0 0 13 6.500 6.500 0 0 0 0-13zM9 5.500V9l2.500 1.500", run: () => App.mute(server, topic, 3600) },
                 { name: "Mute for…", path: "M9 2.500a6.500 6.500 0 1 0 0 13 6.500 6.500 0 0 0 0-13zM5.500 9h.01M9 9h.01M12.500 9h.01", run: () => App.askToMute(server, topic.name) }]),
+            topic.locked ? { name: "Lock now", path: App.lockPath, run: () => App.ask({ do: "lock" }) }
+                : { name: "Lock with a PIN", path: App.lockPath, run: () => App.lockTopic(server, topic.name) },
             { name: "Copy address", path: "M6.500 6.500h8v8h-8zM11.500 6.500v-3h-8v8h3", run: () => App.copyText(`${server}/${topic.name}`) },
             { name: "Options", path: "M3 5h7M14 5h1M3 13h1M8 13h7M12 3v4M6 11v4", run: () => App.showOptions(server, topic.name) },
             null,
@@ -220,6 +227,16 @@ Rectangle {
                                         text: "No news"
                                         color: Theme.colors.hot
                                         font.pixelSize: 12
+                                    }
+                                    Icon {
+                                        visible: topic.modelData.locked === true
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        size: 15
+                                        stroke: 1.6
+                                        color: topic.modelData.closed ? Theme.side.text : Theme.side.muted
+                                        path: topic.modelData.closed ? App.lockPath : App.openLockPath
+                                        Accessible.role: Accessible.Graphic
+                                        Accessible.name: topic.modelData.closed ? "Locked with a PIN" : "Unlocked for now"
                                     }
                                     Label {
                                         visible: topic.modelData.quiet

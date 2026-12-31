@@ -62,6 +62,8 @@ pub struct Filter<'a> {
     pub deleted: bool,
     /// Only those that are pinned.
     pub pinned: bool,
+    /// None of these topics, given as their server and name.
+    pub without: &'a [(String, String)],
 }
 
 /// What a message changed.
@@ -360,6 +362,7 @@ impl Store {
              AND (?4 IS NULL OR time >= ?4) AND (?5 IS NULL OR time < ?5)
              AND (?6 IS NULL OR CASE WHEN ?6 <= ?7 THEN minute BETWEEN ?6 AND ?7 ELSE minute >= ?6 OR minute <= ?7 END)
              AND (pinned OR NOT ?9)
+             AND NOT EXISTS (SELECT 1 FROM json_each(?10) w WHERE w.value ->> 0 = m.server AND w.value ->> 1 = m.topic)
              ORDER BY time DESC, arrival DESC LIMIT ?8",
         ))?;
         let rows = query.query_map(
@@ -372,7 +375,8 @@ impl Store {
                 start,
                 end,
                 limit,
-                filter.pinned
+                filter.pinned,
+                serde_json::to_string(filter.without)?
             ],
             |r| {
                 let json: String = r.get(0)?;
@@ -406,12 +410,28 @@ impl Store {
         Ok(())
     }
 
-    /// Removes deleted messages for good. Returns the server and the address of the files they came with.
-    pub fn purge(&self, server: &str, topic: &str, sequence: Option<&str>) -> Result<Vec<(String, String)>> {
+    /// Removes deleted messages for good, except those of some topics. Returns the server and the address of
+    /// the files they came with.
+    pub fn purge(
+        &self,
+        server: &str,
+        topic: &str,
+        sequence: Option<&str>,
+        without: &[(String, String)],
+    ) -> Result<Vec<(String, String)>> {
         self.remove(
-            "deleted IS NOT NULL AND (?2 = '' OR server = ?1 AND topic = ?2) AND (?3 IS NULL OR sequence = ?3)",
-            params![server, topic, sequence],
+            "deleted IS NOT NULL AND (?2 = '' OR server = ?1 AND topic = ?2) AND (?3 IS NULL OR sequence = ?3)
+             AND NOT EXISTS (SELECT 1 FROM json_each(?4) w
+                 WHERE w.value ->> 0 = message.server AND w.value ->> 1 = message.topic)",
+            params![server, topic, sequence, serde_json::to_string(without)?],
         )
+    }
+
+    /// Removes all messages of a topic for good, also pinned and deleted ones. Those that the server still has
+    /// do not come again.
+    pub fn clear_topic(&self, server: &str, topic: &str) -> Result<Vec<(String, String)>> {
+        self.db.execute("DELETE FROM plan WHERE server = ? AND topic = ?", params![server, topic])?;
+        self.remove("server = ?1 AND topic = ?2", params![server, topic])
     }
 
     /// Removes messages, and returns the server and the address of the files they came with.
@@ -428,11 +448,15 @@ impl Store {
         Ok(files)
     }
 
-    pub fn count_deleted(&self) -> Result<u32> {
+    /// How many deleted messages there are, except those of some topics.
+    pub fn count_deleted(&self, without: &[(String, String)]) -> Result<u32> {
         Ok(self
             .db
-            .prepare_cached("SELECT count(*) FROM message WHERE deleted IS NOT NULL")?
-            .query_row([], |r| r.get(0))?)
+            .prepare_cached(
+                "SELECT count(*) FROM message m WHERE deleted IS NOT NULL AND NOT EXISTS (
+                     SELECT 1 FROM json_each(?) w WHERE w.value ->> 0 = m.server AND w.value ->> 1 = m.topic)",
+            )?
+            .query_row([serde_json::to_string(without)?], |r| r.get(0))?)
     }
 
     /// The address of the file that came with a message.
@@ -684,15 +708,38 @@ mod tests {
         s.delete(S, "t", None, 2000).unwrap();
         assert_eq!((all(&s), s.unread(S, "t").unwrap()), (vec!["https://other b".into()], 0));
         assert_eq!(
-            (s.count_deleted().unwrap(), s.list(&Filter { deleted: true, ..Default::default() }, 9).unwrap().len()),
+            (s.count_deleted(&[]).unwrap(), s.list(&Filter { deleted: true, ..Default::default() }, 9).unwrap().len()),
             (2, 2)
         );
         // Taking back the second deletion leaves the first one.
         s.restore(S, "t", None, Some(2000)).unwrap();
         assert_eq!(all(&s), ["https://s c", "https://other b"]);
-        s.purge("", "", None).unwrap();
+        s.purge("", "", None, &[]).unwrap();
         s.restore(S, "t", None, None).unwrap();
-        assert_eq!((s.count_deleted().unwrap(), all(&s).len()), (0, 2));
+        assert_eq!((s.count_deleted(&[]).unwrap(), all(&s).len()), (0, 2));
+    }
+
+    #[test]
+    fn leaves_topics_out() {
+        let mut s = Store::in_memory().unwrap();
+        for (server, topic, id) in [(S, "t", "a"), (S, "other", "b"), ("https://b", "t", "c")] {
+            s.apply(server, &Message { topic: topic.into(), ..msg(id, 1, "message", None) }, true).unwrap();
+        }
+        let without = [(S.to_owned(), "t".to_owned())];
+        let list = |s: &Store, deleted| {
+            let filter = Filter { without: &without, deleted, ..Default::default() };
+            s.list(&filter, 9).unwrap().into_iter().map(|m| m.message.id).collect::<Vec<_>>()
+        };
+        assert_eq!(list(&s, false), ["c", "b"]);
+        s.delete(S, "t", None, 1).unwrap();
+        s.delete(S, "other", None, 1).unwrap();
+        assert_eq!((list(&s, true), s.count_deleted(&without).unwrap()), (vec!["b".to_owned()], 1));
+        s.purge("", "", None, &without).unwrap();
+        assert_eq!(s.count_deleted(&[]).unwrap(), 1);
+        // Cleared for good, and it does not come again.
+        s.clear_topic(S, "t").unwrap();
+        assert_eq!(s.count_deleted(&[]).unwrap(), 0);
+        assert_eq!(s.apply(S, &msg("a", 1, "message", None), true).unwrap(), Change::Nothing);
     }
 
     #[test]
@@ -704,7 +751,7 @@ mod tests {
             s.apply(S, &m, true).unwrap();
         }
         s.delete(S, "t", Some("a"), 5000).unwrap();
-        assert_eq!(s.purge(S, "t", None).unwrap(), [(S.into(), "a".into())]);
+        assert_eq!(s.purge(S, "t", None, &[]).unwrap(), [(S.into(), "a".into())]);
         assert_eq!(s.forget_topic(S, "t").unwrap(), [(S.into(), "b".into())]);
     }
 
@@ -739,8 +786,8 @@ mod tests {
         // Deleted ones go by the time of their deletion.
         s.delete(S, "t", None, 86_400_000 * 100).unwrap();
         s.prune(86_400 * 110, 0, 86_400 * 30).unwrap();
-        assert_eq!(s.count_deleted().unwrap(), 1);
+        assert_eq!(s.count_deleted(&[]).unwrap(), 1);
         s.prune(86_400 * 131, 0, 86_400 * 30).unwrap();
-        assert_eq!(s.count_deleted().unwrap(), 0);
+        assert_eq!(s.count_deleted(&[]).unwrap(), 0);
     }
 }

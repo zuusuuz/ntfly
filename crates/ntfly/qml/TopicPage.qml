@@ -141,6 +141,34 @@ Page {
     }
 
     Section {
+        name: "PIN lock"
+        Toggle {
+            width: parent.width
+            text: "Lock this topic with a PIN"
+            help: "The PIN only locks this topic in Ntfly on this device, so that private messages don't show on screen. The topic is not locked on the server or on other devices."
+            value: page.topic.locked === true
+            onFlipped: (on) => on ? App.lockTopic(page.server, page.topic.name) : page.change({ locked: false })
+        }
+        Toggle {
+            visible: page.topic.locked === true
+            width: parent.width
+            text: "Hide the text in popups"
+            help: "Popups for this topic say “Notification received. Unlock to view.” and have a button to enter your PIN."
+            value: page.topic.locked_popup_text !== true
+            onFlipped: (on) => page.change({ locked_popup_text: !on })
+        }
+        Setting {
+            visible: page.topic.locked === true
+            name: "PIN"
+            help: "One PIN unlocks all locked topics. You can change the PIN in Settings, under General."
+            Btn {
+                text: "Lock now"
+                onClicked: App.ask({ do: "lock" })
+            }
+        }
+    }
+
+    Section {
         id: silence
         name: "Silence alert"
         readonly property int after: page.topic.silence_after ?? 0

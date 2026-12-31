@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     codes,
-    config::{Codes, Effect, History, Popups, Quiet, Rule, Server, Topic},
+    config::{Codes, Effect, History, Lock, Popups, Quiet, Rule, Server, Topic},
     emoji,
     message::Message,
     message::{Action, Media, is_safe_link},
@@ -188,6 +188,31 @@ pub enum Request {
     SaveCodes {
         codes: Codes,
     },
+    SaveLock {
+        lock: Lock,
+    },
+    /// Sets the PIN for locked topics, or changes it, which takes the proof of the `old` one. Locked topics
+    /// are open after this. A proof is what the window makes of the PIN and the salt with a slow hash, so
+    /// that the PIN itself is never on the bus or in a file.
+    SetPin {
+        salt: String,
+        proof: String,
+        #[serde(default)]
+        old: Option<String>,
+    },
+    /// Unlocks all topics for good.
+    RemovePin {
+        proof: String,
+    },
+    /// For a PIN that was forgotten: removes it, and the messages of all locked topics for good.
+    ResetPin,
+    /// Opens the locked topics for a minute.
+    Unlock {
+        proof: String,
+    },
+    /// Keeps them open for another minute, if they are.
+    StayUnlocked,
+    Lock,
     /// Adds "Send with Ntfly" to the menus of the file managers that are installed, or removes it.
     SendFromFiles {
         on: bool,
@@ -280,11 +305,23 @@ pub struct State {
     pub quiet: Quiet,
     pub codes: Codes,
     pub rules: Vec<Rule>,
+    pub lock: LockState,
     pub starts_at_login: bool,
     /// Whether the file managers offer to send files.
     pub send_from_files: bool,
     /// How many messages can be brought back.
     pub deleted: u32,
+}
+
+#[derive(Debug, Serialize)]
+pub struct LockState {
+    #[serde(flatten)]
+    pub settings: Lock,
+    /// Whether there is a PIN, and what belongs into its proof.
+    pub pin: bool,
+    pub salt: String,
+    /// Whether the PIN was entered, so that locked topics can be read.
+    pub open: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -305,6 +342,8 @@ pub struct TopicState {
     pub unread: u32,
     /// Nothing came for longer than the user expects, since this time.
     pub silent_since: Option<i64>,
+    /// Its messages can only be read once the PIN is entered.
+    pub closed: bool,
 }
 
 /// A message that a search found, for other programs to list.

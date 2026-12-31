@@ -55,6 +55,9 @@ fn main() {
         "SettingsPopups",
         "HowLong",
         "PinnedBar",
+        "PinDialog",
+        "PinField",
+        "LockPane",
         "SavedMessages",
         "TokenLink",
         "Sidebar",
@@ -72,6 +75,7 @@ fn main() {
         .file("src/backend.rs")
         .cpp_file("cpp/highlighter.cpp")
         .cpp_file("cpp/icon.cpp")
+        .cpp_file("cpp/idle.cpp")
         .cpp_file("cpp/window.cpp")
         .include_dir("cpp")
         .build();

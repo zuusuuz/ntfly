@@ -394,6 +394,69 @@ async fn shows_updates_and_survives_a_restart() {
     ask(json!({"do": "mark_read"})).await.unwrap();
     let base = setup.popup_count();
 
+    // A locked topic tells nothing without the PIN, wherever one asks.
+    let lock = |locked| json!({"do": "save_topic", "server": setup.url, "topic": {"name": "home", "locked": locked}});
+    assert!(ask(lock(true)).await.unwrap_err().to_string().contains("PIN"));
+    let (salt, pin, wrong) = ("5".repeat(32), "a".repeat(64), "b".repeat(64));
+    ask(json!({"do": "set_pin", "salt": salt, "proof": pin})).await.unwrap();
+    ask(lock(true)).await.unwrap();
+    setup
+        .publish(json!({"topic": "home", "title": "Secret", "message": "a dull code 123456", "click": clicked,
+        "actions": [{"action": "view", "label": "Secret too", "url": clicked}]}))
+        .await;
+    let popup = setup.popup(base).await;
+    assert_eq!((popup.summary.as_str(), popup.body.as_str()), ("home", "Notification received. Unlock to view."));
+    assert_eq!(popup.actions, ["default", "Open", "pin", "Enter PIN", "snooze", "Snooze"]);
+    assert_eq!(popup.image, None, "the colour of a rule must not tell that its words are in the message");
+    assert_eq!(list("home", "Secret").await[0]["title"], "Secret");
+    let secret = list("home", "Secret").await[0]["sequence"].clone();
+    ask(json!({"do": "lock"})).await.unwrap();
+    let state = ask(json!({"do": "state"})).await.unwrap();
+    assert_eq!(state["servers"][0]["topics"][0]["closed"], true);
+    assert_eq!((&state["lock"]["pin"], &state["lock"]["open"]), (&json!(true), &json!(false)));
+    assert!(!state.to_string().contains(&pin));
+    for request in [
+        json!({"do": "messages", "topic": "home", "limit": 9}),
+        json!({"do": "messages", "topic": "home", "limit": 9, "deleted": true}),
+        json!({"do": "messages", "topic": "home", "limit": 9, "pinned": true}),
+        json!({"do": "file", "topic": "home", "sequence": secret}),
+        json!({"do": "save_file", "topic": "home", "sequence": secret, "to": "/tmp/no"}),
+        json!({"do": "act", "topic": "home", "sequence": secret, "index": 0}),
+        json!({"do": "delete", "topic": "home"}),
+        json!({"do": "remove_topic", "topic": "home"}),
+        json!({"do": "save_topic", "topic": {"name": "home"}}),
+        json!({"do": "save_topic", "was": "home", "topic": {"name": "elsewhere"}}),
+        json!({"do": "remove_server", "url": setup.url}),
+        json!({"do": "save_lock", "lock": {"after": 0}}),
+        json!({"do": "set_pin", "salt": salt, "proof": wrong}),
+    ] {
+        let mut request = request;
+        request["server"] = json!(setup.url);
+        assert!(ask(request.clone()).await.is_err(), "{request}");
+    }
+    assert!(all().await.iter().all(|m| m["topic"] != "home"));
+    assert_eq!(ask(json!({"do": "find", "search": "Secret", "limit": 9})).await.unwrap(), json!([]));
+    assert!(ask(json!({"do": "unlock", "proof": wrong})).await.unwrap_err().to_string().contains("wrong"));
+    ask(json!({"do": "stay_unlocked"})).await.unwrap();
+    assert!(ask(json!({"do": "messages", "server": setup.url, "topic": "home", "limit": 9})).await.is_err());
+    // A topic that is on screen gets no popups, but not while it is locked.
+    let base = setup.popup_count();
+    ask(json!({"do": "viewing", "at": [setup.url, "home"]})).await.unwrap();
+    setup.publish(json!({"topic": "home", "message": "hidden"})).await;
+    assert_eq!(setup.popup(base).await.body, "Notification received. Unlock to view.");
+    ask(json!({"do": "unlock", "proof": pin})).await.unwrap();
+    assert_eq!(list("home", "").await[0]["brief"], "hidden");
+    ask(json!({"do": "delete", "server": setup.url, "topic": "quiet"})).await.unwrap();
+    // A forgotten PIN costs the messages of locked topics, but no others.
+    let others = all().await.iter().filter(|m| m["topic"] != "home").count();
+    ask(json!({"do": "lock"})).await.unwrap();
+    ask(json!({"do": "reset_pin"})).await.unwrap();
+    let state = ask(json!({"do": "state"})).await.unwrap();
+    assert_eq!((&state["lock"]["pin"], &state["servers"][0]["topics"][0]["closed"]), (&json!(false), &json!(false)));
+    assert_eq!((list("home", "").await, all().await.len()), (json!([]), others));
+    ask(json!({"do": "mark_read"})).await.unwrap();
+    let base = setup.popup_count();
+
     // The server restarts. A message sent meanwhile is shown once, and nothing is shown twice.
     tokio::time::sleep(Duration::from_millis(1500)).await; // ntfy writes its cache in batches
     drop(ntfy);

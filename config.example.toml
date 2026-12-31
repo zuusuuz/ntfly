@@ -24,6 +24,8 @@ name = "example-topic"
 # sound = "chime"              # instead of the sound below
 # silence_after = 1440         # warn when nothing came for this many minutes
 # silence_by = "08:00"         # or: warn at this time when nothing came since the day before
+# locked = true                # its messages need the PIN, which is chosen in the window
+# locked_popup_text = true     # popups show the text although the topic is locked
 # icon = "server"              # the name of an icon in the window, or "text:NB" for letters
 # icon_color = "#3d86c6"
 
@@ -39,6 +41,9 @@ snooze = true                  # a button that brings the popup back later
 [codes]
 copy = true                    # a button on popups that copies a login code
 delete_after = 0               # minutes after which messages with a login code are deleted for good; 0 keeps them
+
+[lock]
+after = 5                      # minutes without use after which locked topics close again; 0 waits until the window closes
 
 [history]
 days = 90                      # 0 keeps everything

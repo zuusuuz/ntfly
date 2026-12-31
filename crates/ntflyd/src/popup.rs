@@ -18,6 +18,10 @@ use crate::{notifier::Notifier, sounds};
 
 /// The keys of our own buttons. Those of a message have numbers.
 pub const COPY: &str = "copy";
+/// Opens the window, which asks for the PIN.
+pub const PIN: &str = "pin";
+/// A click on the popup itself.
+pub const OPEN_KEY: &str = "default";
 pub const SNOOZE: &str = "snooze";
 /// In minutes, except for the last one.
 pub const SNOOZES: [(&str, &str); 3] =
@@ -82,7 +86,7 @@ pub struct Notice<'a> {
     pub sound: Sound,
 }
 
-const OPEN: (&str, &str) = ("default", "Open");
+const OPEN: (&str, &str) = (OPEN_KEY, "Open");
 
 impl<'a> Notice<'a> {
     fn new(label: &'a str, title: &'a str, body: &'a str) -> Self {
@@ -113,6 +117,8 @@ impl Popups {
         let label = topic.label();
         let can = self.notifier.abilities().await?;
         let options = self.options.borrow().clone();
+        let locked = topic.hides_text();
+        let hide = options.hide_text || locked;
         let target = if can.markup { Target::Markup } else { Target::Plain };
         let markdown = match options.markdown {
             Markdown::Auto => m.is_markdown(),
@@ -121,8 +127,8 @@ impl Popups {
         };
 
         let (icons, tags) = emoji::split(&m.tags);
-        let title = if m.title.is_empty() || options.hide_text { label } else { &m.title };
-        let mut summary = if options.hide_text { String::new() } else { icons.join(" ") };
+        let title = if m.title.is_empty() || hide { label } else { &m.title };
+        let mut summary = if hide { String::new() } else { icons.join(" ") };
         if !summary.is_empty() {
             summary.push(' ');
         }
@@ -136,19 +142,24 @@ impl Popups {
         if !tags.is_empty() {
             body.push_str(&plain(format!("\nTags: {}", tags.join(", "))));
         }
-        if options.hide_text {
+        if locked {
+            body = "Notification received. Unlock to view.".into();
+        } else if hide {
             body = "New message".into();
         }
 
         let actions = buttons(m);
         let keys: Vec<String> = (0..actions.len()).map(|i| i.to_string()).collect();
-        let copy = codes::find(&m.title, &m.message).filter(|_| offer_code);
-        let copy = copy.map(|code| if options.hide_text { "Copy code".into() } else { format!("Copy {code}") });
+        let copy = codes::find(&m.title, &m.message).filter(|_| offer_code && !locked);
+        let copy = copy.map(|code| if hide { "Copy code".into() } else { format!("Copy {code}") });
         let mut buttons = Vec::new();
         if can.buttons {
             // Clicking the popup opens its link, or else the window.
             buttons.push(OPEN);
-            if !options.hide_text {
+            if locked {
+                buttons.push((PIN, "Enter PIN"));
+            }
+            if !hide {
                 buttons.extend(keys.iter().zip(&actions).map(|(key, action)| (key.as_str(), action.label.as_str())));
             }
             buttons.extend(copy.as_deref().map(|copy| (COPY, copy)));

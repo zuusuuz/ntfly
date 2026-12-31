@@ -47,7 +47,7 @@ Item {
         draftOf = App.current ? `${App.current.server} ${App.current.topic}` : ""
         fill(drafts[draftOf])
         note = ""
-        area.forceActiveFocus()
+        if (visible) area.forceActiveFocus()
     }
     function fill(draft) {
         area.text = draft?.text ?? ""
