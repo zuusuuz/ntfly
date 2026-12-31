@@ -5,7 +5,18 @@ set -eu
 cd "$(dirname "$0")/.."
 . /etc/os-release
 echo "=== $PRETTY_NAME"
-quietly() { "$@" >/tmp/log 2>&1 || { tail -30 /tmp/log; exit 1; }; }
+# Installs something. The servers of the distributions fail now and then, so it tries three times.
+quietly() {
+    for wait in 20 60 0; do
+        "$@" >/tmp/log 2>&1 && return
+        echo "Failed: $*"
+        head -15 /tmp/log
+        echo ...
+        tail -30 /tmp/log
+        sleep $wait
+    done
+    exit 1
+}
 case "$ID" in
 debian | ubuntu)
     export DEBIAN_FRONTEND=noninteractive
