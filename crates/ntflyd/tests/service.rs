@@ -107,6 +107,8 @@ impl Setup {
         let program = std::env::var("NTFY_BIN").expect("NTFY_BIN must name the ntfy server program");
         let child = Command::new(program)
             .args(["serve", "--listen-http", self.url.strip_prefix("http://").unwrap(), "--base-url", &self.url])
+            // By default, 60 requests are the most in a short time.
+            .args(["--visitor-request-limit-burst", "1000"])
             .arg("--cache-file")
             .arg(self.dir.join("cache.db"))
             .arg("--attachment-cache-dir")
