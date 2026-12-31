@@ -32,6 +32,7 @@ jobs:
             ~/.cargo/registry
             target
           key: windows-${{ hashFiles('Cargo.lock', '.cargo/config.toml') }}
+          restore-keys: windows-
       - name: Build
         run: cargo test --locked --no-run -p ntflyd -p ntfly-core; if ($?) { cargo build --locked --release -p ntflyd }
       - uses: actions/cache/save@v4
@@ -89,6 +90,7 @@ jobs:
             ~/.cargo/registry
             target/release
           key: installer-${{ hashFiles('Cargo.lock', '.cargo/config.toml') }}
+          restore-keys: installer-
       - uses: actions/cache/restore@v4
         id: qt
         with:
