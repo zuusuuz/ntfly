@@ -10,6 +10,8 @@ Rectangle {
     component Entry: T.AbstractButton {
         id: entry
         property bool open: false
+        /// It is being dragged, over others.
+        property bool lifted: false
         width: parent.width
         height: Theme.shape.row
         hoverEnabled: true
@@ -17,7 +19,7 @@ Rectangle {
         Accessible.name: text
         background: Rectangle {
             radius: Theme.r
-            color: entry.open || entry.hovered ? Theme.side.soft : "transparent"
+            color: entry.lifted ? Qt.tint(Theme.side.bg, Theme.side.soft) : entry.open || entry.hovered ? Theme.side.soft : "transparent"
             border.width: entry.visualFocus ? 2 : entry.open && Theme.shape.ring && Theme.outlines ? 1 : 0
             border.color: Theme.accent
             opacity: entry.hovered && !entry.open && Theme.shape.ring ? 0.6 : 1
@@ -84,12 +86,25 @@ Rectangle {
         ]
     }
 
+    /// Whether the mouse holds a topic.
+    property bool held: false
+    /// Which way the list goes while a topic is dragged to its edge.
+    property int towards: 0
+    Timer {
+        interval: 16
+        repeat: true
+        running: sidebar.towards !== 0
+        onTriggered: flick.contentY = Math.max(0, Math.min(flick.contentHeight - flick.height, flick.contentY + 7 * sidebar.towards))
+    }
+
     Flickable {
         id: flick
         anchors { left: parent.left; right: parent.right; top: parent.top; bottom: foot.top }
         contentHeight: list.height + 24
         clip: true
         boundsBehavior: Flickable.StopAtBounds
+        // The mouse moves topics instead.
+        interactive: !sidebar.held
         T.ScrollBar.vertical: ScrollBar { on: Theme.side }
 
         Column {
@@ -129,6 +144,11 @@ Rectangle {
                     readonly property var server: modelData.server
                     width: list.width
                     spacing: 2
+                    // Which topic is being dragged, how far, and where it would go.
+                    property int from: -1
+                    property real way: 0
+                    readonly property real step: Theme.shape.row + spacing
+                    readonly property int to: Math.max(0, Math.min(modelData.topics.length - 1, from + Math.round(way / step)))
 
                     Item {
                         width: parent.width
@@ -177,6 +197,64 @@ Rectangle {
                             open: App.view === "topic" && App.current?.server === group.server.url
                                 && App.current?.topic === modelData.name
                             onClicked: App.open(group.server.url, modelData.name)
+                            lifted: group.from === index
+                            z: lifted ? 1 : 0
+                            // The others make room.
+                            readonly property real aside: group.from < 0 || lifted ? 0
+                                : index > group.from && index <= group.to ? -group.step
+                                : index < group.from && index >= group.to ? group.step : 0
+                            property bool slides: false
+                            transform: Translate {
+                                y: topic.lifted ? group.way : topic.aside
+                                Behavior on y {
+                                    enabled: topic.slides && !topic.lifted
+                                    NumberAnimation { duration: 120; easing.type: Easing.OutCubic }
+                                }
+                            }
+                            Connections {
+                                target: group
+                                // Once dropped, all of them are in their places already.
+                                function onFromChanged() { topic.slides = group.from >= 0 }
+                            }
+                            PointHandler {
+                                acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad | PointerDevice.Stylus
+                                onActiveChanged: sidebar.held = active
+                            }
+                            DragHandler {
+                                id: drag
+                                acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad | PointerDevice.Stylus
+                                enabled: group.modelData.topics.length > 1
+                                target: null
+                                xAxis.enabled: false
+                                cursorShape: Qt.ClosedHandCursor
+                                property real start
+                                readonly property real at: centroid.scenePosition.y
+                                function follow() {
+                                    if (!active) return
+                                    const y = flick.mapFromItem(null, 0, at).y
+                                    // Not beyond the first and the last one.
+                                    group.way = Math.max(-topic.index * group.step, Math.min((group.modelData.topics.length - 1 - topic.index) * group.step, y + flick.contentY - start))
+                                    sidebar.towards = y < 24 && flick.contentY > 0 ? -1 : y > flick.height - 24 && flick.contentY < flick.contentHeight - flick.height ? 1 : 0
+                                }
+                                onAtChanged: follow()
+                                onActiveChanged: {
+                                    if (active) {
+                                        start = flick.mapFromItem(null, 0, centroid.scenePressPosition.y).y + flick.contentY
+                                        group.way = 0
+                                        group.from = topic.index
+                                        return follow()
+                                    }
+                                    const from = group.from, to = group.to
+                                    sidebar.towards = 0
+                                    group.from = -1
+                                    if (from >= 0 && from !== to) App.moveTopic(group.server.url, from, to)
+                                }
+                            }
+                            Connections {
+                                target: flick
+                                enabled: drag.active
+                                function onContentYChanged() { drag.follow() }
+                            }
                             readonly property bool showsMenu: menu.visible && menu.server === group.server.url && menu.topic.name === modelData.name
                             MouseArea {
                                 anchors.fill: parent

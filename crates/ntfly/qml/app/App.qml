@@ -349,6 +349,17 @@ QtObject {
         messages = messages.slice(0, limit)
         mayHaveOlder = true
     }
+    /// Moves a topic to another place among those of its server.
+    function moveTopic(server, from, to) {
+        const topics = [...servers.find((s) => s.server.url === server).topics]
+        topics.splice(to, 0, ...topics.splice(from, 1))
+        servers = servers.map((s) => s.server.url === server ? Object.assign({}, s, { topics: topics }) : s)
+        ask({ do: "order_topics", server: server, topics: topics.map((t) => t.name) }, (ok, why) => {
+            if (ok) return
+            say(`The new order was not saved: ${why}`)
+            refresh()
+        })
+    }
     /// Which message it is, among all topics.
     function keyOf(m) {
         return `${m.server} ${m.topic} ${m.sequence}`
