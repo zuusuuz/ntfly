@@ -7,8 +7,8 @@ The files are on the [releases page](https://github.com/zuusuuz/ntfly/releases).
 | System | File | Tried on |
 | --- | --- | --- |
 | [Windows](#windows) | `-setup.exe`, or `-portable.zip` | Windows 11, Windows Server 2025 |
-| [Any Linux: Flatpak](#flatpak) | `.flatpak` | FLATPAK_TRIED |
-| [Any Linux: AppImage](#appimage) | `.AppImage` | PORTABLE_TRIED |
+| [Any Linux: Flatpak](#flatpak) | `.flatpak` | Arch, CachyOS with KDE Plasma, Ubuntu 26.04 |
+| [Any Linux: AppImage](#appimage) | `.AppImage` | Debian 12 and 13, Ubuntu 22.04 to 26.04, Fedora 43 to 45, openSUSE Tumbleweed and Leap 16, Arch |
 | [Debian, Ubuntu](#debian-and-ubuntu) | `.deb` | Debian 12 and 13, Ubuntu 24.04 and 26.04 |
 | [Fedora, openSUSE Tumbleweed](#fedora-and-opensuse-tumbleweed) | `.rpm` | Fedora 43, 44 and 45, openSUSE Tumbleweed |
 | [Any Linux: by hand](#targz) | `.tar.gz` | the same as the AppImage |

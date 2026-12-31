@@ -51,6 +51,12 @@ jobs:
           aqt install-qt linux desktop $QT linux_gcc_64 -O /opt/Qt -m qtmultimedia qtimageformats
           echo "/opt/Qt/$QT/gcc_64/bin" >> "$GITHUB_PATH"
       - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            target/release
+          key: portable-${{ hashFiles('Cargo.lock', '.cargo/config.toml') }}
       - name: Build
         run: packaging/portable/build.sh
       - uses: actions/upload-artifact@v4
@@ -74,6 +80,12 @@ jobs:
           curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal > /dev/null
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
       - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            target/release
+          key: deb-${{ hashFiles('Cargo.lock', '.cargo/config.toml') }}
       - name: Build
         run: |
           cargo install --locked cargo-deb
@@ -92,6 +104,12 @@ jobs:
       - name: Get the tools
         run: dnf install -y -q git cargo gcc-c++ cmake qt6-qtbase-devel qt6-qtdeclarative-devel > /dev/null
       - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            target/release
+          key: rpm-${{ hashFiles('Cargo.lock', '.cargo/config.toml') }}
       - name: Build
         run: |
           cargo install --locked cargo-generate-rpm
