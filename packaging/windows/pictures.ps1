@@ -56,7 +56,7 @@ function Look($name, $rgb) {
     $screen.Save((Join-Path (Resolve-Path $shots) "picture-$name.png"))
     $bytes = [byte[]]::new($area.Width * $area.Height * 4)
     Move-Pixels $screen $bytes 'out'
-    , $tools::Find($bytes, $area.Width, $rgb)
+    $tools::Find($bytes, $area.Width, $rgb)
 }
 function Press($keys) {
     foreach ($key in $keys) { $tools::keybd_event($key, 0, 0, [IntPtr]::Zero) }

@@ -27,6 +27,7 @@ A native [ntfy](https://ntfy.sh) client for Linux and Windows: small, quick, and
 - Login codes (2FA) are recognised: a button on the popup copies the code, and these messages can be deleted by themselves after some minutes
 - A silence alert for topics that should report regularly, such as nightly backups
 - Search from KRunner on KDE (put `ntfy` in front of the words to see messages first), and sending from a terminal
+- Pictures in popups, large on Windows and KDE
 - Notification sounds, a minimum priority, and popups without the text
 - A GIF button that searches Giphy, with your own free key
 - Six themes, light and dark, with colours you can change. It follows the desktop's look unless you pick one, and Breeze and Darkly take the colours of KDE's colour scheme. A topic can have a theme of its own.
@@ -104,7 +105,7 @@ GitHub does the same for every pull request: the installer is among the files of
 - The request of an `http` button never carries a server's login or client certificate.
 - Redirects from an ntfy server are refused.
 - Giphy is only contacted after you add a key and press the GIF button, or to show a GIF from there.
-- Images load by themselves only from the ntfy server. For others there is a button, because loading them tells their server that you read the message. You can change that in the settings. Videos and sounds load only once you press play. What a file is, is told from its content: PNG, JPEG, GIF and WebP images and common video and sound files are accepted, and anything else opens in the browser.
+- Images load by themselves only from the ntfy server, in messages and in popups. For others there is a button, because loading them tells their server that you read the message. You can change that in the settings. Videos and sounds load only once you press play. What a file is, is told from its content: PNG, JPEG, GIF and WebP images and common video and sound files are accepted, and anything else opens in the browser.
 
 - The PIN lock is for people who look at your screen or use your session. The background service refuses to hand out messages of locked topics, to the window, KRunner and other programs, until the PIN is entered. The PIN is kept only as a slow hash (Argon2id), and wrong attempts make you wait. Messages are not encrypted on the disk, so the PIN does not stop someone who can read your files. A topic is not locked on the server or on other devices either. If you forget the PIN, it can be removed together with the messages of all locked topics.
 - Login codes are looked for on your computer only. Messages that are deleted for having one are deleted permanently from this computer. The ntfy server keeps its copy until that expires, usually 12 hours.

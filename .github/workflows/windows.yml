@@ -25,7 +25,8 @@ jobs:
       NTFY_URL: http://127.0.0.1:2586
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/cache@v4
+      - uses: actions/cache/restore@v4
+        id: built
         with:
           path: |
             ~/.cargo/registry
@@ -33,6 +34,13 @@ jobs:
           key: windows-${{ hashFiles('Cargo.lock', '.cargo/config.toml') }}
       - name: Build
         run: cargo test --locked --no-run -p ntflyd -p ntfly-core; if ($?) { cargo build --locked --release -p ntflyd }
+      - uses: actions/cache/save@v4
+        if: steps.built.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: windows-${{ hashFiles('Cargo.lock', '.cargo/config.toml') }}
       - name: Start an ntfy server
         run: |
           $zip = "ntfy_$($env:NTFY.TrimStart('v'))_windows_amd64.zip"
