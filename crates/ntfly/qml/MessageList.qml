@@ -1,5 +1,4 @@
 import QtQuick
-import QtQuick.Templates as T
 import io.github.zuusuuz.ntfly
 
 /// The messages of the open topic, with the newest at the bottom or at the top.
@@ -56,8 +55,6 @@ Item {
         footer: Item { height: area.down ? 20 : 24 }
         section.property: "day"
         cacheBuffer: 400
-        T.ScrollBar.vertical: ScrollBar { look: area.look }
-
         property bool atNewest: true
         readonly property bool isAtNewest: area.down ? atYBeginning : atYEnd
         readonly property bool isAtOldest: area.down ? atYEnd : atYBeginning
@@ -74,6 +71,7 @@ Item {
             id: row
             required property int index
             required property string json
+            required property string key
             readonly property bool isOnScreen: y + height > list.contentY && y < list.contentY + list.height
             // Only the topmost message of a day has the day above it.
             readonly property string above: area.down ? ListView.previousSection : ListView.nextSection
@@ -86,7 +84,11 @@ Item {
             z: hover.hovered ? 1 : 0
             HoverHandler { id: hover }
             // A player that opens would otherwise push itself out of view.
-            onHeightChanged: if (App.watching !== "" && App.watching === message.message.server + message.message.topic + message.message.sequence) Qt.callLater(list.show, index)
+            onHeightChanged: {
+                bar.report(key, height)
+                if (App.watching !== "" && App.watching === message.message.server + message.message.topic + message.message.sequence) Qt.callLater(list.show, index)
+            }
+            Component.onCompleted: bar.report(key, height)
             Text {
                 visible: row.startsDay
                 x: message.x + 4
@@ -109,6 +111,7 @@ Item {
                 width: Math.min(820, parent.width - 2 * area.side)
                 message: JSON.parse(row.json)
                 playing: row.isOnScreen
+                room: Math.floor(list.contentY + list.height - row.y - y)
                 first: row.startsDay || row.index === (area.down ? 0 : list.count - 1)
                 last: row.grouped && row.ListView.section !== row.below || row.index === (area.down ? list.count - 1 : 0)
             }
@@ -123,6 +126,19 @@ Item {
         }
     }
 
+    MessageScroll {
+        id: bar
+        look: area.look
+        list: list
+        orientation: Qt.Vertical
+        x: parent.width - width
+        y: list.y
+        height: list.height
+        // Dragging it is no movement of the list either. Without this, the list would go back to the
+        // newest message whenever another one is made on the way.
+        onPressedChanged: list.atNewest = !pressed && list.isAtNewest
+    }
+
     // The mouse wheel ends no movement, so the list looks where it left it.
     WheelHandler {
         acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
@@ -134,15 +150,25 @@ Item {
         }
     }
 
-    Btn {
-        look: area.look
-        anchors.horizontalCenter: parent.horizontalCenter
+    // Many themes have buttons that let through what is behind, which here are messages.
+    Rectangle {
+        // At the right end of the messages.
+        x: Math.round((parent.width + Math.min(820, parent.width - 2 * area.side)) / 2) - width - 10
         y: area.down ? list.y + 10 : parent.height - height - (App.notice ? 64 : 10)
-        visible: !list.atNewest && !list.isAtNewest
-        text: "Newest"
-        on: look.page
-        line: look.page.line
-        onClicked: App.jumpToNewest()
+        width: newest.width
+        height: newest.height
+        // The panels of the reply bar open in the same place.
+        visible: !list.atNewest && !list.isAtNewest && !App.panelOpen
+        radius: look.r
+        color: look.page.bg
+        Btn {
+            id: newest
+            look: area.look
+            text: "Newest"
+            on: look.page
+            line: look.page.line
+            onClicked: App.jumpToNewest()
+        }
     }
 
     Text {

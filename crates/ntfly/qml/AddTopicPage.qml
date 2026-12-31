@@ -65,13 +65,23 @@ Flickable {
                 Labelled {
                     width: parent.width
                     name: "Topic"
-                    help: "Letters, numbers, - and _. On a public server, anyone who knows the topic name can read its messages."
+                    help: "Letters, numbers, - and _. On a public server, anyone who knows the topic name can read its messages, so a random name is safer there."
                     Field {
                         id: name
-                        width: parent.width
+                        width: parent.width - random.width - 8
                         maximumLength: 64
                         onAccepted: page.add()
                         Component.onCompleted: forceActiveFocus()
+                    }
+                    Btn {
+                        id: random
+                        anchors.right: parent.right
+                        text: "Random name"
+                        line: Theme.card.line
+                        onClicked: {
+                            name.text = App.backend.randomName()
+                            name.forceActiveFocus()
+                        }
                     }
                 }
                 Labelled {

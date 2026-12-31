@@ -101,9 +101,15 @@ Item {
     }
     HoverHandler { id: hover }
 
+    /// How much of its height there is room for. Its surface ends there, with its corners and its line.
+    property real room: height
+    readonly property bool cut: room < height
+
     Card {
+        id: surface
         look: item.look
-        anchors.fill: parent
+        width: parent.width
+        height: Math.min(item.height, Math.max(even ? 0 : topRadius + bottomRadius, item.room))
         line: item.mark !== "" ? item.mark : item.urgent ? look.colors.hot : look.colors.cardLine
         fill: item.mark !== "" ? Themes.mix(item.mark, item.look.card.bg, 0.16) : item.look.card.bg
         radius: item.joined ? 6 : item.look.shape.rc
@@ -154,6 +160,17 @@ Item {
         font.family: look.font
         font.pixelSize: look.smallSize
         textFormat: Text.PlainText
+    }
+
+    // Where it is cut, what it holds goes on below its line.
+    Rectangle {
+        visible: item.cut && surface.line.a > 0
+        z: 1
+        x: surface.bottomRadius
+        y: surface.height - 1
+        width: parent.width - 2 * x
+        height: 1
+        color: surface.line
     }
 
     Column {

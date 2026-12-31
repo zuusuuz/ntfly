@@ -16,7 +16,13 @@ Rectangle {
     signal picked(var value)
 
     implicitHeight: look.control
-    implicitWidth: row.implicitWidth
+    implicitWidth: row.implicitWidth + 2 * gap
+    /// Between the choices, and around them.
+    readonly property int gap: 3
+    // Some themes have fields of about the colour that marks things elsewhere.
+    readonly property color field: on.field
+    readonly property color soft: Math.abs(Qt.color(on.soft).hslLightness - field.hslLightness) < 0.04 && Qt.color(on.soft).hslSaturation < 0.1
+        ? Qt.tint(field, Qt.alpha(on.text, 0.16)) : on.soft
     radius: look.r
     color: on.field
     border.color: on.line
@@ -25,14 +31,15 @@ Rectangle {
     Row {
         id: row
         anchors.fill: parent
-        anchors.margins: 1
+        anchors.margins: segments.gap
+        spacing: segments.gap
         Repeater {
             model: segments.choices
             T.AbstractButton {
                 id: choice
                 required property var modelData
                 readonly property bool isPicked: segments.value === modelData.value
-                width: segments.even ? row.width / segments.choices.length : implicitWidth
+                width: segments.even ? (row.width + row.spacing) / segments.choices.length - row.spacing : implicitWidth
                 height: row.height
                 implicitWidth: name.implicitWidth + 22
                 hoverEnabled: true
@@ -42,8 +49,9 @@ Rectangle {
                 Accessible.checked: isPicked
                 onClicked: segments.picked(modelData.value)
                 background: Rectangle {
-                    radius: Math.max(0, look.r - 1)
-                    color: choice.isPicked || choice.hovered ? segments.on.soft : "transparent"
+                    radius: Math.max(2, look.r - segments.gap)
+                    // The one under the mouse must not look like the one that is picked.
+                    color: choice.isPicked ? segments.soft : choice.hovered ? Qt.alpha(segments.soft, 0.4) : "transparent"
                     border.width: choice.visualFocus ? 2 : 0
                     border.color: look.accent
                 }

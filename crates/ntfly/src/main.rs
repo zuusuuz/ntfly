@@ -49,6 +49,7 @@ fn main() -> ExitCode {
 
     let mut app = QGuiApplication::new();
     QGuiApplication::set_desktop_file_name(&QString::from(APP_ID));
+    backend::qobject::use_native_text();
     let mut engine = QQmlApplicationEngine::new();
     if let Some(mut engine) = engine.as_mut() {
         // Qt looks here by itself only since 6.5.
