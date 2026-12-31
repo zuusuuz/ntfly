@@ -35,9 +35,12 @@ impl Api {
 
 /// Makes this the one service that programs reach, and passes on what they ask.
 pub async fn start(requests: UnboundedSender<(Request, Answer)>) -> Result<Bus> {
-    let bus = Bus::session().await.context("no desktop session was found")?;
-    bus.object_server().at(runner::PATH, Runner::new(requests.clone())).await?;
-    bus.object_server().at(SERVICE_PATH, Api(requests)).await?;
+    // Both are there before the name is. The window calls as soon as it sees the name, and a call that came
+    // before the objects were ready would never be answered.
+    let bus = zbus::connection::Builder::session()
+        .serve_at(runner::PATH, Runner::new(requests.clone()))
+        .serve_at(SERVICE_PATH, Api(requests));
+    let bus = bus.build().await.context("no desktop session was found")?;
     // Owning the name also makes sure that only one copy runs. The default flags would let a
     // second copy take the name over, so ask only not to wait for it.
     match bus.request_name_with_flags(APP_ID, fdo::RequestNameFlags::DO_NOT_QUEUE).await {

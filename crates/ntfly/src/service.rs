@@ -80,13 +80,14 @@ pub fn first_window(server: &str, topic: &str, file: &str, search: &str) -> Resu
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
     let (called, calls) = unbounded_channel();
     let bus = runtime.block_on(async {
-        let bus = Connection::session().await.context("no desktop session was found")?;
         if !topic.is_empty() || !file.is_empty() {
             let token = String::new();
             let (server, topic, file, search) = (server.into(), topic.into(), file.into(), search.into());
             let _ = called.send(News::Called { server, topic, file, search, token });
         }
-        bus.object_server().at(WINDOW_PATH, Window(called)).await?;
+        // Calls that come right after the name is there get lost if the object is only added afterwards.
+        let bus = zbus::connection::Builder::session().serve_at(WINDOW_PATH, Window(called));
+        let bus = bus.build().await.context("no desktop session was found")?;
         match bus.request_name_with_flags(WINDOW_NAME, fdo::RequestNameFlags::DO_NOT_QUEUE).await {
             Ok(fdo::RequestNameReply::PrimaryOwner) => Ok(Some(bus)),
             Ok(_) | Err(zbus::Error::NameTaken) => {
@@ -237,8 +238,9 @@ async fn run(
 /// Whether the service that runs is ours. A Flatpak and an installed Ntfly reach each other, but neither can
 /// see the pictures and settings of the other.
 async fn greet(service: &ServiceProxy<'_>) -> News {
-    let other = match service.call(r#"{"do":"state"}"#).await {
-        Ok(state) => {
+    let state = service.call(r#"{"do":"state"}"#);
+    let other = match tokio::time::timeout(Duration::from_secs(5), state).await {
+        Ok(Ok(state)) => {
             let state: Value = serde_json::from_str(&state).unwrap_or_default();
             let ours = prefs::data_dir().map(|dir| dir.to_string_lossy().into_owned());
             // Older versions do not say where they keep things.
@@ -246,7 +248,7 @@ async fn greet(service: &ServiceProxy<'_>) -> News {
             theirs.map_or(Path::new("/.flatpak-info").exists(), |theirs| Some(theirs) != ours)
         }
         // The next request will tell what is wrong.
-        Err(_) => false,
+        _ => false,
     };
     let why = if other {
         "Another copy of Ntfly runs instead, such as a Flatpak beside an installed one, and has settings and \
