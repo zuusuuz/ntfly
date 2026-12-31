@@ -3,6 +3,7 @@
 use std::{
     collections::HashMap,
     env,
+    path::Path,
     process::Stdio,
     sync::{Arc, Mutex, OnceLock},
     time::Duration,
@@ -22,6 +23,7 @@ use tokio::{
 };
 use zbus::{Connection, OwnedVariant, Variant, fdo, interface, proxy};
 
+use crate::prefs;
 pub use crate::talk::{Answer, Ask, News};
 
 type Tell = Arc<dyn Fn(News) + Send + Sync>;
@@ -151,7 +153,7 @@ async fn run(
     let names = fdo::DBusProxy::new(bus).await?;
     let mut owners = names.receive_name_owner_changed_with_args(&[(0, APP_ID)]).await?;
     if names.name_has_owner(APP_ID.try_into()?).await? {
-        tell(News::Connected(true, String::new()));
+        tell(greet(&service).await);
     } else {
         start_service(tell.clone());
     }
@@ -161,7 +163,11 @@ async fn run(
             Some(_) = pending.join_next() => {}
             Some(change) = owners.next() => {
                 let is_there = change.args()?.new_owner.is_some();
-                tell(News::Connected(is_there, if is_there { "" } else { "It stopped, and is starting again." }.into()));
+                tell(if is_there {
+                    greet(&service).await
+                } else {
+                    News::Connected(false, "It stopped, and is starting again.".into())
+                });
                 if !is_there {
                     // Not at once, so that a service that keeps failing does not keep us busy.
                     let (names, tell) = (names.clone(), tell.clone());
@@ -226,6 +232,30 @@ async fn run(
             else => return Ok(()),
         }
     }
+}
+
+/// Whether the service that runs is ours. A Flatpak and an installed Ntfly reach each other, but neither can
+/// see the pictures and settings of the other.
+async fn greet(service: &ServiceProxy<'_>) -> News {
+    let other = match service.call(r#"{"do":"state"}"#).await {
+        Ok(state) => {
+            let state: Value = serde_json::from_str(&state).unwrap_or_default();
+            let ours = prefs::data_dir().map(|dir| dir.to_string_lossy().into_owned());
+            // Older versions do not say where they keep things.
+            let theirs = state["data"].as_str().map(str::to_owned);
+            theirs.map_or(Path::new("/.flatpak-info").exists(), |theirs| Some(theirs) != ours)
+        }
+        // The next request will tell what is wrong.
+        Err(_) => false,
+    };
+    let why = if other {
+        "Another copy of Ntfly runs instead, such as a Flatpak beside an installed one, and has settings and \
+         messages of its own. To use this one, choose \u{201c}Quit\u{201d} in the menu of the tray icon, then open Ntfly \
+         again."
+    } else {
+        ""
+    };
+    News::Connected(!other, why.into())
 }
 
 /// Only the explanation, without the bus's name for the error.

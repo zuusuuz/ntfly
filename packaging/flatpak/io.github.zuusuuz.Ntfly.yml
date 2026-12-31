@@ -7,6 +7,7 @@ runtime-version: '6.11'
 sdk: org.kde.Sdk
 sdk-extensions:
   - org.freedesktop.Sdk.Extension.rust-stable
+branch: stable
 command: ntfly
 finish-args:
   - --share=network

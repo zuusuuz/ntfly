@@ -1,6 +1,7 @@
 #!/bin/bash
 # Tries an installed package, on a screen and with settings of its own:
 #   NTFY=<the ntfy server program> packaging/try.sh <command that starts Ntfly>
+# For a Flatpak, set FLATPAK_USER_DIR to the folder where it is installed, unless that is the system's.
 # Needs Xvfb, dbus-run-session, dbus-send and curl. With SHOT=<file.png> and ImageMagick, it takes a picture.
 set -euo pipefail
 if [ -z "${NTFLY_TRY:-}" ]; then
@@ -13,16 +14,18 @@ fi
 
 export HOME=$NTFLY_TRY/home XDG_RUNTIME_DIR=$NTFLY_TRY/run DISPLAY=:97 QT_QPA_PLATFORM=xcb LIBGL_ALWAYS_SOFTWARE=1
 unset XDG_CONFIG_HOME XDG_DATA_HOME WAYLAND_DISPLAY
-mkdir -p "$HOME/.config/ntfly" "$XDG_RUNTIME_DIR"
+id=io.github.zuusuuz.Ntfly
+settings=$HOME/.config
+[ "$1" != flatpak ] || settings=$HOME/.var/app/$id/config
+mkdir -p "$settings/ntfly" "$XDG_RUNTIME_DIR"
 chmod 700 "$XDG_RUNTIME_DIR"
 url=http://127.0.0.1:2599
-printf '[[server]]\nurl = "%s"\n[[server.topic]]\nname = "home"\n' $url >"$HOME/.config/ntfly/config.toml"
+printf '[[server]]\nurl = "%s"\n[[server.topic]]\nname = "home"\n' $url >"$settings/ntfly/config.toml"
 "$NTFY" serve --listen-http 127.0.0.1:2599 --base-url $url --cache-file "$NTFLY_TRY/cache.db" \
     --attachment-cache-dir "$NTFLY_TRY/files" >"$NTFLY_TRY/ntfy.log" 2>&1 &
 Xvfb :97 -screen 0 1200x800x24 >/dev/null 2>&1 &
 trap 'kill $(jobs -p) 2>/dev/null || true' EXIT
 
-id=io.github.zuusuuz.Ntfly
 owner() { dbus-send --session --print-reply --dest=org.freedesktop.DBus / org.freedesktop.DBus.NameHasOwner "string:$1" 2>/dev/null | grep -q true; }
 call() { dbus-send --session --print-reply --dest=$id /io/github/zuusuuz/Ntfly ${id}1.Call "string:$1"; }
 is() { # <what> <command>
@@ -60,7 +63,8 @@ if grep -iE 'cannot|could not|not installed|error|failed' "$NTFLY_TRY/errors" | 
     exit 1
 fi
 
-call '{"do":"start_at_login","on":true}' >/dev/null
+# In a Flatpak, only a desktop can do this.
+[ "$1" = flatpak ] || call '{"do":"start_at_login","on":true}' >/dev/null
 entry=$HOME/.config/autostart/$id.desktop
 [ ! -e "$entry" ] || grep ^Exec= "$entry"
 dbus-send --session --print-reply --dest=$id.Window /io/github/zuusuuz/Ntfly/Window $id.Window.Quit >/dev/null

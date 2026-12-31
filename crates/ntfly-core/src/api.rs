@@ -332,6 +332,8 @@ pub struct State {
     pub send_from_files: bool,
     /// How many messages can be brought back.
     pub deleted: u32,
+    /// The folder with the history and pictures. A Flatpak has one of its own.
+    pub data: String,
 }
 
 #[derive(Debug, Serialize)]

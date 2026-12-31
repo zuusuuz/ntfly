@@ -594,6 +594,7 @@ impl App {
             send_from_files: desktop::sends_from_files(),
             starts_at_login: desktop::starts_at_login(),
             deleted: store.count_deleted(&self.closed_topics()).unwrap_or(0),
+            data: desktop::data_dir().map(|dir| dir.to_string_lossy().into_owned()).unwrap_or_default(),
         }
     }
 
