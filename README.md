@@ -12,7 +12,7 @@ Ntfly (pronounced "notifly") brings the messages of your [ntfy](https://ntfy.sh)
 
 **Status:** early. It runs well on an Arch-based Linux with KDE Plasma and on Windows 11, and has had little testing elsewhere. There is no release yet. Ntfly is a separate project and not affiliated with ntfy.
 
-[Features](#features) · [Memory use](#memory-use) · [Install](#install) · [Usage](#usage) · [Security and privacy](#security-and-privacy) · [Made with AI](#made-with-ai) · [Development](#development)
+[Features](#features) · [Memory use](#memory-use) · [Install](#install) · [Usage](#usage) · [Security and privacy](#security-and-privacy) · [Made with AI](#made-with-ai) · [Development](#development) · [Licence](#licence-and-credits)
 
 ## Features
 
@@ -32,6 +32,7 @@ Ntfly (pronounced "notifly") brings the messages of your [ntfy](https://ntfy.sh)
 - Images, GIFs, videos and sounds inside messages, and a large view with zoom and play controls
 - History on your computer, with search by words, day and time
 - Pinned messages, deleting with undo, and one view of all topics together
+- Topics in the order you like: drag them in the sidebar
 - A [PIN lock](#pin-lock) for single topics
 
 **Sending**
