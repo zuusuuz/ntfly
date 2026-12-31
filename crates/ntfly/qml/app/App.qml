@@ -301,6 +301,7 @@ QtObject {
     }
     /// The service shows no popups for the topic on screen, and marks it as read.
     function tellViewing() {
+        if (!backend.connected) return
         const visible = windowActive && view === "topic" && current && !all && !closed
         ask({ do: "viewing", at: visible ? [current.server, current.topic] : null })
     }

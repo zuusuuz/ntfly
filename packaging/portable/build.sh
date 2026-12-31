@@ -52,6 +52,11 @@ for style in Material Imagine Universal FluentWinUI3 designer; do
 done
 rm -f "$app"/usr/lib/libQt6{QuickParticles,QmlLocalStorage,Sql,QuickVectorImage,QuickVectorImageGenerator}.so*
 
+# Linuxdeploy expects these two on every system, but some do without.
+for name in libcom_err.so.2 libgpg-error.so.0; do
+    cp -L "$(ldconfig -p | sed -n "s|.*$name .*=> ||p" | head -1)" "$app/usr/lib/$name"
+done
+
 # The notices of what comes along.
 notices=$app/usr/share/licenses/ntfly/libraries
 mkdir -p "$notices/system"

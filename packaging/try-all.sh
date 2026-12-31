@@ -11,18 +11,18 @@ debian | ubuntu)
     export DEBIAN_FRONTEND=noninteractive
     quietly apt-get update
     quietly apt-get install -y dbus xvfb curl procps libegl1 libgl1 libgl1-mesa-dri libfontconfig1 libxkbcommon0 \
-        libx11-xcb1 fonts-noto-color-emoji xdg-utils
+        libx11-xcb1 fonts-noto-color-emoji xdg-utils fuse3 gdb
     ;;
 fedora)
     quietly dnf install -y dbus-daemon dbus-tools xorg-x11-server-Xvfb curl procps-ng gawk findutils mesa-libEGL mesa-libGL \
-        mesa-dri-drivers fontconfig google-noto-color-emoji-fonts xdg-utils
+        mesa-dri-drivers fontconfig google-noto-color-emoji-fonts xdg-utils fuse3 gdb
     ;;
 opensuse*)
     quietly zypper -n install dbus-1 dbus-1-daemon dbus-1-tools xorg-x11-server-Xvfb curl procps gawk findutils tar gzip which \
-        Mesa-libEGL1 Mesa-libGL1 Mesa-dri fontconfig google-noto-coloremoji-fonts xdg-utils
+        Mesa-libEGL1 Mesa-libGL1 Mesa-dri fontconfig google-noto-coloremoji-fonts xdg-utils fuse3 gdb
     ;;
 arch)
-    quietly pacman -Syu --noconfirm dbus xorg-server-xvfb curl procps-ng mesa fontconfig noto-fonts-emoji xdg-utils
+    quietly pacman -Syu --noconfirm dbus xorg-server-xvfb curl procps-ng mesa fontconfig noto-fonts-emoji xdg-utils fuse3 gdb
     ;;
 esac
 export NTFY=$PWD/ntfy/ntfy
@@ -30,9 +30,8 @@ export NTFY=$PWD/ntfy/ntfy
 mkdir /tmp/w
 cp packages/*.AppImage packages/*.tar.gz /tmp/w
 chmod +x /tmp/w/*.AppImage
-# Containers cannot mount it.
 echo "--- AppImage"
-APPIMAGE_EXTRACT_AND_RUN=1 packaging/try.sh /tmp/w/*.AppImage
+packaging/try.sh /tmp/w/*.AppImage
 
 echo "--- tar.gz"
 tar xzf /tmp/w/*.tar.gz -C /tmp/w

@@ -186,4 +186,5 @@ jobs:
         run: |
           mkdir ntfy
           curl -fsSL "https://github.com/binwiederhier/ntfy/releases/download/$NTFY/ntfy_${NTFY#v}_linux_amd64.tar.gz" | tar xz -C ntfy --strip-components=1
-          docker run --rm --init -v "$PWD:/src:ro" ${{ matrix.system }} sh /src/packaging/try-all.sh ${{ matrix.package }}
+          # An AppImage mounts itself.
+          docker run --rm --init --privileged -v "$PWD:/src:ro" ${{ matrix.system }} sh /src/packaging/try-all.sh ${{ matrix.package }}

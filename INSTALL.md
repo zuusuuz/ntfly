@@ -107,7 +107,7 @@ Keep it in a folder where it can stay, such as `~/Applications`. To have Ntfly i
 - **Update:** quit Ntfly from the tray, replace the file, and start it once. If its name changed, use `--add-to-menu` again.
 - **Remove:** turn off "Start when you log in" and "Send with Ntfly" in the settings, quit Ntfly, start the file with `--remove-from-menu`, and delete it.
 
-If it says that it cannot mount something, your system lacks FUSE. Install the package `fuse3`, or start the file with `--appimage-extract-and-run`.
+If it says that it cannot mount something, your system lacks FUSE. Install the package `fuse3`, or take the tar.gz, which has the same files.
 
 ### Debian and Ubuntu
 

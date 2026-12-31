@@ -40,6 +40,8 @@ is() { # <what> <command>
     done
     echo "FAILED: $what" >&2
     cat "$NTFLY_TRY/errors" >&2
+    ps -eo pid,ppid,stat,etimes,args >&2
+    window=$(pgrep -nx ntfly) && command -v gdb >/dev/null && gdb -p "$window" -batch -ex 'thread apply all bt 16' 2>/dev/null | grep -v '^\[New' >&2
     exit 1
 }
 gone() { ! owner "$1"; }
