@@ -25,6 +25,9 @@ Item {
     readonly property var names: ["Min", "Low", "Default", "High", "Urgent"]
     readonly property bool canSend: !sending && (area.text.trim() !== "" || file !== "" || gif !== null || titleField.text.trim() !== "")
 
+    readonly property bool panelOpen: [titleFlyout, picker, priorityFlyout, whenFlyout, gifs, savedFlyout].some((panel) => panel.opened)
+    onPanelOpenChanged: App.panelOpen = panelOpen
+
     implicitHeight: box.height
     z: 1
 

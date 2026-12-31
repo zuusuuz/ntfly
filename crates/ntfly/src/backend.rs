@@ -24,6 +24,10 @@ pub mod qobject {
         include!("idle.h");
         fn idle_seconds() -> i32;
 
+        include!("window.h");
+        fn use_native_text();
+        fn random_name() -> QString;
+
         include!("highlighter.h");
         unsafe fn highlight_markdown(document: *mut QObject, quiet: &QString, link: &QString, code: &QString);
     }
@@ -92,6 +96,21 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "showInBrowser"]
         fn show_in_browser(self: &Self, file: &QString, link: &QString) -> bool;
+
+        /// A name for a topic that nobody can guess.
+        #[qinvokable]
+        #[cxx_name = "randomName"]
+        fn topic_name(self: &Self) -> QString;
+
+        /// The icons of apps, one on each line: its name, a tab, and the name of the app.
+        #[qinvokable]
+        #[cxx_name = "appNames"]
+        fn app_names(self: &Self) -> QString;
+
+        /// The inside of an app's SVG file, or nothing if there is none of that name.
+        #[qinvokable]
+        #[cxx_name = "appIcon"]
+        fn app_icon(self: &Self, name: &QString) -> QString;
 
         /// Puts a picture into the clipboard. Returns whether that worked.
         #[qinvokable]
@@ -163,6 +182,10 @@ pub mod qobject {
 
     impl cxx_qt::Threading for Backend {}
 }
+
+/// The icons of apps, from Simple Icons 16.42.0 (CC0). The logos are trademarks of their owners.
+/// Each line has the name of the icon, the name of the app, and the inside of its SVG file, for a box of 24.
+const APPS: &str = include_str!("../assets/apps.tsv");
 
 #[derive(Default)]
 pub struct BackendRust {
@@ -286,6 +309,21 @@ impl qobject::Backend {
             browser::show(file.to_string(), link.to_string());
         }
         is_free
+    }
+
+    fn topic_name(&self) -> QString {
+        qobject::random_name()
+    }
+
+    fn app_names(&self) -> QString {
+        let names: Vec<_> = APPS.lines().filter_map(|line| line.rsplit_once('\t')).map(|(names, _)| names).collect();
+        QString::from(&names.join("\n"))
+    }
+
+    fn app_icon(&self, name: &QString) -> QString {
+        let name = name.to_string();
+        let mut lines = APPS.lines().filter_map(|line| line.strip_prefix(&name)?.strip_prefix('\t'));
+        QString::from(lines.next().and_then(|line| line.split_once('\t')).map_or("", |(_, svg)| svg))
     }
 
     fn copy_picture(&self, path: &QString) -> bool {

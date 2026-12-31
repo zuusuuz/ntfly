@@ -118,9 +118,10 @@ jobs:
           path: target/windows/shots
 
   # Puts the installer in a draft release, which only people who can write to the repository see.
+  # Pull requests that build on another one leave it alone, or they would replace each other's.
   draft:
     needs: installer
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository && github.base_ref == 'main') }}
     runs-on: ubuntu-latest
     permissions:
       contents: write

@@ -31,7 +31,11 @@ Column {
         problem = ""
         search.clear()
     }
-    readonly property var groups: Icons.GROUPS
+    // Those of apps come first.
+    readonly property var groups: [
+        { name: "Apps", icons: App.backend.appNames().split("\n").map((line) => line.split("\t")) },
+        ...Icons.GROUPS
+    ]
 
     spacing: 14
 
@@ -123,66 +127,72 @@ Column {
             width: parent.width
             placeholderText: `Search ${picker.groups.reduce((sum, g) => sum + g.icons.length, 0)} icons`
         }
-        Flickable {
-            id: flick
+        // Only the lines on screen exist.
+        ListView {
+            id: found
+            readonly property var words: search.text.trim().toLowerCase().split(/\s+/)
+            readonly property int perLine: Math.max(1, Math.floor((width - 10) / 42))
+            /// The name of a group, or some of its icons.
+            readonly property var lines: {
+                const all = []
+                for (const group of picker.groups) {
+                    const hits = group.icons.filter((i) => words.every((w) => `${i[1]} ${i[0]}`.toLowerCase().includes(w)))
+                    if (hits.length > 0) all.push(group.name)
+                    for (let at = 0; at < hits.length; at += perLine) all.push(hits.slice(at, at + perLine))
+                }
+                return all
+            }
             width: parent.width
             height: 216
-            contentHeight: found.height
             clip: true
             boundsBehavior: Flickable.StopAtBounds
+            model: lines
+            onLinesChanged: positionViewAtBeginning()
             T.ScrollBar.vertical: ScrollBar {}
-            Column {
-                id: found
-                readonly property var words: search.text.trim().toLowerCase().split(/\s+/)
-                width: flick.width - 10
-                spacing: 4
-                Repeater {
-                    model: picker.groups
-                    Column {
-                        id: group
-                        required property var modelData
-                        readonly property var hits: modelData.icons.filter((i) => found.words.every((w) => `${i[1]} ${i[0]}`.toLowerCase().includes(w)))
-                        visible: hits.length > 0
-                        width: found.width
-                        Words {
-                            width: parent.width
-                            height: 26
-                            verticalAlignment: Text.AlignVCenter
-                            text: group.modelData.name
-                            color: Theme.card.muted
-                            font.pixelSize: Theme.smallSize
-                        }
-                        Flow {
-                            width: parent.width
-                            Repeater {
-                                model: group.hits
-                                T.AbstractButton {
-                                    id: cell
-                                    required property var modelData
-                                    readonly property bool isPicked: picker.kind === modelData[0]
-                                    width: 42
-                                    height: 42
-                                    hoverEnabled: true
-                                    focusPolicy: Qt.TabFocus
-                                    Accessible.name: modelData[1]
-                                    onClicked: picker.choose(isPicked ? "" : modelData[0], picker.color)
-                                    background: Rectangle {
-                                        radius: Theme.r
-                                        color: cell.isPicked || cell.hovered ? Theme.card.soft : "transparent"
-                                        border.width: cell.isPicked || cell.visualFocus ? 1 : 0
-                                        border.color: Theme.accent
-                                    }
-                                    contentItem: Item {
-                                        Icon {
-                                            anchors.centerIn: parent
-                                            size: 22
-                                            box: 24
-                                            stroke: 1.8
-                                            color: Theme.card.text
-                                            svg: cell.modelData[2]
-                                            filled: group.modelData.filled
-                                        }
-                                    }
+            delegate: Item {
+                id: line
+                required property var modelData
+                readonly property bool isName: typeof modelData === "string"
+                width: found.width
+                height: isName ? 26 : 42
+                Words {
+                    visible: line.isName
+                    width: parent.width
+                    height: 26
+                    verticalAlignment: Text.AlignVCenter
+                    text: line.isName ? line.modelData : ""
+                    color: Theme.card.muted
+                    font.pixelSize: Theme.smallSize
+                }
+                Row {
+                    Repeater {
+                        model: line.isName ? [] : line.modelData
+                        T.AbstractButton {
+                            id: cell
+                            required property var modelData
+                            readonly property bool isPicked: picker.kind === modelData[0]
+                            readonly property bool isApp: modelData.length === 2
+                            width: 42
+                            height: 42
+                            hoverEnabled: true
+                            focusPolicy: Qt.TabFocus
+                            Accessible.name: modelData[1]
+                            onClicked: picker.choose(isPicked ? "" : modelData[0], picker.color)
+                            background: Rectangle {
+                                radius: Theme.r
+                                color: cell.isPicked || cell.hovered ? Theme.card.soft : "transparent"
+                                border.width: cell.isPicked || cell.visualFocus ? 1 : 0
+                                border.color: Theme.accent
+                            }
+                            contentItem: Item {
+                                Icon {
+                                    anchors.centerIn: parent
+                                    size: 22
+                                    box: 24
+                                    stroke: 1.8
+                                    color: Theme.card.text
+                                    svg: cell.isApp ? App.backend.appIcon(cell.modelData[0]) : cell.modelData[2]
+                                    filled: cell.isApp
                                 }
                             }
                         }
