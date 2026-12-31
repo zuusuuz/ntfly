@@ -25,14 +25,23 @@ jobs:
       NTFY_URL: http://127.0.0.1:2586
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/cache@v4
+      - uses: actions/cache/restore@v4
+        id: built
         with:
           path: |
             ~/.cargo/registry
             target
           key: windows-${{ hashFiles('Cargo.lock', '.cargo/config.toml') }}
+          restore-keys: windows-
       - name: Build
         run: cargo test --locked --no-run -p ntflyd -p ntfly-core; if ($?) { cargo build --locked --release -p ntflyd }
+      - uses: actions/cache/save@v4
+        if: steps.built.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: windows-${{ hashFiles('Cargo.lock', '.cargo/config.toml') }}
       - name: Start an ntfy server
         run: |
           $zip = "ntfy_$($env:NTFY.TrimStart('v'))_windows_amd64.zip"
@@ -54,6 +63,15 @@ jobs:
       - name: Memory
         if: always()
         run: packaging/windows/memory.ps1 target/release/ntflyd.exe $env:NTFY_EXE
+      - name: Pictures in popups
+        timeout-minutes: 5
+        run: packaging/windows/pictures.ps1 target/release/ntflyd.exe $env:NTFY_EXE
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: popups
+          path: target/windows/shots
+          if-no-files-found: ignore
 
   installer:
     runs-on: windows-latest
@@ -72,6 +90,7 @@ jobs:
             ~/.cargo/registry
             target/release
           key: installer-${{ hashFiles('Cargo.lock', '.cargo/config.toml') }}
+          restore-keys: installer-
       - uses: actions/cache/restore@v4
         id: qt
         with:

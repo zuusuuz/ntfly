@@ -35,7 +35,9 @@ Column {
             width: parent.width
             implicitHeight: 44
             text: "“Send with Ntfly” in the file manager"
-            help: problem !== "" ? problem : "Adds an entry to the menu you get by right-clicking a file in Dolphin, Nemo, GNOME Files (under Scripts) or Thunar (under Send To)."
+            help: problem !== "" ? problem : "Adds an entry to the menu you get by right-clicking a file in "
+                + (Qt.platform.os === "windows" ? "File Explorer. In Windows 11, the entry is under “Show more options”."
+                    : "Dolphin, Nemo, GNOME Files (under Scripts) or Thunar (under Send To).")
             value: App.sendsFromFiles
             onFlipped: (on) => App.ask({ do: "send_from_files", on: on }, (ok, why) => { problem = ok ? "" : `This did not work: ${why}` })
         }
@@ -148,9 +150,9 @@ Column {
             width: parent.width
             implicitHeight: 44
             text: "Load images from other servers"
-            help: "Warning: the external image server may see that you have viewed the message and potentially see your IP address. Images on your own ntfy server always load."
-            value: App.prefs.elsewhere
-            onFlipped: (on) => App.setPref("elsewhere", on)
+            help: "Shows such images in messages and popups. Warning: the external image server may see that you have received the message and potentially see your IP address. Images on your own ntfy server always load."
+            value: App.popups.elsewhere
+            onFlipped: (on) => App.savePopups({ elsewhere: on })
         }
         Setting {
             name: "Enter key while writing"

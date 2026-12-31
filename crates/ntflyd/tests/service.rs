@@ -27,12 +27,15 @@ struct Popup {
     actions: Vec<String>,
     urgency: u8,
     image: Option<String>,
+    files: Vec<String>,
 }
 
 #[derive(Default)]
 struct Log {
     popups: Vec<Popup>,
     closed: Vec<u32>,
+    /// Shows large previews of files, as KDE does.
+    previews: bool,
 }
 
 struct Desktop(Arc<Mutex<Log>>);
@@ -40,7 +43,8 @@ struct Desktop(Arc<Mutex<Log>>);
 #[interface(name = "org.freedesktop.Notifications")]
 impl Desktop {
     fn get_capabilities(&self) -> Vec<String> {
-        ["body", "body-markup", "body-hyperlinks", "actions"].map(String::from).into()
+        let previews = self.0.lock().unwrap().previews.then_some("x-kde-urls");
+        ["body", "body-markup", "body-hyperlinks", "actions"].into_iter().chain(previews).map(String::from).collect()
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -59,7 +63,17 @@ impl Desktop {
         let id = if replaces > 0 { replaces } else { log.popups.len() as u32 + 1 };
         let urgency = u8::try_from(hints["urgency"].try_clone().unwrap()).unwrap();
         let image = hints.get("image-path").map(|path| path.try_clone().unwrap().try_into().unwrap());
-        log.popups.push(Popup { id, replaces, summary, body, actions, urgency, image });
+        let files = hints.get("x-kde-urls").map(|files| files.try_clone().unwrap().try_into().unwrap());
+        log.popups.push(Popup {
+            id,
+            replaces,
+            summary,
+            body,
+            actions,
+            urgency,
+            image,
+            files: files.unwrap_or_default(),
+        });
         id
     }
 
@@ -93,6 +107,8 @@ impl Setup {
         let program = std::env::var("NTFY_BIN").expect("NTFY_BIN must name the ntfy server program");
         let child = Command::new(program)
             .args(["serve", "--listen-http", self.url.strip_prefix("http://").unwrap(), "--base-url", &self.url])
+            // By default, 60 requests are the most in a short time.
+            .args(["--visitor-request-limit-burst", "1000"])
             .arg("--cache-file")
             .arg(self.dir.join("cache.db"))
             .arg("--attachment-cache-dir")
@@ -400,6 +416,44 @@ async fn shows_updates_and_survives_a_restart() {
     let picture = fs::read(image).unwrap();
     assert!(picture.starts_with(b"\x89PNG") && picture.windows(3).any(|color| color == [0x12, 0x34, 0x56]));
     ask(json!({"do": "mark_read"})).await.unwrap();
+
+    // A picture is in the popup, large where the desktop can do that.
+    let base = setup.popup_count();
+    let send = async |name: &str| {
+        let request = setup.http.put(format!("{}/home?message=Look", setup.url)).header("Filename", name);
+        assert!(request.body(PICTURE).send().await.unwrap().status().is_success());
+    };
+    send("my cat.png").await;
+    let popup = setup.popup(base).await;
+    let image = popup.image.unwrap();
+    assert_eq!((popup.body.as_str(), fs::read(&image).unwrap().as_slice()), ("Look", PICTURE));
+    assert!(image.ends_with("/my cat.png") && popup.files.is_empty(), "{image}");
+    setup.log.lock().unwrap().previews = true;
+    send("my dog.png").await;
+    let popup = setup.popup(base + 1).await;
+    assert_eq!(popup.image, None);
+    assert!(popup.files.len() == 1 && popup.files[0].starts_with("file:///"), "{:?}", popup.files);
+    assert!(popup.files[0].ends_with("/my%20dog.png"), "{:?}", popup.files);
+
+    // One from another server only if the user wants that, and a popup does not wait long for it.
+    let slow = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = format!("http://{}/a.gif", slow.local_addr().unwrap());
+    let link = |message: &str| json!({"topic": "home", "message": message, "attach": address, "filename": "a.gif"});
+    let start = Instant::now();
+    setup.publish(link("not wanted")).await;
+    assert_eq!(setup.popup(base + 2).await.body, "not wanted\nAttachment: a.gif");
+    assert!(start.elapsed() < Duration::from_secs(2));
+    ask(json!({"do": "save_popups", "popups": {"elsewhere": true}})).await.unwrap();
+    let gone = setup.publish(link("gone")).await;
+    setup.http.delete(format!("{}/home/{gone}", setup.url)).send().await.unwrap();
+    let start = Instant::now();
+    setup.publish(link("too slow")).await;
+    setup.publish(json!({"topic": "home", "message": "in the meantime"})).await;
+    assert_eq!(setup.popup(base + 3).await.body, "in the meantime");
+    assert_eq!(setup.popup(base + 4).await.body, "too slow\nAttachment: a.gif");
+    assert!((3..8).contains(&start.elapsed().as_secs()), "{:?}", start.elapsed());
+    ask(json!({"do": "save_popups", "popups": {}})).await.unwrap();
+    ask(json!({"do": "mark_read"})).await.unwrap();
     let base = setup.popup_count();
 
     // A locked topic tells nothing without the PIN, wherever one asks.
@@ -416,6 +470,10 @@ async fn shows_updates_and_survives_a_restart() {
     assert_eq!((popup.summary.as_str(), popup.body.as_str()), ("home", "Notification received. Unlock to view."));
     assert_eq!(popup.actions, ["default", "Open", "pin", "Enter PIN", "snooze", "Snooze"]);
     assert_eq!(popup.image, None, "the colour of a rule must not tell that its words are in the message");
+    send("secret.png").await;
+    let popup = setup.popup(base + 1).await;
+    assert_eq!((popup.body.as_str(), popup.image), ("Notification received. Unlock to view.", None));
+    assert!(popup.files.is_empty());
     assert_eq!(list("home", "Secret").await[0]["title"], "Secret");
     let secret = list("home", "Secret").await[0]["sequence"].clone();
     ask(json!({"do": "lock"})).await.unwrap();
