@@ -1,5 +1,4 @@
 import QtQuick
-import QtQuick.Templates as T
 import QtMultimedia
 import io.github.zuusuuz.ntfly
 
@@ -20,13 +19,15 @@ Rectangle {
     readonly property size shape: output.sourceRect.width > 0 ? Qt.size(output.sourceRect.width, output.sourceRect.height) : Qt.size(16, 9)
     readonly property real fit: Math.min(1, width / shape.width, 380 / shape.height)
 
-    function clock(ms) {
-        const s = Math.floor(ms / 1000), two = (n) => String(n).padStart(2, "0")
-        return s >= 3600 ? `${Math.floor(s / 3600)}:${two(Math.floor(s / 60) % 60)}:${two(s % 60)}` : `${Math.floor(s / 60)}:${two(s % 60)}`
-    }
     function start() {
         App.watching = key
         media.play()
+    }
+    /// Shows the video large. `at` is where it is now.
+    signal enlarged(real at)
+    function enlarge() {
+        media.pause()
+        enlarged(media.position)
     }
     function flip() {
         running ? media.pause() : start()
@@ -65,7 +66,9 @@ Rectangle {
         anchors.horizontalCenter: parent.horizontalCenter
         width: sourceRect.width > 0 ? Math.round(player.shape.width * player.fit) : parent.width
         height: sourceRect.width > 0 ? Math.round(player.shape.height * player.fit) : 240
-        TapHandler { onTapped: player.flip() }
+        // Large, over the messages, from where it is.
+        TapHandler { onTapped: player.enlarge() }
+        HoverHandler { cursorShape: Qt.PointingHandCursor }
     }
     Item {
         id: controls
@@ -82,46 +85,18 @@ Rectangle {
             tip: player.running ? "Pause" : "Play"
             onClicked: player.flip()
         }
-        T.Slider {
-            id: seek
+        SeekBar {
             anchors { left: play.right; leftMargin: 8; right: time.left; rightMargin: 12; verticalCenter: parent.verticalCenter }
-            height: 24
-            to: Math.max(1, media.duration)
-            value: media.position
+            look: player.look
             enabled: media.seekable
-            Accessible.name: "Position"
-            onMoved: {
-                media.position = value
-                value = Qt.binding(() => media.position)
-            }
-            background: Rectangle {
-                y: 10
-                width: seek.width
-                height: 4
-                radius: 2
-                color: player.look.card.line
-                Rectangle {
-                    width: seek.visualPosition * parent.width
-                    height: 4
-                    radius: 2
-                    color: player.look.accent
-                }
-            }
-            handle: Rectangle {
-                x: seek.visualPosition * (seek.width - width)
-                y: 5
-                width: 14
-                height: 14
-                radius: 7
-                color: player.look.accent
-                border.width: seek.visualFocus ? 2 : 0
-                border.color: player.look.card.text
-            }
+            at: media.position
+            length: media.duration
+            onSought: (to) => media.position = to
         }
         Text {
             id: time
             anchors { right: mute.left; rightMargin: 4; verticalCenter: parent.verticalCenter }
-            text: `${player.clock(media.position)} / ${player.clock(media.duration)}`
+            text: `${App.lengthText(media.position)} / ${App.lengthText(media.duration)}`
             color: player.look.card.muted
             font.family: player.look.font
             font.pixelSize: player.look.smallSize
@@ -129,12 +104,23 @@ Rectangle {
         Btn {
             id: mute
             look: player.look
-            anchors { right: open.left; verticalCenter: parent.verticalCenter }
+            anchors { right: player.hasPicture ? large.left : open.left; verticalCenter: parent.verticalCenter }
             plain: true
             stroke: 1.5
             path: sound.muted ? "M3 7v4h2.500L9 14V4L5.500 7zM12 7l4 4M16 7l-4 4" : "M3 7v4h2.500L9 14V4L5.500 7zM11.500 6.500a3.500 3.500 0 0 1 0 5M13.500 4.500a6.300 6.300 0 0 1 0 9"
             tip: sound.muted ? "Sound on" : "Sound off"
             onClicked: sound.muted = !sound.muted
+        }
+        Btn {
+            id: large
+            look: player.look
+            visible: player.hasPicture
+            anchors { right: open.left; verticalCenter: parent.verticalCenter }
+            plain: true
+            stroke: 1.5
+            path: "M11 3.500h3.500V7M14.500 3.500L10.500 7.500M7 14.500H3.500V11M3.500 14.500L7.500 10.500"
+            tip: "Show large"
+            onClicked: player.enlarge()
         }
         Btn {
             id: open

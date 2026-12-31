@@ -3,6 +3,8 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 mod backend;
+#[cfg_attr(windows, path = "browser_windows.rs")]
+mod browser;
 mod cli;
 mod kde;
 mod prefs;

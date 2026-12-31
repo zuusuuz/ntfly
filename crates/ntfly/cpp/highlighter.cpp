@@ -3,6 +3,7 @@
 #include <QtCore/QRegularExpression>
 #include <QtGui/QColor>
 #include <QtGui/QSyntaxHighlighter>
+#include <QtGui/QTextBlock>
 #include <QtGui/QTextDocument>
 #include <QtQuick/QQuickTextDocument>
 
@@ -14,26 +15,53 @@ public:
 
     QColor quiet, link, code;
 
+private:
+    /// Whether a line further down ends the code that begins here, with at least one in between.
+    bool isClosed(int length) const
+    {
+        static const QRegularExpression end(QStringLiteral(R"(^(`{3,})\s*$)"));
+        const auto first = currentBlock().next();
+        for (auto block = first; block.isValid(); block = block.next()) {
+            const auto match = end.match(block.text());
+            if (match.hasMatch() && match.capturedLength(1) >= length)
+                return block != first;
+        }
+        return false;
+    }
+
 protected:
     void highlightBlock(const QString &text) override
     {
         static const QRegularExpression inlines(QStringLiteral(
-            R"((\*\*)[^*]+(\*\*)|(~~)[^~]+(~~)|(\*)[^*]+(\*)|(`)[^`]+(`)|(\[)[^\]]+(\]\([^)\s]*\)))"));
+            R"((\*\*\*)[^*]+(\*\*\*)|(\*\*)[^*]+(\*\*)|(~~)[^~]+(~~)|(\*)[^*]+(\*)|(`)[^`]+(`)|(\[)[^\]]+(\]\([^)\s]*\)))"));
         static const QRegularExpression start(QStringLiteral(R"(^(#{1,6} |> |\s*(?:[-*+]|\d+[.)]) ))"));
-        enum { Outside = -1, InCodeBlock = 1 };
+        static const QRegularExpression fence(QStringLiteral(R"(^(`{3,})([^`]*)$)"));
 
         QTextCharFormat marks, block;
         marks.setForeground(quiet);
         block.setBackground(code);
         block.setFontFamilies({QStringLiteral("monospace")});
 
-        const bool fence = text.startsWith(QLatin1String("```"));
-        const bool inside = previousBlockState() == InCodeBlock;
-        setCurrentBlockState(inside != fence ? InCodeBlock : Outside);
-        if (fence || inside) {
-            setFormat(0, text.length(), fence ? marks : block);
+        // Inside of code, the state is how many ` began it, twice, and one more if a line below ends it.
+        const int state = previousBlockState();
+        const auto ticks = fence.match(text);
+        const bool begins = state < 0 && ticks.hasMatch();
+        const bool ends = state >= 0 && ticks.hasMatch() && ticks.capturedLength(1) >= state / 2
+            && ticks.capturedView(2).trimmed().isEmpty();
+        if (begins || state >= 0) {
+            const int length = begins ? int(ticks.capturedLength(1)) : state / 2;
+            const bool isBox = begins ? isClosed(length) : state % 2 == 1;
+            setCurrentBlockState(ends ? -1 : length * 2 + (isBox ? 1 : 0));
+            if (isBox) {
+                // The window draws the box, and these lines are its edges.
+                block.clearBackground();
+                marks.setProperty(QTextFormat::FontPixelSize, 11);
+                marks.setForeground(Qt::transparent);
+            }
+            setFormat(0, int(text.length()), begins || ends ? marks : block);
             return;
         }
+        setCurrentBlockState(-1);
 
         const auto opening = start.match(text);
         if (opening.hasMatch()) {
@@ -54,10 +82,11 @@ protected:
                 group += 2;
             QTextCharFormat inner = format(int(match.capturedStart()));
             switch (group) {
-            case 1: inner.setFontWeight(QFont::Bold); break;
-            case 3: inner.setFontStrikeOut(true); break;
-            case 5: inner.setFontItalic(true); break;
-            case 7: inner = block; break;
+            case 1: inner.setFontItalic(true); [[fallthrough]];
+            case 3: inner.setFontWeight(QFont::Bold); break;
+            case 5: inner.setFontStrikeOut(true); break;
+            case 7: inner.setFontItalic(true); break;
+            case 9: inner = block; break;
             default:
                 inner.setForeground(link);
                 inner.setFontUnderline(true);

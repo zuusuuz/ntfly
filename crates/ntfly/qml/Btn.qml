@@ -89,7 +89,7 @@ T.AbstractButton {
     }
 
     Rectangle {
-        visible: control.hovered && control.tip !== "" && tipDelay.done
+        visible: control.hovered && control.tip !== "" && tipDelay.done && !control.used
         z: 10
         x: Math.round((parent.width - width) / 2)
         y: control.on === look.head ? parent.height + 6 : -height - 6
@@ -114,5 +114,8 @@ T.AbstractButton {
         running: control.hovered
         onTriggered: done = true
     }
-    onHoveredChanged: if (!hovered) tipDelay.done = false
+    onHoveredChanged: if (!hovered) tipDelay.done = used = false
+    // Whoever clicks it knows what it does, and wants to see what happens beside it.
+    property bool used: false
+    onPressed: used = true
 }
