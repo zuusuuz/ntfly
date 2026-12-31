@@ -12,6 +12,7 @@ mod clipboard;
 #[cfg_attr(windows, path = "windows/desktop.rs")]
 mod desktop;
 mod files;
+mod mark;
 #[cfg_attr(windows, path = "windows/notifier.rs")]
 mod notifier;
 mod popup;

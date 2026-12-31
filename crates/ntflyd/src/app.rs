@@ -27,6 +27,7 @@ use crate::{
     bus::{self, Bus},
     clipboard, desktop,
     files::{Files, MAX_UNASKED},
+    mark,
     notifier::Notifier,
     popup::{self, COPY, Popups, SILENCE, SNOOZE, Shown},
     server,
@@ -68,6 +69,8 @@ pub struct App {
     config_path: PathBuf,
     /// Where the window keeps pictures of topic icons.
     icons: PathBuf,
+    /// Where we keep the pictures for popups of highlighted messages.
+    marks: PathBuf,
     store: RefCell<Store>,
     popups: Popups,
     files: Files,
@@ -110,6 +113,7 @@ pub async fn run(config_path: PathBuf, data: &Path) -> Result<()> {
         config: RefCell::new(config),
         config_path,
         icons: data.join("icons"),
+        marks: data.join("highlights"),
         store: RefCell::new(store),
         tray,
         connections: RefCell::default(),
@@ -630,9 +634,22 @@ impl App {
 
     async fn show(&self, server: &str, m: &Message) -> Result<()> {
         let topic = self.topic(server, &m.topic).unwrap_or_else(|| Topic::new(&m.topic));
+        let topic = self.marked(topic, server, m);
         let silent = self.is_quiet_time(m) && self.ruling(server, m) != Some(Effect::Always);
         let offer_code = self.config.borrow().codes.copy;
         self.popups.show(server, m, &topic, silent, offer_code).await.context("cannot show a popup")
+    }
+
+    /// The topic with another picture for the popup, if a rule highlights the message.
+    fn marked(&self, mut topic: Topic, server: &str, m: &Message) -> Topic {
+        let picture = api::highlight(&self.config.borrow().rules, server, m).map(|c| mark::picture(&self.marks, c));
+        match picture {
+            Some(Ok(picture)) => topic.icon_image = Some(picture),
+            // The popup matters more than its colour.
+            Some(Err(e)) => eprintln!("ntflyd: {e:#}"),
+            None => {}
+        }
+        topic
     }
 
     /// Messages with a login code are of no use after some minutes, if the user says so.
@@ -734,6 +751,7 @@ impl App {
                     let message = self.store.borrow().find(&server, &topic, &sequence)?;
                     let known = self.topic(&server, &topic);
                     if let (Some(message), Some(topic)) = (message, known) {
+                        let topic = self.marked(topic, &server, &message);
                         let offer_code = self.config.borrow().codes.copy;
                         self.log(self.popups.show(&server, &message, &topic, false, offer_code).await);
                     }

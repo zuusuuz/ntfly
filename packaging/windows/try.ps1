@@ -28,7 +28,7 @@ $data = Join-Path ([IO.Path]::GetTempPath()) "ntfly-try-$PID"
 New-Item -ItemType Directory "$data\files" | Out-Null
 $server = Start-Process $Ntfy "serve --listen-http 127.0.0.1:2588 --base-url $url --cache-file $data\cache.db --attachment-cache-dir $data\files" -PassThru
 New-Item -ItemType Directory -Force "$env:APPDATA\ntfly" | Out-Null
-[IO.File]::WriteAllText("$env:APPDATA\ntfly\config.toml", "[[server]]`nurl = `"$url`"`n[[server.topic]]`nname = `"home`"`n[[server.topic]]`nname = `"school`"`n")
+[IO.File]::WriteAllText("$env:APPDATA\ntfly\config.toml", "[[server]]`nurl = `"$url`"`n[[server.topic]]`nname = `"home`"`n[[server.topic]]`nname = `"school`"`n[[rule]]`nwords = `"bed`"`ndo = `"highlight`"`ncolor = `"#e5a50a`"`n")
 
 $app = "$env:LOCALAPPDATA\Programs\Ntfly"
 $setup = (Get-ChildItem target\windows\Ntfly-*-setup.exe).FullName

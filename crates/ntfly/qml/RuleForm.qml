@@ -119,6 +119,13 @@ Column {
             color: Theme.card.muted
             font.pixelSize: Theme.smallSize
         }
+        Words {
+            visible: form.effect === "highlight"
+            width: parent.width
+            text: "The message gets this colour in Ntfly, and so does the icon of its popup."
+            color: Theme.card.muted
+            font.pixelSize: Theme.smallSize
+        }
         Swatches {
             visible: form.effect === "highlight"
             width: parent.width
