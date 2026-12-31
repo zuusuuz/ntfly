@@ -65,13 +65,14 @@ jobs:
       QT: 6.10.1
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/cache@v4
+      - uses: actions/cache/restore@v4
+        id: built
         with:
           path: |
             ~/.cargo/registry
             target/release
           key: installer-${{ hashFiles('Cargo.lock', '.cargo/config.toml') }}
-      - uses: actions/cache@v4
+      - uses: actions/cache/restore@v4
         id: qt
         with:
           path: C:/Qt
@@ -81,10 +82,22 @@ jobs:
         run: |
           pip install aqtinstall
           aqt install-qt windows desktop $env:QT win64_msvc2022_64 -O C:/Qt -m qtmultimedia qtimageformats qtshadertools
+      - uses: actions/cache/save@v4
+        if: steps.qt.outputs.cache-hit != 'true'
+        with:
+          path: C:/Qt
+          key: qt-${{ env.QT }}
       - name: Build
         run: |
           $env:PATH = "C:\Qt\$env:QT\msvc2022_64\bin;$env:PATH"
           packaging/windows/build.ps1
+      - uses: actions/cache/save@v4
+        if: steps.built.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ~/.cargo/registry
+            target/release
+          key: installer-${{ hashFiles('Cargo.lock', '.cargo/config.toml') }}
       - uses: actions/upload-artifact@v4
         with:
           name: Ntfly for Windows
@@ -92,6 +105,7 @@ jobs:
             target/windows/*.exe
             target/windows/*.zip
       - name: Try
+        timeout-minutes: 10
         run: |
           $zip = "ntfy_$($env:NTFY.TrimStart('v'))_windows_amd64.zip"
           Invoke-WebRequest "https://github.com/binwiederhier/ntfy/releases/download/$env:NTFY/$zip" -OutFile $zip
@@ -102,3 +116,25 @@ jobs:
         with:
           name: screenshots
           path: target/windows/shots
+
+  # Puts the installer in a draft release, which only people who can write to the repository see.
+  draft:
+    needs: installer
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: files
+      - name: Upload
+        run: |
+          shopt -s nullglob
+          [ -d files/screenshots ] && (cd files/screenshots && zip -q ../screenshots.zip *)
+          gh release view windows-preview >/dev/null 2>&1 ||
+            gh release create windows-preview --draft --title "Ntfly for Windows, preview" --notes "Made by the workflow \"Windows\"; each build replaces it."
+          gh release upload windows-preview --clobber files/*/*.exe files/*/*.zip files/*.zip

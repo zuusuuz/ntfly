@@ -14,7 +14,14 @@ function Shoot($name) {
     [Drawing.Graphics]::FromImage($picture).CopyFromScreen($area.Location, [Drawing.Point]::Empty, $area.Size)
     $picture.Save((Join-Path (Resolve-Path $shots) "$name.png"))
 }
-function Is($what, $true_) { if ($true_) { "ok: $what" } else { throw "failed: $what" } }
+function Is($what, $true_) { if ($true_) { "ok: $what" } else { Shoot 'failed'; throw "failed: $what" } }
+# Start-Process -Wait would also wait for what the program leaves running, such as the service.
+function Run($file, $arguments) {
+    $p = Start-Process $file $arguments -PassThru
+    $p.Handle | Out-Null # Without it the exit code is lost.
+    if (-not $p.WaitForExit(120000)) { Shoot 'stuck'; throw "$file $arguments does not end" }
+    $p.ExitCode
+}
 
 $url = 'http://127.0.0.1:2588'
 $data = Join-Path ([IO.Path]::GetTempPath()) "ntfly-try-$PID"
@@ -27,8 +34,7 @@ $app = "$env:LOCALAPPDATA\Programs\Ntfly"
 $setup = (Get-ChildItem target\windows\Ntfly-*-setup.exe).FullName
 # Twice, as an update does it while Ntfly runs.
 foreach ($i in 1..2) {
-    $done = Start-Process $setup '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait -PassThru
-    Is "installed ($i)" ($done.ExitCode -eq 0)
+    Is "installed ($i)" ((Run $setup '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART') -eq 0)
     Start-Sleep 3
     Is "the service runs ($i)" (@(Get-Process ntflyd -ErrorAction SilentlyContinue).Count -eq 1)
 }
@@ -38,7 +44,7 @@ Is 'start menu' (Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\N
 
 # Qt must come from the installed folder alone.
 $env:PATH = "$env:SystemRoot\system32;$env:SystemRoot"
-Start-Process "$app\ntfly.exe" "--to home --title Dinner --message Ready" -Wait
+Is 'the terminal command' ((Run "$app\ntfly.exe" '--to home --title Dinner --message Ready') -eq 0)
 $errors = "$data\window.txt"
 $window = Start-Process "$app\ntfly.exe" "$url home" -PassThru -RedirectStandardError $errors
 Start-Sleep 6
@@ -67,9 +73,9 @@ Invoke-RestMethod "$url/school" -Method Post -Body 'You can stay in bed' -Header
 Start-Sleep 2
 Shoot 'popup'
 
-$remove = Start-Process "$app\unins000.exe" '/VERYSILENT /SUPPRESSMSGBOXES' -Wait -PassThru
-Start-Sleep 3
-Is 'removed' ($remove.ExitCode -eq 0 -and -not (Test-Path "$app\ntfly.exe") -and -not (Get-Process ntflyd -ErrorAction SilentlyContinue))
+$code = Run "$app\unins000.exe" '/VERYSILENT /SUPPRESSMSGBOXES'
+Start-Sleep 5
+Is 'removed' ($code -eq 0 -and -not (Test-Path "$app\ntfly.exe") -and -not (Get-Process ntflyd -ErrorAction SilentlyContinue))
 Is 'nothing starts at login' (-not (Get-ItemProperty $run).Ntfly)
 Is 'no traces' (-not (Test-Path 'HKCU:\Software\Classes\AppUserModelId\io.github.zuusuuz.Ntfly'))
 Stop-Process $server
