@@ -56,7 +56,7 @@ pub fn read(arguments: impl Iterator<Item = OsString>) -> Result<Command> {
     let mut options = Vec::new();
     while let Some(argument) = arguments.next() {
         let text = argument.to_string_lossy().into_owned();
-        // Also takes --to=omv.
+        // Also takes --to=photos.
         let (name, mut given) = match text.split_once('=') {
             Some((name, value)) if name.starts_with("--") => (name.to_owned(), Some(OsString::from(value))),
             _ => (text.clone(), None),
@@ -185,11 +185,11 @@ mod tests {
         let open = Command::Open { server: "https://x".into(), topic: "t".into(), search: String::new() };
         assert_eq!(of(&["https://x", "t"]).unwrap(), open);
         let Command::Send { to, publish } =
-            of(&["--send", "f", "--to=omv", "--tags", "a, b", "--priority", "High"]).unwrap()
+            of(&["--send", "f", "--to=photos", "--tags", "a, b", "--priority", "High"]).unwrap()
         else {
             panic!("not sent")
         };
-        assert_eq!((to.as_str(), publish.tags.len(), publish.priority), ("omv", 2, 4));
+        assert_eq!((to.as_str(), publish.tags.len(), publish.priority), ("photos", 2, 4));
         assert_eq!(publish.file, Some("f".into()));
         for wrong in [
             &["--send"][..],
@@ -206,14 +206,14 @@ mod tests {
     fn finds_topics() {
         let topic = |name: &str, label: &str| json!({ "name": name, "display_name": label });
         let state = json!({ "servers": [
-            { "server": { "url": "https://one.example" }, "topics": [topic("omv", "Storage box"), topic("same", "")] },
+            { "server": { "url": "https://one.example" }, "topics": [topic("photos", "Storage box"), topic("same", "")] },
             { "server": { "url": "https://two.example:81" }, "topics": [topic("same", "")] },
         ] });
-        for name in ["omv", "OMV", "storage BOX", "one.example/omv", "https://one.example/omv"] {
+        for name in ["photos", "PHOTOS", "storage BOX", "one.example/photos", "https://one.example/photos"] {
             assert_eq!(find(&state, name).unwrap().2, "Storage box");
         }
         assert_eq!(find(&state, "two.example:81/same").unwrap().0, "https://two.example:81");
         assert!(find(&state, "same").unwrap_err().to_string().contains("one.example/same"));
-        assert!(find(&state, "nothing").unwrap_err().to_string().contains("omv (Storage box)"));
+        assert!(find(&state, "nothing").unwrap_err().to_string().contains("photos (Storage box)"));
     }
 }
