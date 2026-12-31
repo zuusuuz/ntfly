@@ -1,6 +1,10 @@
 //! The colours that the user chose in KDE's settings.
 
-use std::{collections::BTreeMap, env, fs, path::{Path, PathBuf}};
+use std::{
+    collections::BTreeMap,
+    env, fs,
+    path::{Path, PathBuf},
+};
 
 use crate::prefs;
 

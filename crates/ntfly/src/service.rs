@@ -343,7 +343,9 @@ fn start_service(tell: Tell) {
         command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).process_group(0);
         let ended = match command.spawn() {
             Ok(mut service) => service.wait().await.is_ok_and(|status| !status.success()),
-            Err(e) => return tell(News::Connected(false, format!("{} could not start: {e}", program[0].to_string_lossy()))),
+            Err(e) => {
+                return tell(News::Connected(false, format!("{} could not start: {e}", program[0].to_string_lossy())));
+            }
         };
         if ended {
             // Most likely a mistake in the configuration file, which this explains.
