@@ -32,6 +32,8 @@ QtObject {
         // Colours from KDE's settings, the looks of single topics, and pictures from other servers without a click.
         kde: true, looks: {}, elsewhere: false,
         date: "", time: "", enter: "send",
+        // What scrolling is made for: "smooth" or "low", which is little memory.
+        scrolling: "smooth",
         // The newest message last or first ("up" or "down"), headings for days, and dates beside
         // times: of "older" messages, "always" or "never".
         order: "up", days: false, dates: "older", seconds: false,
@@ -97,7 +99,8 @@ QtObject {
         const s = Math.floor(ms / 1000), two = (n) => String(n).padStart(2, "0")
         return s >= 3600 ? `${Math.floor(s / 3600)}:${two(Math.floor(s / 60) % 60)}:${two(s % 60)}` : `${Math.floor(s / 60)}:${two(s % 60)}`
     }
-    readonly property ListModel messages: ListModel {}
+    /// The newest first.
+    property var messages: []
     /// Those that stay at the top of the current topic.
     readonly property ListModel pinned: ListModel {}
     property int limit: 60
@@ -255,7 +258,7 @@ QtObject {
             if (stay !== "topic" && stay !== "options") view = stay
         } else {
             current = null
-            messages.clear()
+            messages = []
             pinned.clear()
             if (view === "topic") view = "add"
         }
@@ -280,7 +283,7 @@ QtObject {
     readonly property Timer leaving: Timer {
         interval: 250
         onTriggered: if (!app.loaded) {
-            app.messages.clear()
+            app.messages = []
             app.pinned.clear()
         }
     }
@@ -309,7 +312,7 @@ QtObject {
             loaded = true
             mayHaveOlder = list.length === limit
             showMessages(pins, pinned)
-            showMessages(list, messages)
+            messages = list
             if (first) jumpToNewest()
         }
         ask(Object.assign({ do: "messages", server: at.server, topic: at.topic, search: text, limit: limit }, range), (ok, answer) => {
@@ -334,8 +337,17 @@ QtObject {
     function loadOlder() {
         if (!mayHaveOlder) return
         mayHaveOlder = false
-        limit += 100
+        // More each time, because all of them are read again.
+        limit += Math.max(100, limit)
         loadMessages()
+    }
+    /// Keeps only what a topic begins with. The rest is read again once the user goes there.
+    function forgetOlder() {
+        if (limit <= 60) return
+        limit = 60
+        if (messages.length <= limit) return
+        messages = messages.slice(0, limit)
+        mayHaveOlder = true
     }
     /// Which message it is, among all topics.
     function keyOf(m) {
@@ -406,6 +418,16 @@ QtObject {
     }
 
     property var usedSamples: []
+
+    /// Only pictures that the ntfy server keeps are shown at once. Others would tell a stranger that the message
+    /// was read, unless the user has said that this is fine. A GIF that was sent from here has been seen already.
+    function showsPicture(m) {
+        return m.file?.media === "image" && (m.file.on_server || prefs.elsewhere === true || isGiphy(m.file) && m.sent)
+    }
+    /// Giphy does not allow copies, so its GIFs always come from there.
+    function isGiphy(file) {
+        return /^https:\/\/[a-z0-9-]+\.giphy\.com\//.test(file.url ?? "")
+    }
 
     /// Changes only what differs, so that the list neither jumps nor flickers.
     function showMessages(list, messages) {
@@ -543,7 +565,7 @@ QtObject {
         }, change)
     }
     function forgetMessages() {
-        messages.clear()
+        messages = []
         pinned.clear()
         loaded = false
     }
