@@ -375,7 +375,7 @@ impl Config {
         toml::from_str::<Self>(text)?.check()
     }
 
-    fn check(mut self) -> Result<Self> {
+    pub(crate) fn check(mut self) -> Result<Self> {
         let config = &mut self;
         for server in &mut config.servers {
             server.normalize()?;

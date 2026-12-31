@@ -155,6 +155,23 @@ async fn serves_the_window() {
             assert_eq!(window.ask(state.clone()).await.unwrap()[field], on, "{what}");
         }
     }
+    // Settings that were exported on Linux.
+    let config =
+        json!({"popups": {"sound": "file:bell.wav"}, "server": [{"url": url, "topic": [{"name": "imported"}]}]});
+    let export =
+        json!({"ntfly_settings": 1, "made": 1, "system": "linux", "config": config, "files": {"bell.wav": "UklGRg=="}});
+    let from = dir.join("settings.json");
+    fs::write(&from, export.to_string()).unwrap();
+    let plan = window.ask(json!({"do": "preview_import", "from": from})).await.unwrap();
+    assert_eq!(plan["topics"][0]["change"], "new");
+    window.ask(json!({"do": "import", "from": from, "topics": true, "settings": true})).await.unwrap();
+    let now = window.ask(state.clone()).await.unwrap();
+    assert_eq!(now["servers"][0]["topics"][1]["name"], "imported");
+    assert_eq!(fs::read(now["popups"]["sound"].as_str().unwrap()).unwrap(), b"RIFF");
+    window.ask(json!({"do": "export", "to": from, "window": {}})).await.unwrap();
+    let text = fs::read_to_string(&from).unwrap();
+    assert!(text.contains("file:bell.wav") && !text.contains(r":\\"));
+
     let refusal = window.ask(json!({"do": "save_topic", "server": url, "topic": {"name": "a/b"}})).await;
     assert!(refusal.unwrap_err().contains("not a valid"));
 

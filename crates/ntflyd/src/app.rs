@@ -17,6 +17,7 @@ use ntfly_core::{
     lock::Lock,
     message::{Action, Event, Message, is_safe_link},
     store::{Change, Filter, Plan, Store},
+    transfer::Export,
 };
 use tokio::{
     sync::{Notify, mpsc},
@@ -70,6 +71,8 @@ pub struct App {
     config_path: PathBuf,
     /// Where the window keeps pictures of topic icons.
     icons: PathBuf,
+    /// Where we keep sounds that came with an import.
+    sounds: PathBuf,
     /// Where we keep the pictures for popups of highlighted messages.
     marks: PathBuf,
     store: RefCell<Store>,
@@ -124,6 +127,7 @@ pub async fn run(config_path: PathBuf, data: &Path) -> Result<()> {
         config: RefCell::new(config),
         config_path,
         icons: data.join("icons"),
+        sounds: data.join("sounds").join("imported"),
         marks: data.join("highlights"),
         store: RefCell::new(store),
         tray,
@@ -238,7 +242,8 @@ impl App {
                 self.is_closed(server, &topic.name) || was.as_ref().is_some_and(|was| self.is_closed(server, was))
             }
             Request::RemoveServer { url } => self.closed_topics().iter().any(|(server, _)| server == url),
-            Request::SaveLock { .. } => self.lock.has_pin() && !self.lock.is_open(),
+            // An import can change locked topics and the lock itself.
+            Request::SaveLock { .. } | Request::Import { .. } => self.lock.has_pin() && !self.lock.is_open(),
             // These leave out what is locked, or tell nothing of it.
             Request::State
             | Request::Find { .. }
@@ -259,6 +264,8 @@ impl App {
             | Request::SendFromFiles { .. }
             | Request::PlaySound { .. }
             | Request::StartAtLogin { .. }
+            | Request::Export { .. }
+            | Request::PreviewImport { .. }
             | Request::Quit => false,
             // These check the PIN themselves, or need none.
             Request::SetPin { .. }
@@ -516,6 +523,18 @@ impl App {
             Request::SendFromFiles { on } => desktop::set_send_from_files(on)?,
             Request::PlaySound { sound } => self.popups.play(&sound).await?,
             Request::StartAtLogin { on } => desktop::set_start_at_login(&self.bus, on).await?,
+            Request::Export { to, window } => {
+                let (export, left_out) = Export::new(&self.config.borrow(), window, now());
+                export.write(&to)?;
+                return Ok(serde_json::to_string(&left_out)?);
+            }
+            Request::PreviewImport { from } => {
+                return Ok(serde_json::to_string(&Export::read(&from)?.preview(&self.config.borrow()))?);
+            }
+            Request::Import { from, topics, settings } => {
+                self.import(&Export::read(&from)?, topics, settings).await?;
+                self.clone().unmute_later();
+            }
             Request::Quit => {}
         }
         self.update_connections();
@@ -563,6 +582,45 @@ impl App {
             starts_at_login: desktop::starts_at_login(),
             deleted: store.count_deleted(&self.closed_topics()).unwrap_or(0),
         }
+    }
+
+    async fn import(&self, export: &Export, topics: bool, settings: bool) -> Result<()> {
+        let before = self.config.borrow().clone();
+        let config = export.merge(&before, topics, settings, &self.icons, &self.sounds)?;
+        let all = |config: &Config| -> Vec<(String, Topic)> {
+            let topics = config.servers.iter().flat_map(|s| s.topics.iter().map(move |t| (s.url.clone(), t.clone())));
+            topics.collect()
+        };
+        let (old, new) = (all(&before), all(&config));
+        let result = if new.iter().any(|(_, t)| t.locked) && !self.lock.has_pin() {
+            Err(anyhow::anyhow!("choose a PIN first"))
+        } else {
+            self.change_config(|now| *now = config.clone())
+        };
+        // Of the pictures from before and those from the file, only one of each topic is needed.
+        let (unused, used) = if result.is_ok() { (&old, &new) } else { (&new, &old) };
+        for (_, topic) in unused {
+            if !used.iter().any(|(_, t)| t.icon_image == topic.icon_image) {
+                self.forget_icon(topic.icon_image.clone());
+            }
+        }
+        result?;
+        self.popups.options.replace(config.popups);
+        if config.codes.delete_after == 0 {
+            self.store.borrow().drop_plans(Plan::Delete)?;
+        }
+        self.prune()?;
+        for (server, topic) in &new {
+            let was = old.iter().find(|(s, t)| s == server && t.name == topic.name).map(|(_, t)| t);
+            if was.is_some_and(|was| !was.hides_text() && topic.hides_text()) {
+                self.popups.close_topic(server, &topic.name).await;
+            }
+            let expected = was.map(|was| (was.silence_after, &was.silence_by));
+            if expected != Some((topic.silence_after, &topic.silence_by)) {
+                self.expect(server, &topic.name)?;
+            }
+        }
+        Ok(())
     }
 
     /// Locks no topic anymore, and forgets the PIN.
