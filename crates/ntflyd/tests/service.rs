@@ -26,6 +26,7 @@ struct Popup {
     body: String,
     actions: Vec<String>,
     urgency: u8,
+    image: Option<String>,
 }
 
 #[derive(Default)]
@@ -57,7 +58,8 @@ impl Desktop {
         let mut log = self.0.lock().unwrap();
         let id = if replaces > 0 { replaces } else { log.popups.len() as u32 + 1 };
         let urgency = u8::try_from(hints["urgency"].try_clone().unwrap()).unwrap();
-        log.popups.push(Popup { id, replaces, summary, body, actions, urgency });
+        let image = hints.get("image-path").map(|path| path.try_clone().unwrap().try_into().unwrap());
+        log.popups.push(Popup { id, replaces, summary, body, actions, urgency, image });
         id
     }
 
@@ -375,8 +377,15 @@ async fn shows_updates_and_survives_a_restart() {
     ask(quiet(true)).await.unwrap();
     setup.publish(json!({"topic": "home", "message": "sleep well"})).await;
     setup.publish(json!({"topic": "home", "message": "wake up", "priority": 5})).await;
-    assert_eq!(setup.popup(base + 1).await.body, "wake up");
+    let popup = setup.popup(base + 1).await;
+    assert_eq!((popup.body.as_str(), popup.image), ("wake up", None));
     ask(quiet(false)).await.unwrap();
+    // A highlighted message has the rule's colour in its popup too.
+    setup.publish(json!({"topic": "home", "message": "A dull day"})).await;
+    let image = setup.popup(base + 2).await.image.unwrap();
+    assert!(image.ends_with("/highlights/123456.png"), "{image}");
+    let picture = fs::read(image).unwrap();
+    assert!(picture.starts_with(b"\x89PNG") && picture.windows(3).any(|color| color == [0x12, 0x34, 0x56]));
     ask(json!({"do": "mark_read"})).await.unwrap();
     let base = setup.popup_count();
 
@@ -387,12 +396,13 @@ async fn shows_updates_and_survives_a_restart() {
     ask(json!({"do": "set_pin", "salt": salt, "proof": pin})).await.unwrap();
     ask(lock(true)).await.unwrap();
     setup
-        .publish(json!({"topic": "home", "title": "Secret", "message": "code 123456", "click": clicked,
+        .publish(json!({"topic": "home", "title": "Secret", "message": "a dull code 123456", "click": clicked,
         "actions": [{"action": "view", "label": "Secret too", "url": clicked}]}))
         .await;
     let popup = setup.popup(base).await;
     assert_eq!((popup.summary.as_str(), popup.body.as_str()), ("home", "Notification received. Unlock to view."));
     assert_eq!(popup.actions, ["default", "Open", "pin", "Enter PIN", "snooze", "Snooze"]);
+    assert_eq!(popup.image, None, "the colour of a rule must not tell that its words are in the message");
     assert_eq!(list("home", "Secret").await[0]["title"], "Secret");
     let secret = list("home", "Secret").await[0]["sequence"].clone();
     ask(json!({"do": "lock"})).await.unwrap();
