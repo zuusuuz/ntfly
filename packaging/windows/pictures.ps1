@@ -113,6 +113,19 @@ try {
         Start-Sleep -Milliseconds 400
     }
     "moving.gif showed: $colours"
+    # An urgent one stays until it is closed. Others are gone after five seconds or so.
+    foreach ($priority in 4, 5) {
+        Start-Sleep 10
+        Draw "stays$priority.png" 400 300 0x4000c0 Png
+        Invoke-RestMethod "$url/pictures" -Method Put -InFile "$dir\stays$priority.png" -Headers @{ Filename = "stays$priority.png"; Priority = "$priority" } | Out-Null
+        Start-Sleep 3
+        $first = (Look "priority-$priority" 0x4000c0)[2]
+        Start-Sleep 30
+        $later = (Look "priority-$priority-later" 0x4000c0)[2]
+        "priority ${priority}: $first pixels at first, $later half a minute later"
+        if ($first -lt 1000 -or ($later -gt 1000) -ne ($priority -eq 5)) { $wrong = $true }
+    }
+    if ($wrong) { throw 'the wrong popups stayed on screen' }
     Get-Content "$dir\errors.txt" | Select-Object -First 5
     # WebP needs a part of Windows that is not on every computer.
     $missing = $pictures.Keys | Where-Object { $_ -notin $seen -and $_ -ne 'one.webp' }

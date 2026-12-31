@@ -22,6 +22,7 @@ name = "example-topic"
 # muted = false
 # min_priority = 1             # 1 to 5; lower messages show no popup
 # sound = "chime"              # instead of the sound below
+# stay_priority = 1            # instead of the one below
 # silence_after = 1440         # warn when nothing came for this many minutes
 # silence_by = "08:00"         # or: warn at this time when nothing came since the day before
 # locked = true                # its messages need the PIN, which is chosen in the window
@@ -34,6 +35,7 @@ markdown = "auto"              # "auto", "always" or "never"
 sound = "none"                 # "none", "desktop", "ding", "chime", "pop", "drop", "beep", "knock" or the path of a sound file
 sound_priority = 1             # 1 to 5; lower messages make no sound
 min_priority = 1               # 1 to 5; lower messages show no popup, whatever the topic says
+stay_priority = 5              # 1 to 5; popups from this priority on stay until you close them; 0: none do
 hide_text = false              # true: popups only say which topic has a new message
 
 snooze = true                  # a button that brings the popup back later

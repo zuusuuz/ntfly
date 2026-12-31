@@ -465,15 +465,13 @@ impl MessageView {
         let Stored { server, message: m, unread, sent, pinned, snoozed, expires } = stored;
         let highlight = highlight(rules, &server, &m).map(str::to_owned);
         let (icons, tags) = emoji::split(&m.tags);
-        // What ntfy writes when a file came without a message. The file itself says as much.
-        let only_names_file =
-            m.attachment.as_ref().is_some_and(|a| m.message == format!("You received a file: {}", a.name));
         Self {
             icons: icons.join(" "),
             tags: tags.into_iter().map(str::to_owned).collect(),
             priority: m.priority(),
             brief: brief(&m),
-            html: if only_names_file { String::new() } else { render::page(&m.message, m.is_markdown()) },
+            // The file itself says as much.
+            html: if m.only_names_file() { String::new() } else { render::page(&m.message, m.is_markdown()) },
             sent,
             unread,
             pinned,

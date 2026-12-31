@@ -6,6 +6,7 @@ Column {
     id: page
     spacing: 36
     readonly property var priorities: ["Any priority", "Low and higher", "Default and higher", "High and higher", "Only urgent"]
+    readonly property var stays: [{ value: 0, name: "Never" }, ...priorities.map((name, i) => ({ value: i + 1, name: name })).reverse()]
     Section {
         name: "Popups"
         Setting {
@@ -33,6 +34,15 @@ Column {
                 choices: page.priorities.map((name, i) => ({ value: i + 1, name: name }))
                 value: App.popups.min_priority
                 onPicked: (value) => App.savePopups({ min_priority: value })
+            }
+        }
+        Setting {
+            name: "Keep popups on screen"
+            help: "Popups from this priority on stay until you close them. Each topic can have a setting of its own." + (Qt.platform.os === "windows" ? "" : " GNOME keeps only urgent popups on screen, and Plasma always keeps those.")
+            Select {
+                choices: page.stays
+                value: App.popups.stay_priority
+                onPicked: (value) => App.savePopups({ stay_priority: value })
             }
         }
         Setting {

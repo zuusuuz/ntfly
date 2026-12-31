@@ -42,7 +42,7 @@ QtObject {
         saved: []
     }, stored())
     property var servers: []
-    property var popups: ({ markdown: "auto", sound: "none", sound_priority: 1, min_priority: 1, hide_text: false, snooze: true, elsewhere: false })
+    property var popups: ({ markdown: "auto", sound: "none", sound_priority: 1, min_priority: 1, stay_priority: 5, hide_text: false, snooze: true, elsewhere: false })
     property var history: ({ days: 90, hours: 0, deleted_days: 30 })
     property var quiet: ({ on: false, from: "22:00", to: "07:00", priority: 5, silent: false })
     property var codes: ({ copy: true, delete_after: 0 })
@@ -582,7 +582,7 @@ QtObject {
     function ownSettings(topic, change) {
         return Object.assign({
             name: topic.name, display_name: topic.display_name ?? "", muted: topic.muted, muted_until: topic.muted_until ?? 0,
-            min_priority: topic.min_priority, sound: topic.sound ?? "",
+            min_priority: topic.min_priority, sound: topic.sound ?? "", stay_priority: topic.stay_priority ?? null,
             locked: topic.locked === true, locked_popup_text: topic.locked_popup_text === true,
             silence_after: topic.silence_after ?? 0, silence_by: topic.silence_by ?? "",
             icon: topic.icon ?? "", icon_color: topic.icon_color ?? "", icon_image: topic.icon_image ?? null
