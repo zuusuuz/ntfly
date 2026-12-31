@@ -1,0 +1,171 @@
+# Builds the packages for Linux, and tries each one on the distributions that it is for.
+name: Linux
+
+on:
+  pull_request:
+    # Not after every change of the code: these are many builds.
+    paths: [".cargo/**", ".github/workflows/linux.yml", "crates/*/Cargo.toml", "crates/*/build.rs", "data/**", "Cargo.*", "packaging/**", "!packaging/windows/**"]
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: linux-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: never
+  DEBIAN_FRONTEND: noninteractive
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  notices:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: The notices of the Rust packages are up to date
+        run: packaging/licences.py --check
+
+  # What runs nearly everywhere: with a Qt of its own, and built on an old system.
+  portable:
+    runs-on: ubuntu-latest
+    container: ubuntu:22.04
+    env:
+      QT: 6.10.1
+    steps:
+      - name: Get the tools
+        run: |
+          apt-get update -qq
+          apt-get install -y -qq build-essential cmake curl file git python3-pip libgl-dev libegl-dev libxkbcommon-dev \
+            libxkbcommon-x11-0 libfontconfig1-dev libfreetype-dev libdbus-1-3 libxcb-cursor0 libxcb-icccm4 libxcb-image0 \
+            libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 libxcb-shape0 libxcb-xinerama0 libxcb-xkb1 libwayland-dev \
+            libpulse0 libva2 libva-drm2 libva-x11-2 libvdpau1 libssl3 libglib2.0-0 > /dev/null
+          curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal > /dev/null
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          pip3 install -q aqtinstall
+          aqt install-qt linux desktop $QT linux_gcc_64 -O /opt/Qt -m qtmultimedia qtimageformats
+          echo "/opt/Qt/$QT/gcc_64/bin" >> "$GITHUB_PATH"
+      - uses: actions/checkout@v4
+      - name: Build
+        run: packaging/portable/build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Ntfly AppImage
+          path: target/portable/*.AppImage
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Ntfly tar.gz
+          path: target/portable/*.tar.gz
+
+  # On the oldest Debian, whose Qt every newer one can replace.
+  deb:
+    runs-on: ubuntu-latest
+    container: debian:12
+    steps:
+      - name: Get the tools
+        run: |
+          apt-get update -qq
+          apt-get install -y -qq build-essential cmake curl git dpkg-dev qt6-base-dev qt6-declarative-dev > /dev/null
+          curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal > /dev/null
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - uses: actions/checkout@v4
+      - name: Build
+        run: |
+          cargo install --locked cargo-deb
+          cargo build --release --locked
+          cargo deb -p ntfly --no-build
+          dpkg-deb -I target/debian/*.deb
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Ntfly deb
+          path: target/debian/*.deb
+
+  rpm:
+    runs-on: ubuntu-latest
+    container: fedora:43
+    steps:
+      - name: Get the tools
+        run: dnf install -y -q git cargo gcc-c++ cmake qt6-qtbase-devel qt6-qtdeclarative-devel > /dev/null
+      - uses: actions/checkout@v4
+      - name: Build
+        run: |
+          cargo install --locked cargo-generate-rpm
+          cargo build --release --locked
+          ~/.cargo/bin/cargo-generate-rpm generate-rpm -p crates/ntfly
+          rpm -qpR target/generate-rpm/*.rpm
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Ntfly rpm
+          path: target/generate-rpm/*.rpm
+
+  flatpak:
+    runs-on: ubuntu-latest
+    container:
+      image: ubuntu:26.04
+      options: --privileged
+    env:
+      NTFY: v2.41.0
+    steps:
+      - name: Get the tools
+        run: |
+          apt-get update -qq
+          apt-get install -y -qq flatpak flatpak-builder appstream git curl dbus dbus-bin xvfb procps > /dev/null
+          flatpak remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+          flatpak install -y --noninteractive flathub org.kde.Sdk//6.11 org.kde.Platform//6.11 \
+            org.freedesktop.Sdk.Extension.rust-stable//25.08 > /dev/null
+      - uses: actions/checkout@v4
+      - name: Build
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          flatpak-builder --disable-rofiles-fuse --force-clean --repo=repo build-flatpak packaging/flatpak/io.github.zuusuuz.Ntfly.yml
+          mkdir out
+          flatpak build-bundle repo "out/Ntfly-$version-x86_64.flatpak" io.github.zuusuuz.Ntfly stable \
+            --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Ntfly Flatpak
+          path: out/*.flatpak
+      - name: Try
+        run: |
+          mkdir -p /run/dbus && dbus-daemon --system --fork
+          flatpak install -y --noninteractive out/*.flatpak > /dev/null
+          curl -fsSL "https://github.com/binwiederhier/ntfy/releases/download/$NTFY/ntfy_${NTFY#v}_linux_amd64.tar.gz" | tar xz -C /opt
+          NTFY=$(echo /opt/ntfy_*/ntfy) packaging/try.sh flatpak run io.github.zuusuuz.Ntfly
+
+  try:
+    needs: [portable, deb, rpm]
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { system: "debian:12", package: deb }
+          - { system: "debian:13", package: deb }
+          - { system: "ubuntu:22.04", package: none }
+          - { system: "ubuntu:24.04", package: deb }
+          - { system: "ubuntu:26.04", package: deb }
+          - { system: "fedora:43", package: rpm }
+          - { system: "fedora:44", package: rpm }
+          - { system: "fedora:45", package: rpm }
+          - { system: "opensuse/tumbleweed", package: rpm }
+          - { system: "opensuse/leap:16.0", package: none }
+          - { system: "archlinux", package: none }
+    name: try on ${{ matrix.system }}
+    env:
+      NTFY: v2.41.0
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: packages
+          merge-multiple: true
+      - name: Try
+        run: |
+          mkdir ntfy
+          curl -fsSL "https://github.com/binwiederhier/ntfy/releases/download/$NTFY/ntfy_${NTFY#v}_linux_amd64.tar.gz" | tar xz -C ntfy --strip-components=1
+          docker run --rm --init -v "$PWD:/src:ro" ${{ matrix.system }} sh /src/packaging/try-all.sh ${{ matrix.package }}

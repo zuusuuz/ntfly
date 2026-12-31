@@ -5,12 +5,13 @@ on:
   pull_request:
     paths: [".cargo/**", ".github/workflows/windows.yml", "crates/**", "data/windows/**", "Cargo.lock", "packaging/windows/**"]
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
 
 concurrency:
-  group: windows-${{ github.ref }}
+  group: windows-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
