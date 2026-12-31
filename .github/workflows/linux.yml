@@ -102,7 +102,7 @@ jobs:
     container: fedora:43
     steps:
       - name: Get the tools
-        run: dnf install -y -q git cargo gcc-c++ lld cmake qt6-qtbase-devel qt6-qtdeclarative-devel > /dev/null
+        run: dnf install -y -q git cargo rpm-build gcc-c++ lld cmake qt6-qtbase-devel qt6-qtdeclarative-devel > /dev/null
       - uses: actions/checkout@v4
       - uses: actions/cache@v4
         with:

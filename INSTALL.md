@@ -212,7 +212,7 @@ In the `ntfly` folder. The packages are for your distribution and newer ones.
 cargo install cargo-deb
 cargo deb -p ntfly
 
-# .rpm, in target/generate-rpm
+# .rpm, in target/generate-rpm. The package rpm-build has to be installed: it finds what Ntfly needs.
 cargo install cargo-generate-rpm
 cargo build --release
 cargo generate-rpm -p crates/ntfly
