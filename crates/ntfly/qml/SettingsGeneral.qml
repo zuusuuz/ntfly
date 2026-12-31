@@ -104,6 +104,16 @@ Column {
             onFlipped: (on) => App.setPref("days", on)
         }
         Setting {
+            name: "Scrolling"
+            help: App.prefs.scrolling === "low" ? "Uses less memory. Scrolling may stutter now and then, above all past pictures."
+                : "Prepares messages before they come into view, which takes some more memory."
+            Select {
+                choices: [{ value: "smooth", name: "Smooth" }, { value: "low", name: "Low memory" }]
+                value: App.prefs.scrolling
+                onPicked: (value) => App.setPref("scrolling", value)
+            }
+        }
+        Setting {
             id: keep
             readonly property var times: [[0, "Never"], [3, "After 3 hours"], [24, "After one day"], [168, "After one week"],
                 [720, "After one month"], [2160, "After three months"], [8760, "After one year"]]

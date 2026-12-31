@@ -20,13 +20,19 @@ Column {
     readonly property bool isTimed: file.media === "video" || file.media === "audio"
 
     spacing: 6
-    // Only pictures that the ntfy server keeps are shown at once. Others would tell a
-    // stranger that the message was read, unless the user has said that this is fine.
-    // A GIF that was sent from here has been seen already.
-    Component.onCompleted: if (isPicture && (file.on_server || App.popups.elsewhere || isGiphy && message.sent)) load()
+    Component.onCompleted: if (App.showsPicture(message)) load()
+    readonly property bool isGiphy: App.isGiphy(file)
 
-    /// Giphy does not allow copies, so its GIFs always come from there.
-    readonly property bool isGiphy: /^https:\/\/[a-z0-9-]+\.giphy\.com\//.test(file.url ?? "")
+    /// The height that is kept free for a picture until it is there.
+    property real spare: 0
+    /// Its height once it is.
+    readonly property real pictureHeight: picture.shown ? implicitHeight : 0
+    height: isPicture && !picture.shown && problem === "" && (busy || copy !== "") ? Math.max(spare, implicitHeight) : implicitHeight
+    /// Puts everything in its place now, instead of with the next frame.
+    function settle() {
+        buttons.forceLayout()
+        forceLayout()
+    }
 
     readonly property string key: message.server + message.topic + message.sequence
 
@@ -156,6 +162,7 @@ Column {
     }
 
     Flow {
+        id: buttons
         visible: !picture.shown && !(player.visible && player.failure === "")
         width: parent.width
         spacing: 8

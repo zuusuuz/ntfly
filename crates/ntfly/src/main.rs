@@ -55,6 +55,7 @@ fn main() -> ExitCode {
         Err(e) => return fail(e),
     }
 
+    backend::qobject::use_little_memory();
     let mut app = QGuiApplication::new();
     QGuiApplication::set_desktop_file_name(&QString::from(APP_ID));
     backend::qobject::use_native_text();

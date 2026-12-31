@@ -296,6 +296,14 @@ async fn shows_updates_and_survives_a_restart() {
     assert!(ask(json!({"do": "save_topic", "server": setup.url, "topic": {"name": "a/b"}})).await.is_err());
     let config = fs::read_to_string(setup.dir.join("ntfly/config.toml")).unwrap();
     assert!(config.contains("later") && !config.contains("a/b"));
+    let names = async || {
+        let state = ask(json!({"do": "state"})).await.unwrap();
+        state["servers"][0]["topics"].as_array().unwrap().iter().map(|t| t["name"].clone()).collect::<Vec<_>>()
+    };
+    let last = names().await.len() - 1;
+    assert_eq!(names().await[last], "later");
+    ask(json!({"do": "order_topics", "server": setup.url, "topics": ["later"]})).await.unwrap();
+    assert_eq!(names().await[0], "later");
     ask(json!({"do": "remove_topic", "server": setup.url, "topic": "later"})).await.unwrap();
     assert_eq!(list("later", "").await, json!([]));
     wait_for("the reconnection", async || {

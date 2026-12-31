@@ -4,6 +4,13 @@
 #include <QtGui/QGuiApplication>
 #include <QtQuick/QQuickWindow>
 
+#if defined(Q_OS_WIN)
+#define NOMINMAX
+#include <windows.h>
+#elif defined(__GLIBC__)
+#include <malloc.h>
+#endif
+
 void use_native_text()
 {
     // Qt Quick draws text from small pictures of each letter, and halves these for fonts of more than 2000
@@ -11,6 +18,23 @@ void use_native_text()
     const qreal scale = qGuiApp->devicePixelRatio();
     if (qFuzzyCompare(scale, qreal(qRound(scale))))
         QQuickWindow::setTextRenderType(QQuickWindow::NativeTextRendering);
+}
+
+void use_little_memory()
+{
+    // Small pictures share one large one, by default as large as a screen. The few in this window need far less.
+    for (const char *name : { "QSG_ATLAS_WIDTH", "QSG_ATLAS_HEIGHT" })
+        if (!qEnvironmentVariableIsSet(name))
+            qputenv(name, "512");
+}
+
+void give_back_memory()
+{
+#if defined(Q_OS_WIN)
+    HeapCompact(GetProcessHeap(), 0);
+#elif defined(__GLIBC__)
+    malloc_trim(0);
+#endif
 }
 
 QString random_name()

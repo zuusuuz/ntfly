@@ -169,6 +169,11 @@ pub enum Request {
         #[serde(default)]
         was: Option<String>,
     },
+    /// Puts the topics of a server into this order, given by their names. Any others follow after them.
+    OrderTopics {
+        server: String,
+        topics: Vec<String>,
+    },
     RemoveTopic {
         server: String,
         topic: String,
