@@ -83,7 +83,7 @@ T.ComboBox {
         highlighted: select.highlightedIndex === index
         Accessible.name: modelData.name
         background: Rectangle {
-            radius: Math.max(2, select.look.r - 2)
+            radius: Math.min(select.look.r, Math.max(2, select.look.r - 2))
             color: option.highlighted || option.hovered ? select.look.card.soft : "transparent"
         }
         leftPadding: 10

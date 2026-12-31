@@ -30,7 +30,7 @@ T.TextField {
     background: Rectangle {
         radius: look.r
         color: field.on.field
-        border.width: under ? 1 : field.activeFocus ? 2 : field.look.shape.fieldLine === false ? 0 : 1
+        border.width: field.activeFocus && !under ? 2 : field.look.shape.fieldLine === false ? 0 : 1
         border.color: field.activeFocus && !under ? field.look.accent : field.on.line
         readonly property bool under: field.look.shape.under === true
         Rectangle {

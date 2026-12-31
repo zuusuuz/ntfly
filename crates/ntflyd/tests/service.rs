@@ -363,6 +363,11 @@ async fn shows_updates_and_survives_a_restart() {
     let state = ask(json!({"do": "state"})).await.unwrap();
     assert!(state["servers"][0]["topics"].as_array().unwrap().iter().all(|t| t["unread"] == 0));
 
+    // The server tells its limits to anyone. These are the defaults of ntfy.
+    let limits = ask(json!({"do": "limits", "url": setup.url})).await.unwrap();
+    assert_eq!((&limits["file_size"], &limits["file_expiry"]), (&json!(15 * 1024 * 1024), &json!(3 * 60 * 60)));
+    assert!(limits["messages"].as_u64().unwrap() > 0, "{limits}");
+
     // Rules decide by words, and quiet hours by the clock. The last popup proves that the others were handled.
     let base = setup.popup_count();
     let rules = json!([{"words": "boring", "do": "mute"}, {"words": "fire, smoke", "do": "always"},

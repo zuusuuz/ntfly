@@ -316,7 +316,7 @@ Item {
         height: column.height
         radius: look.shape.rb
         readonly property bool under: look.shape.under === true
-        line: area.activeFocus && !under ? look.accent : look.card.line
+        line: !look.outlines ? "transparent" : area.activeFocus && !under ? look.accent : look.card.line
         // The line that Windows draws below a field, inside its round corners.
         Item {
             visible: box.under

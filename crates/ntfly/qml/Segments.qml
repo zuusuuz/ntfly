@@ -25,6 +25,7 @@ Rectangle {
         ? Qt.tint(field, Qt.alpha(on.text, 0.16)) : on.soft
     radius: look.r
     color: on.field
+    border.width: look.shape.lines ? 1 : 0
     border.color: on.line
     Accessible.role: Accessible.Grouping
 
@@ -49,7 +50,7 @@ Rectangle {
                 Accessible.checked: isPicked
                 onClicked: segments.picked(modelData.value)
                 background: Rectangle {
-                    radius: Math.max(2, look.r - segments.gap)
+                    radius: Math.min(look.r, Math.max(2, look.r - segments.gap))
                     // The one under the mouse must not look like the one that is picked.
                     color: choice.isPicked ? segments.soft : choice.hovered ? Qt.alpha(segments.soft, 0.4) : "transparent"
                     border.width: choice.visualFocus ? 2 : 0

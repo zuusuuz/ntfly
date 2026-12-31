@@ -30,11 +30,11 @@ Item {
     /// The day stands above the message already.
     property bool underDay: false
     /// What the time takes from the first line. The buttons for the menu and to delete the message are beside it.
-    readonly property int timeRoom: Math.ceil(time.implicitWidth) + (deleted ? 24 : 50)
+    readonly property int timeRoom: width - 20 - (deleted ? day.x - 10 : more.x - 4)
     /// The colour of a rule that marks the message.
     readonly property string mark: message.highlight ?? ""
 
-    height: Math.max(content.height + 28, time.y + time.height + 13)
+    height: Math.max(content.implicitHeight + 28, day.y + day.height + 13)
 
     function press(action) {
         note = ""
@@ -109,60 +109,86 @@ Item {
         id: surface
         look: item.look
         width: parent.width
-        height: Math.min(item.height, Math.max(even ? 0 : topRadius + bottomRadius, item.room))
+        height: Math.max(0, Math.min(item.height, item.room))
         line: item.mark !== "" ? item.mark : item.urgent ? look.colors.hot : look.colors.cardLine
         fill: item.mark !== "" ? Themes.mix(item.mark, item.look.card.bg, 0.16) : item.look.card.bg
-        radius: item.joined ? 6 : item.look.shape.rc
-        topRadius: item.joined && item.first ? 20 : radius
-        bottomRadius: item.joined && item.last ? 20 : radius
+        radius: item.look.square ? 0 : item.joined ? 6 : item.look.shape.rc
+        // Where little of it is left, the corners become smaller with it.
+        readonly property int upper: item.joined && item.first && !item.look.square ? 20 : radius
+        readonly property int lower: item.joined && item.last && !item.look.square ? 20 : radius
+        readonly property real part: Math.min(1, height / Math.max(1, upper + lower))
+        topRadius: Math.floor(upper * part)
+        bottomRadius: Math.floor(lower * part)
     }
 
-    Btn {
-        look: item.look
-        x: parent.width - width - 5
-        y: 8
-        z: 1
-        implicitHeight: 26
-        visible: !item.deleted
-        opacity: hover.hovered || visualFocus ? 1 : 0
-        plain: true
-        path: "M5 5l8 8M13 5l-8 8"
-        stroke: 1.5
-        ink: look.card.muted
-        tip: "Delete"
-        onClicked: App.remove(item.message.server, item.message.topic, item.message.sequence)
+    // Ends where the surface ends. Hints of the buttons may reach over the top.
+    Item {
+        y: -60
+        width: parent.width
+        height: surface.height + 60
+        clip: item.cut
+        Item {
+            y: 60
+            width: parent.width
+            // The buttons and the time are level with the first line, and always in the same place from the right.
+            Btn {
+                id: remove
+                look: item.look
+                x: parent.width - width - 6
+                y: day.y + Math.round((day.height - height) / 2)
+                z: 1
+                implicitHeight: 26
+                visible: !item.deleted
+                opacity: hover.hovered || visualFocus ? 1 : 0
+                plain: true
+                path: "M5 5l8 8M13 5l-8 8"
+                stroke: 1.5
+                ink: look.card.muted
+                tip: "Delete"
+                onClicked: App.remove(item.message.server, item.message.topic, item.message.sequence)
+            }
+            Btn {
+                id: more
+                look: item.look
+                x: day.x - width - (day.text !== "" ? 4 : 0)
+                y: remove.y
+                z: 1
+                implicitHeight: 26
+                visible: !item.deleted
+                opacity: hover.hovered || visualFocus ? 1 : 0
+                plain: true
+                path: "M9 4h.01M9 9h.01M9 14h.01"
+                stroke: 2.6
+                ink: look.card.muted
+                Accessible.name: "More"
+                onClicked: item.showMenu(more, 0, height + 2, holder.item !== null)
+            }
+            Text {
+                id: day
+                x: time.x - (text !== "" ? width + 10 : 4)
+                y: content.y + Math.round((heading.lead ? title.baselineOffset : heading.visible ? info.baselineOffset : 14) - baselineOffset)
+                text: App.dateBeside(item.message.time, item.underDay)
+                color: look.card.muted
+                font.family: look.font
+                font.pixelSize: look.smallSize
+                textFormat: Text.PlainText
+            }
+            Text {
+                id: time
+                x: (item.deleted ? parent.width - 20 : remove.x - 8) - width
+                y: day.y
+                width: Math.ceil(Math.max(implicitWidth, look.small.advanceWidth(App.widestTime)))
+                horizontalAlignment: Text.AlignRight
+                text: App.timeOnly(item.message.time)
+                color: look.card.muted
+                font.family: look.font
+                font.pixelSize: look.smallSize
+                textFormat: Text.PlainText
+            }
+        }
     }
 
-    Btn {
-        id: more
-        look: item.look
-        x: time.x - width - 2
-        y: 8
-        z: 1
-        implicitHeight: 26
-        visible: !item.deleted
-        opacity: hover.hovered || visualFocus ? 1 : 0
-        plain: true
-        path: "M9 4h.01M9 9h.01M9 14h.01"
-        stroke: 2.6
-        ink: look.card.muted
-        Accessible.name: "More"
-        onClicked: item.showMenu(more, 0, height + 2, holder.item !== null)
-    }
-
-    // Always in the same place, whatever else the message has.
-    Text {
-        id: time
-        anchors { right: parent.right; rightMargin: 32 }
-        y: content.y + Math.round((heading.lead ? title.baselineOffset : heading.visible ? info.baselineOffset : 14) - baselineOffset)
-        text: App.timeText(item.message.time, item.underDay)
-        color: look.card.muted
-        font.family: look.font
-        font.pixelSize: look.smallSize
-        textFormat: Text.PlainText
-    }
-
-    // Where it is cut, what it holds goes on below its line.
+    // Where it is cut, its line lies above what it holds.
     Rectangle {
         visible: item.cut && surface.line.a > 0
         z: 1
@@ -178,6 +204,8 @@ Item {
         x: 20
         y: 13
         width: parent.width - 40
+        height: item.cut ? Math.max(0, surface.height - y) : implicitHeight
+        clip: item.cut
         spacing: 6
 
         // The title with its icons and the priority. What else there is to say is on a line below.

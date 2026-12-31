@@ -18,7 +18,7 @@ Rectangle {
         background: Rectangle {
             radius: Theme.r
             color: entry.open || entry.hovered ? Theme.side.soft : "transparent"
-            border.width: entry.visualFocus ? 2 : entry.open && Theme.shape.ring ? 1 : 0
+            border.width: entry.visualFocus ? 2 : entry.open && Theme.shape.ring && Theme.outlines ? 1 : 0
             border.color: Theme.accent
             opacity: entry.hovered && !entry.open && Theme.shape.ring ? 0.6 : 1
             Rectangle {

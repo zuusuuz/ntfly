@@ -238,7 +238,7 @@ T.Popup {
             visible: viewer.ready
             width: viewer.isVideo ? Math.min(720, parent.width - 36) : bar.width + 16
             height: 48
-            radius: Math.min(Theme.r + 6, 24)
+            radius: Theme.square ? 0 : Math.min(Theme.r + 6, 24)
             color: "#d61b1d24"
             border.color: viewer.dark.line
             MouseArea { anchors.fill: parent }

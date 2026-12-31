@@ -34,7 +34,7 @@ Item {
     Rectangle {
         anchors.fill: parent
         visible: icon.tiled && !icon.pictured
-        radius: Math.round(icon.size * 0.29)
+        radius: icon.look.square ? 0 : Math.round(icon.size * 0.29)
         color: icon.back
     }
     Icon {

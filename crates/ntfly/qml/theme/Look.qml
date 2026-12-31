@@ -11,6 +11,9 @@ QtObject {
     property var owns: ({})
     /// The colours that KDE's settings hold, if they should be used.
     property var desktopColors: ({})
+    /// Corners that are not round, and no lines around messages, fields and buttons.
+    property bool square: false
+    property bool outlines: true
 
     readonly property string mode: dark ? "dark" : "light"
     readonly property string slot: `${name}-${mode}`
@@ -22,8 +25,8 @@ QtObject {
     /// What the desktop makes of this theme's colours. Empty if it has nothing to say about them.
     readonly property var given: JSON.parse(givenText)
 
-    readonly property var shape: Themes.THEMES[name]
-    readonly property var colors: Themes.resolve(name, mode, given, own)
+    readonly property var shape: Themes.shape(name, square, outlines)
+    readonly property var colors: Themes.resolve(name, mode, given, own, shape)
     readonly property var page: colors.page
     readonly property var side: colors.side
     readonly property var head: colors.head
@@ -39,4 +42,8 @@ QtObject {
     readonly property int textSize: 14
     readonly property int smallSize: 13
     readonly property int control: 36
+    readonly property FontMetrics small: FontMetrics {
+        font.family: look.font
+        font.pixelSize: look.smallSize
+    }
 }

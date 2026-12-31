@@ -250,6 +250,7 @@ impl App {
             | Request::SignIn { .. }
             | Request::SignOut { .. }
             | Request::Account { .. }
+            | Request::Limits { .. }
             | Request::SavePopups { .. }
             | Request::SaveHistory { .. }
             | Request::SaveQuiet { .. }
@@ -406,6 +407,9 @@ impl App {
             }
             Request::Account { url } => {
                 return Ok(serde_json::to_string(&server::account(&self.server(&url)?).await?)?);
+            }
+            Request::Limits { url } => {
+                return Ok(serde_json::to_string(&server::limits(&self.server(&url)?).await?)?);
             }
             Request::RemoveServer { url } => {
                 let server = self.server(&url)?;

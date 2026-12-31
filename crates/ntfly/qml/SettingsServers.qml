@@ -20,6 +20,7 @@ Column {
                 required property var modelData
                 readonly property var server: modelData.server
                 property bool editing: false
+                property bool showsLimits: false
                 property string problem
                 width: parent.width
                 spacing: 10
@@ -28,7 +29,7 @@ Column {
                     width: parent.width
                     spacing: 8
                     Column {
-                        width: parent.width - edit.width - remove.width - 16
+                        width: parent.width - limits.width - edit.width - remove.width - 24
                         Words {
                             width: parent.width
                             text: entry.server.url
@@ -46,6 +47,12 @@ Column {
                         }
                     }
                     Btn {
+                        id: limits
+                        text: "Limits"
+                        selected: entry.showsLimits
+                        onClicked: entry.showsLimits = !entry.showsLimits
+                    }
+                    Btn {
                         id: edit
                         text: entry.editing ? "Close" : entry.server.auth === "none" ? "Add login" : "Edit login"
                         onClicked: entry.editing = !entry.editing
@@ -61,6 +68,12 @@ Column {
                     }
                 }
 
+                Loader {
+                    active: entry.showsLimits
+                    visible: active
+                    width: parent.width
+                    sourceComponent: ServerLimits { url: entry.server.url }
+                }
                 Loader {
                     id: formLoader
                     active: entry.editing

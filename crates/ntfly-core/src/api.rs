@@ -155,6 +155,10 @@ pub enum Request {
     Account {
         url: String,
     },
+    /// Asks the server what it allows. Answers with [`Limits`].
+    Limits {
+        url: String,
+    },
     RemoveServer {
         url: String,
     },
@@ -267,6 +271,24 @@ pub struct Account {
     pub files_limit: u64,
     /// The topics on this server that the user follows on other devices.
     pub topics: Vec<AccountTopic>,
+}
+
+/// What a server allows this user, or everyone at this address. It leaves out what it does not know.
+#[derive(Debug, Default, PartialEq, Eq, Serialize)]
+pub struct Limits {
+    /// Bytes in one file.
+    pub file_size: Option<u64>,
+    /// Seconds that files and messages stay on the server.
+    pub file_expiry: Option<u64>,
+    pub message_expiry: Option<u64>,
+    /// Bytes of files that are on the server, and how many may be.
+    pub files: Option<u64>,
+    pub files_total: Option<u64>,
+    /// Bytes that may be sent and fetched in a day.
+    pub bandwidth: Option<u64>,
+    /// Messages sent in the last day, and how many may be.
+    pub messages: Option<u64>,
+    pub messages_total: Option<u64>,
 }
 
 #[derive(Debug, Serialize)]

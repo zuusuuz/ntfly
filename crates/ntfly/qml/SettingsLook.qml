@@ -34,7 +34,7 @@ Column {
                     id: choice
                     required property string modelData
                     readonly property var colors: Themes.palette(modelData, Theme.mode, App.prefs.kde ? Themes.fromDesktop(modelData, Theme.mode, Theme.kde) : {}, App.prefs.own[`${modelData}-${Theme.mode}`] ?? {})
-                    readonly property int corner: Math.min(7, Themes.THEMES[modelData].rc)
+                    readonly property int corner: Theme.square ? 0 : Math.min(7, Themes.THEMES[modelData].rc)
                     readonly property bool picked: Theme.name === modelData
                     width: Math.floor((themes.width - 10 * (themes.columns - 1)) / themes.columns)
                     height: 100
@@ -77,7 +77,7 @@ Column {
                                     radius: choice.corner
                                     color: choice.colors.card
                                     border.color: choice.colors.line
-                                    border.width: Themes.THEMES[choice.modelData].cardLine ? 1 : 0
+                                    border.width: Theme.outlines && Themes.THEMES[choice.modelData].cardLine ? 1 : 0
                                 }
                                 Rectangle {
                                     x: 7
@@ -107,6 +107,22 @@ Column {
             choices: [{ value: "system", name: "System" }, { value: "light", name: "Light" }, { value: "dark", name: "Dark" }]
             value: App.prefs.mode
             onPicked: (value) => App.setPref("mode", value)
+        }
+        Toggle {
+            width: parent.width
+            implicitHeight: 44
+            text: "Square corners"
+            help: "Messages, buttons, fields and menus get square corners in every theme."
+            value: Theme.square
+            onFlipped: (on) => App.setPref("square", on)
+        }
+        Toggle {
+            width: parent.width
+            implicitHeight: 44
+            text: "Outlines"
+            help: "The thin lines around messages, buttons and fields. Urgent and highlighted messages always keep theirs."
+            value: Theme.outlines
+            onFlipped: (on) => App.setPref("outlines", on)
         }
         Column {
             width: parent.width

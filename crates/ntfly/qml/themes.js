@@ -125,15 +125,25 @@ function fromDesktop(id, mode, kde) {
     })
 }
 
+/// What a theme looks like apart from its colours, with the user's wishes about corners and lines.
+function shape(id, square, outlines) {
+    const theme = Object.assign({ lines: outlines }, THEMES[id])
+    if (square) theme.r = theme.rc = theme.rb = 0
+    if (!outlines) theme.outline = theme.cardLine = theme.fieldLine = false
+    return theme
+}
+
 /// Everything the window draws with. Each part of the window (page, side, head, card)
 /// gets its own text and control colours, so that they stay readable on any colour picked.
-function resolve(id, mode, given, own) {
-    const theme = THEMES[id], c = palette(id, mode, given, own)
+function resolve(id, mode, given, own, theme) {
+    const c = palette(id, mode, given, own)
 
     function part(key) {
         const bg = c[key], ink = inkOn(bg), changed = own[key] !== undefined
         const strong = contrast(ink, bg) > 7 ? ink : ink === "#ffffff" ? "#000000" : "#ffffff"
         const tinted = theme.tint && (changed || own.accent !== undefined)
+        // Without a line around it, a field in the colour of what is behind it could not be seen.
+        const unseen = !theme.lines && contrast(c.field, bg) < 1.09
         return {
             bg: bg,
             text: readable(c.text, bg, 7),
@@ -142,7 +152,7 @@ function resolve(id, mode, given, own) {
             // Below a text field, where a theme wants to see it.
             under: mix(ink, bg, 0.55),
             chip: changed ? mix(strong, bg, 0.12) : c.chip,
-            field: changed ? mix(strong, bg, 0.05) : c.field,
+            field: unseen ? mix(ink, bg, 0.08) : changed ? mix(strong, bg, 0.05) : c.field,
             soft: tinted ? mix(c.accent, strong === ink ? bg : mix(strong, bg, 0.2), 0.22)
                 : changed ? mix(strong, bg, 0.16) : c.soft
         }
@@ -173,7 +183,7 @@ function resolve(id, mode, given, own) {
         headEdge: theme.flat || theme.glassHeader ? "transparent" : page.line,
         sideEdge: theme.sideLine === false ? "transparent" : side.line,
         // Where the header and the messages lie on a sheet of their own.
-        sheetEdge: theme.stroke ? theme.stroke[mode] : page.line,
+        sheetEdge: !theme.lines ? "transparent" : theme.stroke ? theme.stroke[mode] : page.line,
         cardLine: !theme.cardLine ? "transparent" : theme.stroke && own.card === undefined ? theme.stroke[mode] : card.line,
         chipLine: theme.outline ? card.line : "transparent",
         raised: theme.raised === "both" || theme.raised === mode,

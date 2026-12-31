@@ -78,6 +78,8 @@ Window {
         dark: wanted.mode === "" ? Theme.dark : wanted.mode === "dark"
         owns: Theme.owns
         desktopColors: Theme.desktopColors
+        square: Theme.square
+        outlines: Theme.outlines
     }
     readonly property bool ownLook: inTopic && (topicLook.name !== Theme.name || topicLook.dark !== Theme.dark)
 
@@ -113,7 +115,7 @@ Window {
         // Its other corners are out of sight.
         width: parent.width - x + (sheet ? 9 : 0)
         height: parent.height + (sheet ? 9 : 0)
-        radius: sheet ? 8 : 0
+        radius: sheet && !Theme.square ? 8 : 0
         color: Theme.page.bg
         border.width: sheet ? 1 : 0
         border.color: Theme.colors.sheetEdge
@@ -277,10 +279,12 @@ Window {
                         plain: Theme.shape.bare === true
                         path: "M3 4.500h12M7 4.500V3h4v1.500M4.500 4.500l.7 10.500h7.600l.7-10.500M7.500 7.500v4.500M10.500 7.500v4.500"
                         stroke: 1.5
-                        tip: "Permanently delete all"
+                        danger: true
+                        tip: "Permanently remove all deleted messages from all topics"
                         onClicked: App.confirm({
-                            title: "Permanently delete these messages?", yes: "Delete permanently",
-                            text: `This removes all ${App.deletedCount} deleted messages. These messages cannot be restored afterwards.`,
+                            title: "Permanently remove all deleted messages?", yes: "Delete permanently",
+                            text: App.deletedCount === 1 ? "The only deleted message is removed. This message cannot be restored afterwards."
+                                : `All ${App.countText(App.deletedCount)} deleted messages of all topics are removed. These messages cannot be restored afterwards.`,
                             run: () => App.purge("", "", null)
                         })
                     }

@@ -48,7 +48,7 @@ T.Menu {
             onTriggered: modelData.run()
             background: Rectangle {
                 visible: !entry.gap
-                radius: Math.max(2, menu.look.r - 2)
+                radius: Math.min(menu.look.r, Math.max(2, menu.look.r - 2))
                 color: entry.highlighted || entry.hovered ? menu.look.card.soft : "transparent"
             }
             contentItem: Item {
