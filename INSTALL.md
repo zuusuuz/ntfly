@@ -67,6 +67,14 @@ Run the commands in the folder with the file that you downloaded, such as `~/Dow
 You need Flatpak with [Flathub](https://flathub.org/setup), from where Qt comes.
 
 ```sh
+flatpak install --user https://zuusuuz.github.io/ntfly/ntfly.flatpakref
+```
+
+This adds Ntfly's own Flatpak source, so updates come through Discover, GNOME Software or `flatpak update`. If you installed the `.flatpak` file before, remove that one first, as described under "Remove" below. Your settings and messages stay.
+
+You can also install the file from the release, but then you have to update by hand:
+
+```sh
 cd ~/Downloads
 flatpak install --user ./Ntfly-0.1.0-x86_64.flatpak
 ```
@@ -85,7 +93,7 @@ What is different in the Flatpak:
 - The command is `flatpak run io.github.zuusuuz.Ntfly` instead of `ntfly`. Files that you send with `--send` have to be in a folder that the Flatpak may read, and by itself it may read none.
 - It does not run with the Flatpak of Ubuntu 24.04 or Debian 12, whose `xdg-dbus-proxy` is older than 0.1.6. Take the `.deb` there.
 
-- **Update:** quit Ntfly from the tray, then install the newer file in the same way.
+- **Update:** Discover, GNOME Software or `flatpak update` do it. If you installed the file, install the newer one in the same way. Quit Ntfly from the tray and open it again for the new version to run.
 - **Remove:** `flatpak uninstall --user io.github.zuusuuz.Ntfly`, and add `--delete-data` to remove its settings and messages too.
 
 ### AppImage

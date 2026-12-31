@@ -26,4 +26,4 @@ The source is a small website on GitHub Pages that Discover and GNOME Software a
 3. Under **Settings**, **Secrets and variables**, **Actions**, press **New repository secret**. The name is `FLATPAK_KEY`, and the secret is the whole text of `ntfly-flatpak-key.asc`.
 4. Keep a copy of that file in a safe place, such as a password manager, and delete it from the folder. Whoever has it can sign updates as Ntfly. If it gets lost, everybody has to install Ntfly from the source again.
 5. The next release fills the source. For a release that is out already, start the workflow **Flatpak source** under **Actions**.
-6. Under **Settings**, **Environments**, **github-pages**, allow tags that match `v*`, because the workflow runs for the tag of a release.
+6. Under **Settings**, **Environments**, **github-pages**, press **Add deployment branch or tag rule**, change **Ref type** to **Tag**, and enter `v*`, because the workflow runs for the tag of a release. Keep the rule for `main`.

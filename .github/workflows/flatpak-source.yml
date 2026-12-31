@@ -14,18 +14,13 @@ concurrency:
   group: pages
 
 jobs:
-  publish:
+  source:
     runs-on: ubuntu-latest
     container:
       image: ubuntu:26.04
       options: --privileged
-    permissions:
-      contents: read
-      pages: write
-      id-token: write
-    environment:
-      name: github-pages
-      url: ${{ steps.pages.outputs.page_url }}
+    outputs:
+      artifact: ${{ steps.name.outputs.artifact }}
     defaults:
       run:
         shell: bash
@@ -47,8 +42,26 @@ jobs:
           key=$(gpg --list-secret-keys --with-colons | awk -F: '$1 == "fpr" { print $10; exit }')
           gh release download --pattern '*.flatpak' --dir bundle
           packaging/flatpak/source.sh bundle/*.flatpak site "https://${GITHUB_REPOSITORY_OWNER}.github.io/${GITHUB_REPOSITORY#*/}" "$key"
+      # Publishing refuses two artifacts of the same name, so a run that is started again needs another one.
+      - id: name
+        run: echo "artifact=github-pages-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-pages-artifact@v5
         with:
+          name: ${{ steps.name.outputs.artifact }}
           path: site
+
+  # A job of its own: right after the upload, GitHub may not list the artifact yet.
+  publish:
+    needs: source
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
+    steps:
       - uses: actions/deploy-pages@v5
         id: pages
+        with:
+          artifact_name: ${{ needs.source.outputs.artifact }}
