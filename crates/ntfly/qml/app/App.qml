@@ -78,6 +78,8 @@ QtObject {
     signal enlarge(var what)
     /// While that is open, nothing moves behind it.
     property bool enlarged: false
+    /// Whether a panel of the reply bar is open, such as the one for the title.
+    property bool panelOpen: false
     /// The length of a video, from milliseconds.
     function lengthText(ms) {
         const s = Math.floor(ms / 1000), two = (n) => String(n).padStart(2, "0")

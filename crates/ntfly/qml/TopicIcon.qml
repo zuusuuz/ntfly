@@ -21,7 +21,10 @@ Item {
 
     readonly property bool lettered: kind.startsWith("text:")
     readonly property bool pictured: kind === "image" && picture !== ""
-    readonly property var preset: Icons.BY_NAME[kind] ?? null
+    readonly property var preset: {
+        const app = kind.startsWith("app-") ? App.backend.appIcon(kind) : ""
+        return app !== "" ? { svg: app, filled: true } : Icons.BY_NAME[kind] ?? null
+    }
     readonly property bool tiled: solid || lettered || color !== "" || look.shape.icons === "tile"
     readonly property string back: color !== "" ? color : Themes.tile(name)
     readonly property color ink: !tiled ? on.muted : Themes.contrast("#ffffff", back) >= 2.6 ? "#ffffff" : "#111316"
