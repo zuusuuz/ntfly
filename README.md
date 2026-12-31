@@ -1,104 +1,135 @@
-# Ntfly
+<p align="center">
+  <img src="data/io.github.zuusuuz.Ntfly.svg" width="112" alt="">
+</p>
 
-A native [ntfy](https://ntfy.sh) client for Linux and Windows: small, quick, and at home in the system tray. Not Electron.
+<h1 align="center">Ntfly</h1>
 
-**Status:** early. The background service and the window work. There is no download yet: build it, or a package, yourself.
+<p align="center">A fast, light, native ntfy client for Linux and Windows, built with Rust and Qt 6</p>
 
-## What works now
+Ntfly (pronounced "notifly") brings the messages of your [ntfy](https://ntfy.sh) topics to your desktop. A small background service sits in the tray, keeps the connections open and shows the popups. The window, where you read, search and send, only uses memory while it is open. It works with ntfy.sh and with your own server, and it is not based on Electron.
 
-- Subscribes to topics on any number of ntfy servers, over WebSockets, and reconnects by itself, also after sleep
-- Shows popups with markdown, emoji tags, priorities, links and buttons (`view`, `http` and `copy` actions)
-- Follows updates, clears and deletes of a message
-- Fetches messages missed while offline, and sums them up when there are many
-- Tray icon with unread counts, "mark as read" and a one-hour pause
-- Password, access token, private certificate authority and client certificate support
-- Signing in to your own server or ntfy.sh in the window. A password is swapped for an access token where the server allows it, and the topics of your account can be added with a click
-- Local history, with search by words, day and time of day, the latest first or last, and grouped by day if you like
-- A window to read, send (title, tags, priority, schedule, file, with markdown shown as you type, and code in a box) and change settings
-- Friendly names and icons for topics (208 to pick from, letters, or a picture of your own), and a view of all topics together
-- Quiet hours that let urgent messages through, and rules that highlight, mute or always show messages with certain words
-- "Send with Ntfly" in the menus of Dolphin, Files (Nautilus), Thunar, Nemo and Caja, if you turn it on
-- A menu for every topic: rename, edit, mute (also for a while), test notification, options, unsubscribe
-- Images, GIFs, videos and sounds shown inside messages, and kept after the server has deleted them. A click shows a picture or video large, with zoom and play controls
-- Deleting messages, with undo and a list of deleted ones, by topic, to bring back or remove for good
-- Pinned messages at the top of a topic, and saved messages that you send with one click
-- A PIN lock for single topics: their messages stay hidden until you enter the PIN, and their popups only say that something came
+![The Ntfly window, with topics on the left, messages on the right and the reply bar below](docs/images/window.png)
+
+**Status:** early. It runs well on an Arch-based Linux with KDE Plasma and on Windows 11, and has had little testing elsewhere. There is no public release yet. Ntfly is a separate project and not affiliated with ntfy.
+
+[Features](#features) · [Memory use](#memory-use) · [Install](#install) · [Usage](#usage) · [Security and privacy](#security-and-privacy) · [Made with AI](#made-with-ai) · [Development](#development)
+
+## Features
+
+**Receiving**
+
+- Any number of servers and topics, with passwords, access tokens, private certificate authorities and client certificates
+- Popups with emoji tags, priorities and buttons, and with formatted text where the desktop can show it
+- Messages you missed while offline are fetched, and summed up when there are many
+- Quiet hours that let urgent messages through, muting for a while, and a minimum priority
+- Rules that highlight, mute or always show messages with certain words
 - Snooze: a popup comes back in 15 minutes, in an hour or in the morning
-- Login codes (2FA) are recognised: a button on the popup copies the code, and these messages can be deleted by themselves after some minutes
+- Login codes (2FA) get a "copy" button, and can be deleted by themselves after some minutes
 - A silence alert for topics that should report regularly, such as nightly backups
-- Export and import of all settings and topics in one file, for Linux and Windows alike. You see what will change first
-- Search from KRunner on KDE (put `ntfy` in front of the words to see messages first), and sending from a terminal
-- Notification sounds, a minimum priority, and popups without the text
-- A GIF button that searches Giphy, with your own free key
-- Six themes, light and dark, with colours you can change. It follows the desktop's look unless you pick one, and Breeze and Darkly take the colours of KDE's colour scheme. A topic can have a theme of its own.
 
-## Build and run
+**Reading**
 
-You need Rust 1.89 or newer, a C++ compiler, and Qt 6.4 or newer with Qt Quick:
+- Images, GIFs, videos and sounds inside messages, and a large view with zoom and play controls
+- History on your computer, with search by words, day and time
+- Pinned messages, deleting with undo, and one view of all topics together
+- A [PIN lock](#pin-lock) for single topics
 
-| Distribution | Packages |
-| --- | --- |
-| Arch | `qt6-base qt6-declarative qt6-svg qt6-imageformats qt6-multimedia noto-fonts-emoji` |
-| Fedora | `qt6-qtbase-devel qt6-qtdeclarative-devel qt6-qtsvg qt6-qtimageformats qt6-qtmultimedia google-noto-color-emoji-fonts` |
-| Debian, Ubuntu | `qt6-base-dev qt6-declarative-dev qt6-svg-dev qml6-module-qtquick qml6-module-qtquick-window qml6-module-qtquick-layouts qml6-module-qtquick-templates qml6-module-qtquick-dialogs qml6-module-qtquick-controls qml6-module-qtmultimedia qt6-image-formats-plugins fonts-noto-color-emoji` |
+**Sending**
 
-The Arch and Ubuntu 24.04 lists have been tried so far. The image formats are for WebP and the multimedia package is for videos and sounds: without them, only those are missing.
+- Everything is in the reply bar: markdown shown as you type, title, tags, priority, schedule, files and GIFs
+- Saved messages that you send with one click
+- [From a terminal](#from-a-terminal), or from the right-click menu of your file manager if you turn that on
+
+![The reply bar with formatted text, a title, tags, a priority and a delay](docs/images/reply-bar.png)
+
+**Looks**
+
+- Six themes, light and dark: Original, Breeze, libadwaita, Windows 11, Darkly and ntfy Material. Ntfly follows your desktop unless you pick one.
+- Your own colours, square corners, and a theme per topic
+- An icon for every topic: 208 symbols, over 500 app logos, letters, or your own picture
+
+| Windows 11 | Darkly | Original |
+| --- | --- | --- |
+| ![Appearance settings in the Windows 11 theme](docs/images/theme-windows-11.png) | ![The same settings in the Darkly theme](docs/images/theme-darkly.png) | ![The same settings in the Original theme](docs/images/theme-original.png) |
+
+**On your desktop**
+
+- Tray icon with unread counts, "mark as read" and a one-hour pause
+- Search from KRunner on KDE
+- Export and import of all settings and topics in one file, for Linux and Windows alike
+
+| Popup on Windows 11 | Notification settings | Picking a topic's icon |
+| --- | --- | --- |
+| ![A Windows popup with a Snooze button](docs/images/popup-windows.png) | ![Settings for popups and login codes](docs/images/notifications.png) | ![The icon picker with symbols and colours](docs/images/topic-icons.png) |
+
+## Memory use
+
+Measured on two everyday computers:
+
+| | Background service | Window, while open |
+| --- | --- | --- |
+| Windows 11 | 2.7 MB | 208.8 MB |
+| Arch-based Linux, KDE Plasma | just under 12 MB | about 250 MB |
+
+The Linux figures are with five topics full of messages, including videos and GIFs. Close the window and only the background service stays. The two systems count memory differently, so compare the rows with care.
+
+![Windows Task Manager: Ntfly 208.8 MB, Ntfly background service 2.7 MB](docs/images/memory-windows.png)
+
+If you want the window smaller still, set "Scrolling" to "Low memory" under Settings, "General". It helps most in topics with many pictures.
+
+## Install
+
+There is no public download yet. The repository is private for now, so you need access to it.
+
+**Windows.** Open the newest run of the [Windows workflow](https://github.com/zuusuuz/ntfly/actions/workflows/windows.yml?query=branch%3Amain+is%3Asuccess), download "Ntfly for Windows", unpack it and run `Ntfly-0.1.0-setup.exe`. No administrator is needed. The installer is not signed, so Windows may warn you: "More info", then "Run anyway".
+
+**Arch Linux and relatives**
 
 ```sh
-cargo build --release
-./target/release/ntfly
+git clone https://github.com/zuusuuz/ntfly.git
+cd ntfly/packaging/arch
+makepkg -si
 ```
 
-To add it to the menu with its own icon, run `sudo packaging/install.sh / /usr/local`, or make a package as below.
+**Other systems.** [INSTALL.md](INSTALL.md) has Debian and Ubuntu, Fedora, Flatpak, building from source, updating, removing and troubleshooting. It also says which of these have been tried.
 
-The window starts the background service, which stays in the tray after the window closes. Keep both programs in the same folder.
+## Usage
 
-To use the service without the window, build it alone with `cargo build --release -p ntflyd`. That needs no Qt. Copy `config.example.toml` to `~/.config/ntfly/config.toml`, edit it, then run `./target/release/ntflyd check` and `./target/release/ntflyd`. For a server with a login, set `auth` in the file and run `ntflyd login https://ntfy.example.com`.
+1. Open Ntfly and add a topic: the server's address, and the topic's name. The first time, older messages fill the history without popups.
+2. If the server needs a login, sign in under Settings, "Servers and accounts".
+3. Turn on "Start when you log in" under Settings, "General", if you want Ntfly to be there from the start.
+4. Close the window. Popups keep coming, and a click on the tray icon opens the window again. To stop Ntfly altogether, choose "Quit" in the tray icon's menu.
 
-Changing something in the window rewrites `config.toml`, without any comments you put in it.
+The three dots beside a topic open its menu: friendly name, mute, test notification, options, and the PIN lock.
 
-## Sending from a terminal
+Is ntfy behind a proxy? Turn on the proxy's WebSocket support (in Nginx Proxy Manager: "Websockets Support" on the proxy host). Without it, many proxies hold messages back.
+
+### From a terminal
 
 ```sh
 ntfly --send photo.jpg --to photos
 ntfly --to backups --title "Backup" --message "All done" --tags floppy_disk --priority high
 ```
 
-`--to` takes the name or the friendly name of a topic you have in Ntfly. The logins are those you saved there, and the window stays closed. `ntfly --help` lists everything.
+`--to` takes the name or the friendly name of a topic you have in Ntfly. It uses the logins you saved there, and the window stays closed. `ntfly --help` lists everything.
 
-If ntfy is behind a proxy, turn on the proxy's WebSocket support (in Nginx Proxy Manager: "Websockets Support" on the proxy host). Without it, many proxies hold messages back.
+### PIN lock
 
-## Packages
+Choose "Lock with a PIN" in a topic's menu. Its messages stay hidden until you enter the PIN, and its popups only say that something came.
 
-| For | From this folder | Tried |
-| --- | --- | --- |
-| Debian, Ubuntu | `cargo install cargo-deb`, then `cargo deb -p ntfly`. The file is in `target/debian`. | Ubuntu 24.04 |
-| Arch | `cd packaging/arch && makepkg -si`. The same after a `git pull` updates it. | Arch, Qt 6.12 |
-| Fedora, openSUSE | `cargo install cargo-generate-rpm`, then `cargo build --release` and `cargo generate-rpm -p crates/ntfly`. The file is in `target/generate-rpm`. | not yet |
-| Windows | `packaging/windows/build.ps1`, see [Windows](#windows). | Windows Server 2025 |
-| Flatpak | The commands are at the top of `packaging/flatpak/io.github.zuusuuz.Ntfly.yml`. | not yet |
+![A locked topic asks for the PIN](docs/images/pin.png)
 
-Build a deb or rpm on the distribution you want to use it on, or an older one: it needs at least the Qt and C library it was built with.
+The PIN is for people who look at your screen or use your session. It does not encrypt the messages on the disk, and it does not lock the topic on the server or on other devices.
 
-## Windows
+## Security and privacy
 
-The same programs run on Windows 10 (1809) and 11. The installer needs no administrator, adds Ntfly to the start menu, and can start the service at login. The zip runs from any folder. Neither is signed yet, so Windows warns before the first start: "More info", then "Run anyway".
+- Logins are kept in the desktop's keyring or Windows' Credential Manager, never in a file.
+- Pictures from servers other than your ntfy server load only when you ask, because loading them tells their server that you read the message.
+- Messages cannot start programs, and can only open `http`, `https` and `mailto` links.
+- Messages in the history are not encrypted on the disk.
 
-What is different there:
-
-- Popups are Windows' own notifications. They show plain text and up to five buttons, and stay in the notification centre.
-- Logins are in the Credential Manager, the settings in `%APPDATA%\ntfly`, and the history in `%LOCALAPPDATA%\ntfly`.
-- "Send with Ntfly" is in Explorer's menu for files, under "Show more options" in Windows 11.
-
-To build it, install these, put Qt's `bin` folder into `PATH`, and run `packaging\windows\build.ps1`:
-
-- [Rust](https://rustup.rs), which offers to install Microsoft's C++ build tools as well
-- [Qt](https://www.qt.io/download-qt-installer-oss) 6.8 or newer for MSVC 2022, with Qt Multimedia and Qt Image Formats
-- [Inno Setup 6](https://jrsoftware.org/isinfo.php)
-
-GitHub does the same for every pull request: the installer is among the files of the "Windows" workflow's run.
-
-## Security
+<details>
+<summary>All the details</summary>
 
 - Logins are stored in the desktop's keyring, or Windows' Credential Manager, never in a file, and are not sent over plain `http` to another computer unless the configuration allows it.
 - Messages cannot open anything but `http`, `https` and `mailto` links, and HTML in them is shown as text.
@@ -106,22 +137,23 @@ GitHub does the same for every pull request: the installer is among the files of
 - Redirects from an ntfy server are refused.
 - Giphy is only contacted after you add a key and press the GIF button, or to show a GIF from there.
 - Images load by themselves only from the ntfy server. For others there is a button, because loading them tells their server that you read the message. You can change that in the settings. Videos and sounds load only once you press play. What a file is, is told from its content: PNG, JPEG, GIF and WebP images and common video and sound files are accepted, and anything else opens in the browser.
-
 - The PIN lock is for people who look at your screen or use your session. The background service refuses to hand out messages of locked topics, to the window, KRunner and other programs, until the PIN is entered. The PIN is kept only as a slow hash (Argon2id), and wrong attempts make you wait. Messages are not encrypted on the disk, so the PIN does not stop someone who can read your files. A topic is not locked on the server or on other devices either. If you forget the PIN, it can be removed together with the messages of all locked topics.
 - An exported file has no messages, logins, certificates, PIN or Giphy key in it. It does name your servers and topics, and anyone can read a topic without a login whose name they know, so keep the file private. An import uses no path from the file, never removes a lock, and changes neither the login nor the address of a server you already have.
 - Login codes are looked for on your computer only. Messages that are deleted for having one are deleted permanently from this computer. The ntfy server keeps its copy until that expires, usually 12 hours.
 
-## Layout
+</details>
+
+## Made with AI
+
+Ntfly is written with AI. The code, the texts, the app icon and this page were made by Claude, Anthropic's AI model, in Claude Code. A person decides what Ntfly should be and do, and tries it on real computers. There are automated tests, but nobody has done an independent security review. Keep that in mind before you trust it with anything sensitive.
+
+## Development
 
 - `crates/ntfly-core`: messages, markdown, configuration and history. No desktop code.
 - `crates/ntflyd`: the background service. It does not use Qt. What differs on Windows is in `src/windows`.
-- `crates/ntfly`: the window, in Rust and QML. It talks to the service over the session bus, or on Windows a named pipe that only the user can open, and all its memory is freed when it closes. The themes are in `qml/themes.js`.
+- `crates/ntfly`: the window, in Rust and QML. It talks to the service over the session bus, or on Windows a named pipe that only the user can open. The themes are in `qml/themes.js`.
 
-## Icons
-
-Most topic icons are from [Lucide](https://lucide.dev) (ISC, see `data/icons-licence.txt`), and those of apps from [Simple Icons](https://simpleicons.org) (CC0). The logos are trademarks of their owners.
-
-## Tests
+[INSTALL.md](INSTALL.md#build-from-source) says how to build it. To test:
 
 ```sh
 cargo test
@@ -130,3 +162,9 @@ NTFY_BIN=/path/to/ntfy dbus-run-session -- cargo test -- --include-ignored
 # On Windows, with an ntfy server that runs already:
 #   $env:NTFY_URL = "http://127.0.0.1:2586"; cargo test -p ntflyd -- --include-ignored
 ```
+
+## Credits and licence
+
+Ntfly is a client for [ntfy](https://github.com/binwiederhier/ntfy) by Philipp C. Heckel. Most topic icons are from [Lucide](https://lucide.dev) (ISC, see `data/icons-licence.txt`), and those of apps from [Simple Icons](https://simpleicons.org) (CC0). The logos are trademarks of their owners.
+
+Ntfly's own licence has not been decided yet.
