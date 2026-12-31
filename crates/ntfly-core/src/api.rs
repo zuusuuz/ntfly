@@ -370,11 +370,16 @@ pub fn brief(m: &Message) -> String {
     if m.title.is_empty() { first.to_owned() } else { format!("{}: {first}", m.title) }
 }
 
+/// The colour that a message is highlighted in, if one of the rules says so.
+pub fn highlight<'a>(rules: &'a [Rule], server: &str, m: &Message) -> Option<&'a str> {
+    let rule = rules.iter().find(|rule| rule.effect == Effect::Highlight && rule.fits(server, m))?;
+    Some(if rule.color.is_empty() { MARK } else { &rule.color })
+}
+
 impl MessageView {
     pub fn new(stored: Stored, rules: &[Rule]) -> Self {
         let Stored { server, message: m, unread, sent, pinned, snoozed, expires } = stored;
-        let marks = rules.iter().find(|rule| rule.effect == Effect::Highlight && rule.fits(&server, &m));
-        let highlight = marks.map(|rule| if rule.color.is_empty() { MARK.into() } else { rule.color.clone() });
+        let highlight = highlight(rules, &server, &m).map(str::to_owned);
         let (icons, tags) = emoji::split(&m.tags);
         // What ntfy writes when a file came without a message. The file itself says as much.
         let only_names_file =

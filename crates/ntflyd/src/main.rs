@@ -6,6 +6,7 @@ mod bus;
 mod clipboard;
 mod desktop;
 mod files;
+mod mark;
 mod popup;
 mod runner;
 mod server;
