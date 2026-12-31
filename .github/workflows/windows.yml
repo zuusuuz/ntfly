@@ -116,27 +116,3 @@ jobs:
         with:
           name: screenshots
           path: target/windows/shots
-
-  # Puts the installer in a draft release, which only people who can write to the repository see.
-  draft:
-    needs: installer
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    env:
-      GH_TOKEN: ${{ github.token }}
-      GH_REPO: ${{ github.repository }}
-      # One for each pull request, so that they do not replace each other's files.
-      TAG: windows-preview-${{ github.event.number || github.ref_name }}
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          path: files
-      - name: Upload
-        run: |
-          shopt -s nullglob
-          [ -d files/screenshots ] && (cd files/screenshots && zip -q ../screenshots.zip *)
-          gh release view "$TAG" >/dev/null 2>&1 ||
-            gh release create "$TAG" --draft --title "Ntfly for Windows, $TAG" --notes "Made by the workflow \"Windows\"; each build replaces it."
-          gh release upload "$TAG" --clobber files/*/*.exe files/*/*.zip files/*.zip

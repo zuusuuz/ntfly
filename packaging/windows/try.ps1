@@ -28,7 +28,7 @@ $data = Join-Path ([IO.Path]::GetTempPath()) "ntfly-try-$PID"
 New-Item -ItemType Directory "$data\files" | Out-Null
 $server = Start-Process $Ntfy "serve --listen-http 127.0.0.1:2588 --base-url $url --cache-file $data\cache.db --attachment-cache-dir $data\files" -PassThru
 New-Item -ItemType Directory -Force "$env:APPDATA\ntfly" | Out-Null
-[IO.File]::WriteAllText("$env:APPDATA\ntfly\config.toml", "[[server]]`nurl = `"$url`"`n[[server.topic]]`nname = `"home`"`n[[server.topic]]`nname = `"school`"`n")
+[IO.File]::WriteAllText("$env:APPDATA\ntfly\config.toml", "[[server]]`nurl = `"$url`"`n[[server.topic]]`nname = `"home`"`n[[server.topic]]`nname = `"school`"`n[[rule]]`nwords = `"bed`"`ndo = `"highlight`"`ncolor = `"#e5a50a`"`n")
 
 $app = "$env:LOCALAPPDATA\Programs\Ntfly"
 $setup = (Get-ChildItem target\windows\Ntfly-*-setup.exe).FullName
@@ -72,6 +72,7 @@ Is 'the service stays' (@(Get-Process ntflyd).Count -eq 1)
 Invoke-RestMethod "$url/school" -Method Post -Body 'You can stay in bed' -Headers @{ Title = 'No school today'; Tags = 'tada' } | Out-Null
 Start-Sleep 2
 Shoot 'popup'
+Is 'the icon in the colour of the rule' (Test-Path "$env:LOCALAPPDATA\ntfly\highlights\e5a50a.png")
 # Do not disturb is on here, which leaves popups to the list that Win+N opens.
 $keys = Add-Type -Name Keys -PassThru -MemberDefinition '[DllImport("user32.dll")] public static extern void keybd_event(byte key, byte scan, uint flags, IntPtr extra);'
 foreach ($key in @(0x5B, 0), @(0x4E, 0), @(0x4E, 2), @(0x5B, 2)) { $keys::keybd_event($key[0], 0, $key[1], [IntPtr]::Zero) }
