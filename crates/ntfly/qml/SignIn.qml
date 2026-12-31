@@ -29,10 +29,6 @@ Column {
             }
             Component.onCompleted: load()
 
-            function size(bytes) {
-                return bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : `${Math.round(bytes / 1e6)} MB`
-            }
-
             Row {
                 width: parent.width
                 spacing: 8
@@ -48,8 +44,8 @@ Column {
                     Words {
                         width: parent.width
                         text: entry.problem !== "" ? `The account cannot be shown: ${entry.problem}` : !entry.account ? "Asking the server…"
-                            : [entry.account.tier, entry.account.messages_limit > 0 ? `${entry.account.messages.toLocaleString(Qt.locale(), "f", 0)} of ${entry.account.messages_limit.toLocaleString(Qt.locale(), "f", 0)} messages sent today` : "",
-                                entry.account.files_limit > 0 ? `${entry.size(entry.account.files)} of ${entry.size(entry.account.files_limit)} for files used` : ""]
+                            : [entry.account.tier, entry.account.messages_limit > 0 ? `${App.countText(entry.account.messages)} of ${App.countText(entry.account.messages_limit)} messages sent today` : "",
+                                entry.account.files_limit > 0 ? `${App.sizeText(entry.account.files)} of ${App.sizeText(entry.account.files_limit)} for files used` : ""]
                                 .filter((t) => t).join("  ·  ")
                         color: entry.problem !== "" ? Theme.colors.hot : Theme.card.muted
                         font.pixelSize: Theme.smallSize

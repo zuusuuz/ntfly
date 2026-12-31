@@ -5,7 +5,7 @@ use std::{fs, path::Path, rc::Rc, time::Duration};
 use anyhow::{Context, Result, anyhow, bail};
 use futures_util::StreamExt;
 use ntfly_core::{
-    api::{Account, AccountTopic, Publish},
+    api::{Account, AccountTopic, Limits, Publish},
     config::{Auth, Server},
     keyring,
     message::{Event, Message, is_safe_link},
@@ -205,6 +205,25 @@ pub async fn sign_out(server: &Server) -> Result<()> {
 /// What the server knows about the user who is signed in.
 pub async fn account(server: &Server) -> Result<Account> {
     Session::new(server).await?.account().await
+}
+
+/// What the server allows. It answers without a login as well.
+pub async fn limits(server: &Server) -> Result<Limits> {
+    let answer = Session::new(server).await?.account_json().await?;
+    if !answer["limits"].is_object() {
+        bail!("the server does not tell them");
+    }
+    let (limit, used) = (|name: &str| answer["limits"][name].as_u64(), |name: &str| answer["stats"][name].as_u64());
+    Ok(Limits {
+        file_size: limit("attachment_file_size"),
+        file_expiry: limit("attachment_expiry_duration"),
+        message_expiry: limit("messages_expiry_duration"),
+        files: used("attachment_total_size"),
+        files_total: limit("attachment_total_size"),
+        bandwidth: limit("attachment_bandwidth"),
+        messages: used("messages"),
+        messages_total: limit("messages"),
+    })
 }
 
 /// Asks for a file that the server keeps.

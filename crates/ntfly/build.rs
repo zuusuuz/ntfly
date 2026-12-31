@@ -47,6 +47,7 @@ fn main() {
         "SignIn",
         "RuleForm",
         "ServerForm",
+        "ServerLimits",
         "SettingsPage",
         "SettingsServers",
         "SettingsGeneral",

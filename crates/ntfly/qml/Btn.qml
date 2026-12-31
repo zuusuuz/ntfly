@@ -1,6 +1,7 @@
 import QtQuick
 import io.github.zuusuuz.ntfly
 import QtQuick.Templates as T
+import QtQuick.Window
 
 /// A button with a text, an icon or both.
 T.AbstractButton {
@@ -15,7 +16,9 @@ T.AbstractButton {
     property bool plain: false
     property bool primary: false
     property bool selected: false
-    property color ink: primary ? look.colors.onAccent : on.text
+    /// It destroys a lot.
+    property bool danger: false
+    property color ink: danger ? "#ffffff" : primary ? look.colors.onAccent : on.text
     property color line: plain ? "transparent" : on === look.head && look.shape.outline ? on.line : look.colors.chipLine
     property int weight: Font.Normal
     property int pad: 14
@@ -39,12 +42,13 @@ T.AbstractButton {
 
     background: Rectangle {
         radius: look.r
-        color: control.primary ? look.accent
+        color: control.danger ? control.hovered || control.down ? "#a82a38" : "#861d29"
+            : control.primary ? look.accent
             : control.selected || control.hovered || control.down ? control.on.soft
             : control.plain ? "transparent" : control.on.chip
         opacity: control.primary && (control.hovered || control.down) ? 0.88 : 1
-        border.width: control.visualFocus ? 2 : 1
-        border.color: control.visualFocus ? look.accent : control.primary ? "transparent" : control.line
+        border.width: control.visualFocus ? 2 : look.shape.lines || control.selected ? 1 : 0
+        border.color: control.visualFocus ? look.accent : control.primary || control.danger ? "transparent" : control.line
     }
     contentItem: Item {
         Icon {
@@ -89,10 +93,14 @@ T.AbstractButton {
     }
 
     Rectangle {
+        id: hint
         visible: control.hovered && control.tip !== "" && tipDelay.done && !control.used
         z: 10
-        x: Math.round((parent.width - width) / 2)
-        y: control.on === look.head ? parent.height + 6 : -height - 6
+        // Where the button is, once the hint shows.
+        readonly property point at: visible ? control.mapToItem(null, 0, 0) : Qt.point(0, 0)
+        // Inside the window, and never under its header.
+        x: Math.max(8 - at.x, Math.min(Math.round((parent.width - width) / 2), control.Window.width - 8 - width - at.x))
+        y: at.y < 64 + height + 10 ? parent.height + 6 : -height - 6
         width: tipLabel.implicitWidth + 16
         height: tipLabel.implicitHeight + 8
         radius: Math.min(look.r, 6)

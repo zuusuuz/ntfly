@@ -57,7 +57,7 @@ Item {
                         plain: true
                         path: "M3 4.500h12M7 4.500V3h4v1.500M4.500 4.500l.7 10.500h7.600l.7-10.500M7.500 7.500v4.500M10.500 7.500v4.500"
                         stroke: 1.5
-                        tip: "Permanently delete these messages"
+                        tip: "Permanently remove deleted messages from this topic"
                         onClicked: App.confirm({
                             title: `Permanently delete these messages from ${App.labelOf(heading.place[0], heading.place[1])}?`,
                             text: "These messages cannot be restored afterwards.", yes: "Delete permanently",

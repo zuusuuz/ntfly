@@ -27,7 +27,7 @@ QtObject {
     }
 
     property var prefs: Object.assign({
-        theme: "auto", mode: "system", own: {}, tray: true, last: null,
+        theme: "auto", mode: "system", own: {}, square: false, outlines: true, tray: true, last: null,
         // Colours from KDE's settings, the looks of single topics, and pictures from other servers without a click.
         kde: true, looks: {}, elsewhere: false,
         date: "", time: "", enter: "send",
@@ -463,10 +463,27 @@ QtObject {
     }
     /// The time of a message, as the user likes to read it. `under` is for those below their day.
     function timeText(seconds, under) {
-        const at = new Date(seconds * 1000), clock = clockText(at, undefined, prefs.seconds), key = keyOfDay(at)
-        if (prefs.dates === "always") return `${dateText(at)}  ${clock}`
-        if (prefs.dates === "never" || under || key === today) return clock
-        return `${dayWord(key) || dateText(at)}  ${clock}`
+        return `${dateBeside(seconds, under)}  ${timeOnly(seconds)}`.trim()
+    }
+    function timeOnly(seconds) {
+        return clockText(new Date(seconds * 1000), undefined, prefs.seconds)
+    }
+    function dateBeside(seconds, under) {
+        const at = new Date(seconds * 1000), key = keyOfDay(at)
+        if (prefs.dates === "always") return dateText(at)
+        return prefs.dates === "never" || under || key === today ? "" : dayWord(key) || dateText(at)
+    }
+    /// As wide as a time can be, so that all of them take the same room.
+    readonly property string widestTime: clockText(new Date(2026, 0, 1, 22), undefined, prefs.seconds).replace(/\d/g, "0")
+    /// A size as ntfy's own settings count, where 15M are 15 times 1024 times 1024 bytes.
+    function sizeText(bytes) {
+        const units = ["bytes", "KB", "MB", "GB", "TB"]
+        let i = 0
+        for (; bytes >= 1024 && i < 4; i++) bytes /= 1024
+        return `${Number(bytes.toFixed(bytes < 10 ? 1 : 0)).toLocaleString(Qt.locale(), "f", bytes < 10 && bytes % 1 >= 0.05 ? 1 : 0)} ${units[i]}`
+    }
+    function countText(number) {
+        return number.toLocaleString(Qt.locale(), "f", 0)
     }
     /// A moment that is still to come, always with its day.
     function momentText(seconds) {

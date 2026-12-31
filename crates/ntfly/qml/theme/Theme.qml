@@ -23,5 +23,7 @@ Look {
     name: automatic ? desktopTheme : prefs.theme
     dark: prefs.mode === "system" ? systemIsDark : prefs.mode === "dark"
     owns: prefs.own
+    square: prefs.square === true
+    outlines: prefs.outlines !== false
     desktopColors: prefs.kde ? kde : ({})
 }
