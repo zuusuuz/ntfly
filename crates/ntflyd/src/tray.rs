@@ -79,8 +79,13 @@ impl ksni::Tray for Icon {
 
     fn icon_name(&self) -> String {
         // The paused one is the desktop's own, which people know.
-        let usual = || desktop::icon("io.github.zuusuuz.Ntfly-symbolic", "notifications");
+        let ours = "io.github.zuusuuz.Ntfly-symbolic";
+        let usual = || if desktop::own_icons().is_some() { ours } else { desktop::icon(ours, "notifications") };
         if self.now.paused { "notifications-disabled" } else { usual() }.into()
+    }
+
+    fn icon_theme_path(&self) -> String {
+        desktop::own_icons().map(|path| path.to_string_lossy().into_owned()).unwrap_or_default()
     }
 
     fn icon_pixmap(&self) -> Vec<ksni::Icon> {

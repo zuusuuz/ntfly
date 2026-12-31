@@ -108,10 +108,12 @@ impl Notifier {
                 tokio::task::spawn_local(async move { sounds::play(file.as_deref()).await.ok() });
             }
         }
-        let icon = match notice.sign {
-            Sign::Message => desktop::icon(APP_ID, "mail-message-new"),
-            Sign::Warning => desktop::icon(APP_ID, "dialog-warning"),
-            Sign::Problem => "dialog-warning",
+        let inside = desktop::own_icons().map(|icons| icons.join(format!("hicolor/scalable/apps/{APP_ID}.svg")));
+        let icon = match (notice.sign, inside.as_deref().and_then(|icon| icon.to_str())) {
+            (Sign::Problem, _) => "dialog-warning",
+            (_, Some(inside)) => inside,
+            (Sign::Message, _) => desktop::icon(APP_ID, "mail-message-new"),
+            (Sign::Warning, _) => desktop::icon(APP_ID, "dialog-warning"),
         };
         let buttons: Vec<&str> = notice.buttons.iter().flat_map(|(key, text)| [*key, *text]).collect();
         let time = if notice.lasting { 0 } else { -1 };

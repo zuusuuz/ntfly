@@ -153,6 +153,10 @@ pub async fn run(config_path: PathBuf, data: &Path) -> Result<()> {
             if desktop::sends_from_files() {
                 app.log(desktop::set_send_from_files(true));
             }
+            #[cfg(unix)]
+            if ntfly_core::programs::image().is_some() && desktop::starts_at_login() {
+                app.log(desktop::set_start_at_login(&app.bus, true).await);
+            }
             spawn_local(app.clone().listen_to_popups());
             spawn_local(app.clone().prune_hourly());
             spawn_local(app.clone().watch_sleep());

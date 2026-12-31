@@ -1,0 +1,36 @@
+#!/bin/sh
+# What an AppImage starts: the window, or the background service if that is asked for.
+set -eu
+here=$(dirname "$(readlink -f "$0")")
+id=io.github.zuusuuz.Ntfly
+data=${XDG_DATA_HOME:-$HOME/.local/share}
+
+case "${1:-}" in
+ntflyd)
+    shift
+    exec "$here/usr/bin/ntflyd" "$@"
+    ;;
+--add-to-menu)
+    # Other programs start the AppImage from where it is now.
+    (cd "$here/usr/share" && find icons krunner -type f) | while read -r file; do
+        install -Dm644 "$here/usr/share/$file" "$data/$file"
+    done
+    mkdir -p "$data/applications"
+    program=$(printf %s "$APPIMAGE" | sed 's/[\\"`$]/\\\\&/g; s/%/%%/g')
+    while read -r line; do
+        [ "$line" != Exec=ntfly ] || line="Exec=\"$program\""
+        printf '%s\n' "$line"
+    done <"$here/usr/share/applications/$id.desktop" >"$data/applications/$id.desktop"
+    echo "Ntfly is in the menu now. If you move this file, do this once more."
+    ;;
+--remove-from-menu)
+    rm -f "$data/applications/$id.desktop"
+    (cd "$here/usr/share" && find icons krunner -type f) | while read -r file; do
+        rm -f "$data/$file"
+    done
+    echo "Ntfly is no longer in the menu."
+    ;;
+*)
+    exec "$here/usr/bin/ntfly" "$@"
+    ;;
+esac

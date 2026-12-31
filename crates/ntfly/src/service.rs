@@ -3,7 +3,6 @@
 use std::{
     collections::HashMap,
     env,
-    path::PathBuf,
     process::Stdio,
     sync::{Arc, Mutex, OnceLock},
     time::Duration,
@@ -13,7 +12,7 @@ use anyhow::{Context, Result};
 use futures_util::StreamExt;
 use ntfly_core::{
     api::{APP_ID, WINDOW_NAME, WINDOW_PATH},
-    keyring, portal,
+    keyring, portal, programs,
 };
 use serde_json::Value;
 use tokio::{
@@ -307,18 +306,18 @@ async fn ask_portal(
 
 /// Starts the background service, which stays when the window closes.
 fn start_service(tell: Tell) {
-    let beside = env::current_exe().ok().map(|exe| exe.with_file_name("ntflyd")).filter(|p| p.exists());
-    let program = beside.unwrap_or_else(|| PathBuf::from("ntflyd"));
+    let program = programs::command("ntflyd");
     tokio::spawn(async move {
-        let mut command = Command::new(&program);
+        let mut command = Command::new(&program[0]);
+        command.args(&program[1..]);
         command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).process_group(0);
         let ended = match command.spawn() {
             Ok(mut service) => service.wait().await.is_ok_and(|status| !status.success()),
-            Err(e) => return tell(News::Connected(false, format!("{} could not start: {e}", program.display()))),
+            Err(e) => return tell(News::Connected(false, format!("{} could not start: {e}", program[0].to_string_lossy()))),
         };
         if ended {
             // Most likely a mistake in the configuration file, which this explains.
-            let check = Command::new(&program).arg("check").output().await;
+            let check = Command::new(&program[0]).args(&program[1..]).arg("check").output().await;
             let why = check.map(|o| String::from_utf8_lossy(&o.stderr).trim().to_owned()).unwrap_or_default();
             tell(News::Connected(false, why));
         }
