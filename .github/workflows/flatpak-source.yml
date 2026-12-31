@@ -34,7 +34,7 @@ jobs:
         run: |
           apt-get update -qq
           DEBIAN_FRONTEND=noninteractive apt-get install -y -qq flatpak ostree gpg gpg-agent gh > /dev/null
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Make the source
         env:
           FLATPAK_KEY: ${{ secrets.FLATPAK_KEY }}
@@ -47,8 +47,8 @@ jobs:
           key=$(gpg --list-secret-keys --with-colons | awk -F: '$1 == "fpr" { print $10; exit }')
           gh release download --pattern '*.flatpak' --dir bundle
           packaging/flatpak/source.sh bundle/*.flatpak site "https://${GITHUB_REPOSITORY_OWNER}.github.io/${GITHUB_REPOSITORY#*/}" "$key"
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/upload-pages-artifact@v5
         with:
           path: site
-      - uses: actions/deploy-pages@v4
+      - uses: actions/deploy-pages@v5
         id: pages

@@ -27,7 +27,7 @@ jobs:
   notices:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: The notices of the Rust packages are up to date
         run: packaging/licences.py --check
 
@@ -50,8 +50,8 @@ jobs:
           pip3 install -q aqtinstall
           aqt install-qt linux desktop $QT linux_gcc_64 -O /opt/Qt -m qtmultimedia qtimageformats
           echo "/opt/Qt/$QT/gcc_64/bin" >> "$GITHUB_PATH"
-      - uses: actions/checkout@v4
-      - uses: actions/cache@v4
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry
@@ -59,11 +59,11 @@ jobs:
           key: portable-${{ hashFiles('Cargo.lock', '.cargo/config.toml') }}
       - name: Build
         run: packaging/portable/build.sh
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: Ntfly AppImage
           path: target/portable/*.AppImage
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: Ntfly tar.gz
           path: target/portable/*.tar.gz
@@ -79,8 +79,8 @@ jobs:
           apt-get install -y -qq build-essential cmake curl git dpkg-dev qt6-base-dev qt6-declarative-dev > /dev/null
           curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal > /dev/null
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
-      - uses: actions/checkout@v4
-      - uses: actions/cache@v4
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry
@@ -92,7 +92,7 @@ jobs:
           cargo build --release --locked
           cargo deb -p ntfly --no-build
           dpkg-deb -I target/debian/*.deb
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: Ntfly deb
           path: target/debian/*.deb
@@ -103,8 +103,8 @@ jobs:
     steps:
       - name: Get the tools
         run: dnf install -y -q git cargo rpm-build gcc-c++ lld cmake qt6-qtbase-devel qt6-qtdeclarative-devel > /dev/null
-      - uses: actions/checkout@v4
-      - uses: actions/cache@v4
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry
@@ -116,7 +116,7 @@ jobs:
           cargo build --release --locked
           ~/.cargo/bin/cargo-generate-rpm generate-rpm -p crates/ntfly
           rpm -qpR target/generate-rpm/*.rpm
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: Ntfly rpm
           path: target/generate-rpm/*.rpm
@@ -136,7 +136,7 @@ jobs:
           flatpak remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
           flatpak install -y --noninteractive flathub org.kde.Sdk//6.11 org.kde.Platform//6.11 \
             org.freedesktop.Sdk.Extension.rust-stable//25.08 > /dev/null
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Build
         run: |
           version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
@@ -144,7 +144,7 @@ jobs:
           mkdir out
           flatpak build-bundle repo "out/Ntfly-$version-x86_64.flatpak" io.github.zuusuuz.Ntfly stable \
             --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: Ntfly Flatpak
           path: out/*.flatpak
@@ -177,8 +177,8 @@ jobs:
     env:
       NTFY: v2.41.0
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
         with:
           path: packages
           merge-multiple: true
