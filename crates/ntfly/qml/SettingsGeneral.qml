@@ -35,7 +35,9 @@ Column {
             width: parent.width
             implicitHeight: 44
             text: "“Send with Ntfly” in the file manager"
-            help: problem !== "" ? problem : "Adds an entry to the menu you get by right-clicking a file in Dolphin, Nemo, GNOME Files (under Scripts) or Thunar (under Send To)."
+            help: problem !== "" ? problem : "Adds an entry to the menu you get by right-clicking a file in "
+                + (Qt.platform.os === "windows" ? "File Explorer. In Windows 11, the entry is under “Show more options”."
+                    : "Dolphin, Nemo, GNOME Files (under Scripts) or Thunar (under Send To).")
             value: App.sendsFromFiles
             onFlipped: (on) => App.ask({ do: "send_from_files", on: on }, (ok, why) => { problem = ok ? "" : `This did not work: ${why}` })
         }
