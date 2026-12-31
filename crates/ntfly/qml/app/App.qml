@@ -159,7 +159,10 @@ QtObject {
         loaded = false
         loadMessages()
     }
-    onWindowActiveChanged: tellViewing()
+    onWindowActiveChanged: {
+        tellViewing()
+        if (windowActive && Date.now() - countedAt > 60000) countAllSent()
+    }
     onViewChanged: {
         tellViewing()
         if (view === "deleted") loadDeleted()
@@ -211,7 +214,50 @@ QtObject {
         if (done) done(ok, ok ? JSON.parse(json) : json)
     }
     function ask(request, done) {
-        backend.request(wait(done), JSON.stringify(request))
+        const id = wait(done)
+        if (request.do === "publish") {
+            const answered = waiting[id]
+            waiting[id] = (ok, answer) => {
+                answered(ok, answer)
+                countSent(request.server)
+            }
+        }
+        backend.request(id, JSON.stringify(request))
+    }
+
+    /// What each server says about messages sent today, by its address: { sent, total, left, resets }.
+    /// Servers that tell no limit are not in it.
+    property var sentToday: ({})
+    property real countedAt: 0
+    /// Again when a server was added or a login changed, as both can mean another limit.
+    readonly property string logins: servers.map((s) => `${s.server.url} ${s.server.auth} ${s.server.username ?? ""}`).join("\n")
+    onLoginsChanged: countAllSent()
+    /// Other devices and programs add to the count too, which nothing tells us.
+    readonly property Timer counter: Timer {
+        interval: 5 * 60 * 1000
+        running: true
+        repeat: true
+        onTriggered: app.countAllSent()
+    }
+    function countAllSent() {
+        countedAt = Date.now()
+        counter.restart()
+        for (const s of servers) countSent(s.server.url)
+    }
+    function countSent(url) {
+        ask({ do: "limits", url: url }, (ok, limits) => {
+            const next = Object.assign({}, sentToday)
+            delete next[url]
+            if (ok && limits.messages !== null && limits.messages_total !== null) {
+                next[url] = { sent: limits.messages, total: limits.messages_total, resets: limits.resets_at,
+                    left: Math.max(0, limits.messages_total - limits.messages) }
+            }
+            sentToday = next
+        })
+    }
+    /// Whether few enough are left to say so: 50 of the 250 on ntfy.sh, and never more than a fifth.
+    function runsLow(count) {
+        return count !== undefined && count.left <= Math.min(50, count.total / 5)
     }
 
     function refresh() {

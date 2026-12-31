@@ -225,7 +225,9 @@ pub async fn limits(server: &Server) -> Result<Limits> {
         files_total: limit("attachment_total_size"),
         bandwidth: limit("attachment_bandwidth"),
         messages: used("messages"),
-        messages_total: limit("messages"),
+        // Without a limit, it is 0.
+        messages_total: limit("messages").filter(|total| *total > 0),
+        resets_at: used("reset_at").filter(|time| *time > 0),
     })
 }
 

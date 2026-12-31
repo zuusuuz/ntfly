@@ -40,6 +40,7 @@ Ntfly (pronounced "notifly") brings the messages of your [ntfy](https://ntfy.sh)
 
 - Everything is in the reply bar: markdown shown as you type, title, tags, priority, schedule, files and GIFs
 - Saved messages that you send with one click
+- How many messages you have sent today and how many your server still allows, with a note beside its name when few are left
 - [From a terminal](#from-a-terminal), or from the right-click menu of your file manager if you turn that on
 
 ![The reply bar with formatted text, a title, tags, a priority and a delay](docs/images/reply-bar.png)

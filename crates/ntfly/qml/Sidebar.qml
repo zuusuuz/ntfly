@@ -156,17 +156,38 @@ Rectangle {
                         Label {
                             id: serverName
                             x: 12
-                            width: Math.min(implicitWidth, parent.width - 38)
+                            width: Math.min(implicitWidth, parent.width - 38 - (low.visible ? low.width + 8 : 0))
                             height: parent.height
                             text: group.server.url.replace(/^https?:\/\//, "")
                             color: Theme.side.muted
                             font.pixelSize: Theme.smallSize
                             font.weight: Font.DemiBold
                         }
-                        Rectangle {
-                            visible: Theme.shape.join === true
+                        Btn {
+                            id: low
+                            readonly property var count: App.sentToday[group.server.url]
+                            readonly property string amount: App.countText(count?.left ?? 0)
+                            visible: App.runsLow(count)
                             anchors.verticalCenter: parent.verticalCenter
-                            x: serverName.x + serverName.width + 10
+                            x: serverName.x + serverName.width + 8
+                            on: Theme.side
+                            implicitHeight: 22
+                            pad: 7
+                            ink: Theme.colors.hot
+                            line: Theme.colors.hot
+                            font.pixelSize: 12
+                            // Shorter beside a long address.
+                            text: count?.left === 0 ? "Limit reached" : serverName.implicitWidth > 80 ? `${amount} left` : count?.left === 1 ? "1 message left" : `${amount} messages left`
+                            Accessible.name: `Messages you can still send to ${serverName.text} today: ${amount}`
+                            onClicked: {
+                                App.settingsTab = "Servers"
+                                App.view = "settings"
+                            }
+                        }
+                        Rectangle {
+                            visible: Theme.shape.join === true && width > 16
+                            anchors.verticalCenter: parent.verticalCenter
+                            x: low.visible ? low.x + low.width + 10 : serverName.x + serverName.width + 10
                             width: parent.width - x - 28
                             height: 1
                             color: Theme.side.line
