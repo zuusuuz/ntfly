@@ -24,7 +24,7 @@ fn main() {
         "Main",
         "MessageCard",
         "MessageList",
-        "MessageScroll",
+        "MessageRows",
         "Menu",
         "Notice",
         "Page",

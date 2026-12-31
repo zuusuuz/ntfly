@@ -34,7 +34,37 @@ Item {
     /// The colour of a rule that marks the message.
     readonly property string mark: message.highlight ?? ""
 
-    height: Math.max(content.implicitHeight + 28, day.y + day.height + 13)
+    height: Math.ceil(Math.max(content.implicitHeight + 28, day.y + day.height + 13))
+
+    // The list gives its cards from message to message.
+    /// Whether to load the file. Until then, `spare` is kept free for it.
+    property bool files: true
+    property real spare: 0
+    readonly property real pictureHeight: holder.item?.pictureHeight ?? 0
+    /// The user is doing something with it.
+    readonly property bool inUse: menuOpen || busy || body.selectedText !== ""
+    /// Shows another message.
+    function renew(to, room) {
+        files = false
+        note = ""
+        body.deselect()
+        scroll.contentX = 0
+        spare = room
+        message = to
+    }
+    /// The same message has changed.
+    function change(to) {
+        const had = files
+        if (JSON.stringify(message.file) !== JSON.stringify(to.file)) files = false
+        message = to
+        files = had
+    }
+    /// Puts everything in its place now, instead of with the next frame.
+    function settle() {
+        holder.item?.settle()
+        actions.forceLayout()
+        content.forceLayout()
+    }
 
     function press(action) {
         note = ""
@@ -323,23 +353,31 @@ Item {
             }
         }
 
+        Item {
+            visible: !item.files && item.message.file !== null
+            width: 1
+            height: item.spare
+        }
         Loader {
             id: holder
             visible: active
-            active: item.message.file !== null
+            active: item.files && item.message.file !== null
             width: parent.width - (heading.visible || scroll.visible ? 0 : item.timeRoom)
             // Inside, `item` would be the loader's own.
             readonly property var message: item.message
             readonly property bool playing: item.playing
+            readonly property real spare: item.spare
             readonly property Look look: item.look
             sourceComponent: Attachment {
                 look: holder.look
                 message: holder.message
+                spare: holder.spare
                 playing: holder.playing
             }
         }
 
         Flow {
+            id: actions
             visible: !item.deleted && (item.message.actions.length > 0 || item.message.click !== null || item.message.code !== null)
             width: parent.width
             topPadding: 6

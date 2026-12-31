@@ -38,17 +38,26 @@ Item {
         anchors.fill: parent
         anchors.margins: inset
         visible: color.a > 0
+        // No higher than their corners, so that neither shows at the other end of a low card.
+        readonly property real upper: Math.max(0, Math.min(card.topRadius - inset, height / 2))
+        readonly property real lower: Math.max(0, Math.min(card.bottomRadius - inset, height / 2))
         Rectangle {
             width: parent.width
-            height: Math.round(parent.height / 2) + card.bottomRadius
-            radius: Math.max(0, card.topRadius - halves.inset)
+            height: 2 * radius
+            radius: halves.upper
             color: halves.color
         }
         Rectangle {
-            y: Math.round(parent.height / 2) - card.topRadius
+            y: halves.upper
             width: parent.width
-            height: parent.height - y
-            radius: Math.max(0, card.bottomRadius - halves.inset)
+            height: Math.max(0, parent.height - y - halves.lower)
+            color: halves.color
+        }
+        Rectangle {
+            y: parent.height - height
+            width: parent.width
+            height: 2 * radius
+            radius: halves.lower
             color: halves.color
         }
     }

@@ -46,6 +46,8 @@ Is 'start menu' (Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\N
 $env:PATH = "$env:SystemRoot\system32;$env:SystemRoot"
 Is 'the terminal command' ((Run "$app\ntfly.exe" '--to home --title Dinner --message Ready') -eq 0)
 $errors = "$data\window.txt"
+# Lets Qt tell what draws the window.
+$env:QSG_INFO = 1; $env:QT_FORCE_STDERR_LOGGING = 1
 $window = Start-Process "$app\ntfly.exe" "$url home" -PassThru -RedirectStandardError $errors
 Start-Sleep 6
 Invoke-RestMethod "$url/home" -Method Post -Body 'Pizza is on the **table**, come down! See [the menu](https://example.com).' -Headers @{ Title = 'Dinner time'; Markdown = 'yes'; Tags = 'pizza,bell'; Priority = '4' } | Out-Null
@@ -53,7 +55,9 @@ Invoke-RestMethod "$url/school" -Method Post -Body 'The bus leaves in ten minute
 Invoke-RestMethod "$url/home" -Method Put -InFile data\windows\ntfly.png -Headers @{ Filename = 'my cat.png' } | Out-Null
 Start-Sleep 3
 Shoot 'window'
-Get-Content $errors -ErrorAction SilentlyContinue | Select-Object -First 20
+Get-Content $errors -ErrorAction SilentlyContinue | Select-Object -First 30
+Is 'drawn by the graphics system' ([bool](Select-String -Quiet 'backend D3D' $errors))
+$env:QSG_INFO = $null; $env:QT_FORCE_STDERR_LOGGING = $null
 Is 'the window stays open' (-not $window.HasExited)
 $messages = Invoke-RestMethod "$url/home/json?poll=1" | Out-String
 Is 'sent from the terminal' ($messages -match 'Ready')

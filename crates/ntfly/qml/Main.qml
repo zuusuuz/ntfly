@@ -256,7 +256,7 @@ Window {
                     }
                     Btn {
                         visible: window.inTopic && !App.all && !App.closed
-                        enabled: App.messages.count > 0
+                        enabled: App.messages.length > 0
                         on: Theme.head
                         plain: Theme.shape.bare === true
                         path: "M3 4.500h12M7 4.500V3h4v1.500M4.500 4.500l.7 10.500h7.600l.7-10.500M7.500 7.500v4.500M10.500 7.500v4.500"

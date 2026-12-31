@@ -400,6 +400,11 @@ impl Config {
 }
 
 impl Server {
+    /// Puts the topics into the order of these names. Those that are not among them follow, as they were.
+    pub fn order_topics(&mut self, names: &[String]) {
+        self.topics.sort_by_key(|topic| names.iter().position(|name| *name == topic.name).unwrap_or(names.len()));
+    }
+
     fn normalize(&mut self) -> Result<()> {
         self.url.truncate(self.url.trim_end_matches('/').len());
         let url = &self.url;
@@ -438,6 +443,15 @@ fn is_loopback(host: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn orders_topics() {
+        let text = "[[server]]\nurl = \"https://ntfy.sh\"\n";
+        let topics: String = ["a", "b", "c", "d"].map(|name| format!("[[server.topic]]\nname = \"{name}\"\n")).concat();
+        let mut server = Config::parse(&format!("{text}{topics}")).unwrap().servers.remove(0);
+        server.order_topics(&["c", "gone", "a"].map(String::from));
+        assert_eq!(server.topics.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(), ["c", "a", "b", "d"]);
+    }
 
     #[test]
     fn reads_the_example_file() {

@@ -256,6 +256,7 @@ impl App {
             | Request::SignOut { .. }
             | Request::Account { .. }
             | Request::Limits { .. }
+            | Request::OrderTopics { .. }
             | Request::SavePopups { .. }
             | Request::SaveHistory { .. }
             | Request::SaveQuiet { .. }
@@ -469,6 +470,12 @@ impl App {
                     self.expect(&server, &name)?;
                 }
             }
+            Request::OrderTopics { server, topics } => {
+                self.server(&server)?;
+                self.change_config(|config| {
+                    config.servers.iter_mut().filter(|s| s.url == server).for_each(|s| s.order_topics(&topics));
+                })?;
+            }
             Request::RemoveTopic { server, topic } => {
                 self.forget_icon(self.topic(&server, &topic).and_then(|topic| topic.icon_image));
                 self.change_config(|config| {
@@ -660,12 +667,13 @@ impl App {
 
     /// Starts, restarts and stops connections, so that they match the configuration.
     fn update_connections(self: &Rc<Self>) {
-        // Muting a topic is no reason to reconnect.
+        // Muting a topic or moving it in the list is no reason to reconnect.
         let relevant = |server: &Server| {
             let mut server = server.clone();
             for topic in &mut server.topics {
                 *topic = Topic::new(std::mem::take(&mut topic.name));
             }
+            server.topics.sort_by(|a, b| a.name.cmp(&b.name));
             server
         };
         let wanted: Vec<Server> =

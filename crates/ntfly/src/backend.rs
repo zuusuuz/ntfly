@@ -26,6 +26,8 @@ pub mod qobject {
 
         include!("window.h");
         fn use_native_text();
+        fn use_little_memory();
+        fn give_back_memory();
         fn random_name() -> QString;
 
         include!("highlighter.h");
@@ -96,6 +98,11 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "showInBrowser"]
         fn show_in_browser(self: &Self, file: &QString, link: &QString) -> bool;
+
+        /// Returns memory that is free, but still kept for later.
+        #[qinvokable]
+        #[cxx_name = "giveBackMemory"]
+        fn give_back_memory(self: &Self);
 
         /// A name for a topic that nobody can guess.
         #[qinvokable]
@@ -309,6 +316,10 @@ impl qobject::Backend {
             browser::show(file.to_string(), link.to_string());
         }
         is_free
+    }
+
+    fn give_back_memory(&self) {
+        qobject::give_back_memory();
     }
 
     fn topic_name(&self) -> QString {
