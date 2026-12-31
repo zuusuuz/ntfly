@@ -1,12 +1,19 @@
 //! The colours that the user chose in KDE's settings.
 
-use std::{collections::BTreeMap, fs};
+use std::{collections::BTreeMap, env, fs, path::{Path, PathBuf}};
 
 use crate::prefs;
 
 /// By their group and name, such as `Window/BackgroundNormal`. Empty on other desktops.
 pub fn colors() -> BTreeMap<String, String> {
-    let file = prefs::config_dir().map(|dir| dir.join("kdeglobals"));
+    // Inside a Flatpak, our own settings are elsewhere than those of the desktop.
+    let desktop = if Path::new("/.flatpak-info").exists() {
+        let set = env::var_os("HOST_XDG_CONFIG_HOME").map(PathBuf::from);
+        set.or_else(|| Some(PathBuf::from(env::var_os("HOME")?).join(".config")))
+    } else {
+        prefs::config_dir()
+    };
+    let file = desktop.map(|dir| dir.join("kdeglobals"));
     file.and_then(|file| fs::read_to_string(file).ok()).map(|text| read(&text)).unwrap_or_default()
 }
 
