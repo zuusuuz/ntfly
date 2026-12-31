@@ -15,6 +15,8 @@ Column {
     property bool topics: true
     property bool settings: true
     property bool busy: false
+    /// It shows what an import would do, for which it needs more room.
+    signal planned()
 
     function show(ok, text) {
         busy = false
@@ -43,6 +45,7 @@ Column {
             plan = ok ? answer : null
             topics = ok && hasTopics
             settings = ok && hasSettings
+            if (ok) planned()
         }))
     }
     function run() {
@@ -52,6 +55,8 @@ Column {
             App.importSettings(file, chosen, topics, settings, (ok, why) => {
                 if (!ok) return show(false, `Nothing was imported: ${why}`)
                 plan = null
+                // The page may move, because the list of servers above is a new one.
+                App.say("The import is done")
                 show(true, ["The import is done.", ...(withTopics ? page.todo(chosen) : [])].join(" "))
             })
         }

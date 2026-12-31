@@ -40,7 +40,7 @@ Column {
                     Words {
                         width: parent.width
                         text: `${entry.unsaved ? "Not signed in" : "Signed in"} to ${entry.modelData.replace(/^https?:\/\//, "")}`
-                            + (entry.account || entry.server.username ? ` as ${entry.account?.username ?? entry.server.username}` : "")
+                            + (!entry.unsaved && (entry.account || entry.server.username) ? ` as ${entry.account?.username ?? entry.server.username}` : "")
                         font.weight: Font.DemiBold
                     }
                     Words {
