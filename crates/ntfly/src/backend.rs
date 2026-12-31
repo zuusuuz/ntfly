@@ -7,7 +7,7 @@ use cxx_qt_lib::QString;
 use ntfly_core::{emoji, message::is_safe_link};
 
 use crate::{
-    kde, prefs,
+    browser, kde, prefs,
     service::{self, Ask, News},
 };
 
@@ -69,6 +69,11 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "openFile"]
         fn open_file(self: &Self, path: &QString) -> bool;
+
+        /// Shows a file in the browser, or the link where that does not work. Returns whether it could try.
+        #[qinvokable]
+        #[cxx_name = "showInBrowser"]
+        fn show_in_browser(self: &Self, file: &QString, link: &QString) -> bool;
 
         /// Puts a picture into the clipboard. Returns whether that worked.
         #[qinvokable]
@@ -222,6 +227,14 @@ impl qobject::Backend {
         let opener = opener.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
         // Some openers stay until the program ends, and all must be waited for.
         opener.map(|mut opener| std::thread::spawn(move || opener.wait())).is_ok()
+    }
+
+    fn show_in_browser(&self, file: &QString, link: &QString) -> bool {
+        let is_free = !std::path::Path::new("/.flatpak-info").exists();
+        if is_free {
+            browser::show(file.to_string(), link.to_string());
+        }
+        is_free
     }
 
     fn copy_picture(&self, path: &QString) -> bool {

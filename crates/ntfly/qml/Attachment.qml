@@ -29,7 +29,7 @@ Column {
 
     readonly property string key: message.server + message.topic + message.sequence
 
-    function load() {
+    function load(then) {
         if (isGiphy) {
             moves = true
             copy = file.url
@@ -42,11 +42,21 @@ Column {
             if (!attachment) return
             busy = false
             if (!ok) return problem = answer
+            const place = "file://" + answer.path.split("/").map(encodeURIComponent).join("/")
+            // Large at once, or in the message.
+            if (then) return then(place)
             moves = answer.moves
-            copy = "file://" + answer.path.split("/").map(encodeURIComponent).join("/")
+            copy = place
         })
     }
     readonly property bool isLocal: copy.startsWith("file:")
+    /// Shows a picture or a video large. A video that is not here yet is fetched first.
+    function enlarge(at, place) {
+        if (isVideo && copy === "" && place === undefined) return load((place) => enlarge(0, place))
+        App.enlarge({ kind: isVideo ? "video" : moves ? "gif" : "image", source: place ?? copy, name: file.name, at: at ?? 0,
+            save: saveAs, open: () => App.openFile(place ?? copy) })
+    }
+    readonly property bool isVideo: file.media === "video"
     readonly property bool canSave: copy !== "" || !!file.url && !expired
     function open() {
         if (copy !== "") App.openFile(copy)
@@ -65,8 +75,10 @@ Column {
     function entries() {
         const link = !!file.url
         return [
-            ...(canSave ? [{ name: isLocal ? "Open" : "Open in the browser", path: "M7.500 3.500h-4v11h11v-4M10.500 3h4.500v4.500M15 3L8.500 9.500", run: open }] : []),
-            ...(isLocal && link && !expired ? [{ name: "Open in the browser", path: "M9 2.500a6.500 6.500 0 1 0 0 13 6.500 6.500 0 0 0 0-13zM2.500 9h13M9 2.500c4 4 4 9 0 13M9 2.500c-4 4-4 9 0 13", run: () => App.openLink(file.url) }] : []),
+            ...(isPicture && copy !== "" || isVideo && !expired ? [{ name: "Show large", path: "M11 3.500h3.500V7M14.500 3.500L10.500 7.500M7 14.500H3.500V11M3.500 14.500L7.500 10.500", run: () => player.item ? player.item.enlarge() : enlarge() }] : []),
+            // An ntfy server tells browsers to save its files instead of showing them.
+            ...(canSave ? [{ name: isLocal ? "Open in another program" : file.on_server ? "Download in the browser" : "Open in the browser", path: "M7.500 3.500h-4v11h11v-4M10.500 3h4.500v4.500M15 3L8.500 9.500", run: open }] : []),
+            ...(isLocal && link && !expired ? [{ name: "Open in the browser", path: "M9 2.500a6.500 6.500 0 1 0 0 13 6.500 6.500 0 0 0 0-13zM2.500 9h13M9 2.500c4 4 4 9 0 13M9 2.500c-4 4-4 9 0 13", run: () => App.showInBrowser(copy, file.url) }] : []),
             ...(canSave ? [{ name: "Save as…", path: "M9 3v8M5.500 8L9 11.500 12.500 8M3.500 12v3h11v-3", run: saveAs }] : []),
             // Of a picture that moves, the clipboard would only keep a single one.
             ...(isPicture && isLocal && !moves ? [{ name: "Copy image", path: "M3 3.500h12v11H3zM3 12l3.500-3.500 3 3 2-2 3.500 3.500M11 6.500h.01", run: () => App.say(App.backend.copyPicture(App.pathOf(copy)) ? "Image copied" : "The image could not be copied") }] : []),
@@ -93,7 +105,7 @@ Column {
         readonly property real fit: shown ? Math.min(1, Math.min(520, attachment.width) / item.implicitWidth, 340 / item.implicitHeight) : 1
         width: shown ? item.implicitWidth * fit : 0
         height: shown ? item.implicitHeight * fit : 0
-        TapHandler { onTapped: attachment.open() }
+        TapHandler { onTapped: attachment.enlarge() }
         HoverHandler { cursorShape: Qt.PointingHandCursor }
     }
     Component {
@@ -115,7 +127,7 @@ Column {
             source: attachment.copy
             // Each picture is made when it is due, instead of keeping all of them.
             cache: false
-            paused: !attachment.playing || !App.windowActive
+            paused: !attachment.playing || !App.windowActive || App.enlarged
             fillMode: Image.PreserveAspectFit
             Accessible.role: Accessible.Graphic
             Accessible.name: attachment.file.name
@@ -134,6 +146,7 @@ Column {
             item.hasPicture = attachment.file.media === "video"
             item.onScreen = Qt.binding(() => attachment.playing)
             item.key = attachment.key
+            item.enlarged.connect((at) => attachment.enlarge(at))
             item.source = attachment.copy
         }
         onStatusChanged: if (status === Loader.Error) attachment.problem = "the package for videos is not installed (on Arch: qt6-multimedia)"
@@ -162,8 +175,7 @@ Column {
                 .filter((t) => t !== "").join("   ")
             width: Math.min(implicitWidth, attachment.width)
             line: look.card.line
-            onClicked: attachment.open()
-            Keys.onMenuPressed: attachment.showMenu(this, 0, height + 2)
+            onClicked: attachment.isVideo && !attachment.expired ? attachment.enlarge() : attachment.open()
         }
         Btn {
             look: attachment.look

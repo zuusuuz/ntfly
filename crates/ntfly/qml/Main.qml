@@ -45,6 +45,7 @@ Window {
         function onViewChanged() { window.drawer = false }
         function onConfirm(question) { confirm.ask(question) }
         function onAskHowLong(title, yes, before, done) { howLong.ask(title, yes, before, done) }
+        function onEnlarge(what) { viewer.show(what) }
         function onChooseTopic(file) { sendTo.ask(file) }
         function onPickHere(title, saves, done) {
             files.done = done
@@ -79,6 +80,10 @@ Window {
     Confirm { id: confirm }
     SendTo { id: sendTo }
     HowLong { id: howLong }
+    Viewer {
+        id: viewer
+        onVisibleChanged: App.enlarged = visible
+    }
     // Only for desktops without a portal, which is the usual way to the desktop's own dialog.
     Loader {
         id: files
@@ -110,6 +115,8 @@ Window {
     }
 
     RowLayout {
+        // The places that wait for clicks would also see those in the viewer.
+        enabled: !App.enlarged
         anchors.fill: parent
         spacing: 0
 

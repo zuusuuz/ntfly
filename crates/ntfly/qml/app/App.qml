@@ -73,6 +73,15 @@ QtObject {
     property bool windowActive: false
     /// The message whose video or sound was started last.
     property string watching
+    /// Shows a file large, over the messages. See Viewer.qml for what this takes.
+    signal enlarge(var what)
+    /// While that is open, nothing moves behind it.
+    property bool enlarged: false
+    /// The length of a video, from milliseconds.
+    function lengthText(ms) {
+        const s = Math.floor(ms / 1000), two = (n) => String(n).padStart(2, "0")
+        return s >= 3600 ? `${Math.floor(s / 3600)}:${two(Math.floor(s / 60) % 60)}:${two(s % 60)}` : `${Math.floor(s / 60)}:${two(s % 60)}`
+    }
     readonly property ListModel messages: ListModel {}
     /// Those that stay at the top of the current topic.
     readonly property ListModel pinned: ListModel {}
@@ -574,6 +583,11 @@ QtObject {
         if (/^https?:/.test(address)) return openLink(address)
         const path = pathOf(address)
         if (!backend.openFile(path)) Qt.openUrlExternally("file://" + path.split("/").map(encodeURIComponent).join("/"))
+    }
+    /// Shows a file of this computer in the browser, or the link where that does not work.
+    function showInBrowser(address, link) {
+        if (!backend.isSafeLink(link)) return
+        if (!backend.showInBrowser(address, link)) Qt.openUrlExternally(link)
     }
     readonly property TextEdit clipboard: TextEdit {}
     function copyText(text) {

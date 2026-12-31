@@ -14,12 +14,12 @@ A native [ntfy](https://ntfy.sh) client for Linux: small, quick, and at home in 
 - Password, access token, private certificate authority and client certificate support
 - Signing in to your own server or ntfy.sh in the window. A password is swapped for an access token where the server allows it, and the topics of your account can be added with a click
 - Local history, with search by words, day and time of day, the latest first or last, and grouped by day if you like
-- A window to read, send (title, tags, priority, schedule, file, with markdown shown as you type) and change settings
+- A window to read, send (title, tags, priority, schedule, file, with markdown shown as you type, and code in a box) and change settings
 - Friendly names and icons for topics (208 to pick from, letters, or a picture of your own), and a view of all topics together
 - Quiet hours that let urgent messages through, and rules that highlight, mute or always show messages with certain words
 - "Send with Ntfly" in the menus of Dolphin, Files (Nautilus), Thunar, Nemo and Caja, if you turn it on
 - A menu for every topic: rename, edit, mute (also for a while), test notification, options, unsubscribe
-- Images, GIFs, videos and sounds shown inside messages, and kept after the server has deleted them
+- Images, GIFs, videos and sounds shown inside messages, and kept after the server has deleted them. A click shows a picture or video large, with zoom and play controls
 - Deleting messages, with undo and a list of deleted ones, by topic, to bring back or remove for good
 - Pinned messages at the top of a topic, and saved messages that you send with one click
 - Snooze: a popup comes back in 15 minutes, in an hour or in the morning
