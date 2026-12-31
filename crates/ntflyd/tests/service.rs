@@ -28,6 +28,7 @@ struct Popup {
     urgency: u8,
     image: Option<String>,
     files: Vec<String>,
+    timeout: i32,
 }
 
 #[derive(Default)]
@@ -57,7 +58,7 @@ impl Desktop {
         body: String,
         actions: Vec<String>,
         hints: HashMap<String, OwnedVariant>,
-        _timeout: i32,
+        timeout: i32,
     ) -> u32 {
         let mut log = self.0.lock().unwrap();
         let id = if replaces > 0 { replaces } else { log.popups.len() as u32 + 1 };
@@ -73,6 +74,7 @@ impl Desktop {
             urgency,
             image,
             files: files.unwrap_or_default(),
+            timeout,
         });
         id
     }
@@ -434,6 +436,28 @@ async fn shows_updates_and_survives_a_restart() {
     assert_eq!(popup.image, None);
     assert!(popup.files.len() == 1 && popup.files[0].starts_with("file:///"), "{:?}", popup.files);
     assert!(popup.files[0].ends_with("/my%20dog.png"), "{:?}", popup.files);
+
+    // Without a text, the picture speaks for itself. A clip is not fetched, and its name says little.
+    let send_plain = async |name: &str, content: &'static [u8], priority: &str| {
+        let request = setup.http.put(format!("{}/home", setup.url)).header("Filename", name);
+        let request = request.header("Priority", priority).body(content);
+        assert!(request.send().await.unwrap().status().is_success());
+    };
+    let base = base + 2;
+    for (i, (name, content, priority, body, timeout)) in [
+        ("a-very-long-name.png", PICTURE, "4", "", -1),
+        ("another-long-name.png", PICTURE, "5", "", 0),
+        ("clip-20261231.mp4", b"\0\0\0\x20ftypisom\0\0\0\0", "3", "Video", -1),
+        ("report.pdf", b"%PDF-1.7", "3", "Attachment: report.pdf", -1),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        send_plain(name, content, priority).await;
+        let popup = setup.popup(base + i).await;
+        assert_eq!((popup.body.as_str(), popup.timeout), (body, timeout), "{name}");
+    }
+    let base = base + 2;
 
     // One from another server only if the user wants that, and a popup does not wait long for it.
     let slow = std::net::TcpListener::bind("127.0.0.1:0").unwrap();

@@ -130,6 +130,15 @@ Page {
             }
         }
         Setting {
+            name: "Keep popups on screen"
+            help: "Popups from this priority on stay until you close them."
+            Select {
+                choices: [{ value: -1, name: "Like other topics" }, { value: 0, name: "Never" }, ...page.priorities.map((name, i) => ({ value: i + 1, name: name })).reverse()]
+                value: page.topic.stay_priority ?? -1
+                onPicked: (value) => page.change({ stay_priority: value < 0 ? null : value })
+            }
+        }
+        Setting {
             name: "Sound"
             SoundPicker {
                 first: [{ value: "", name: "Like other topics" }]

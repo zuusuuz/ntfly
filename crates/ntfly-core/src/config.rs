@@ -179,6 +179,9 @@ pub struct Topic {
     /// Like [`Popups::sound`], for this topic alone. Empty means the same as for the others.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub sound: String,
+    /// Like [`Popups::stay_priority`], for this topic alone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stay_priority: Option<u8>,
     /// Which icon the window draws for it: the name of one of ours, `text:` and up to two characters,
     /// or `image` for `icon_image` itself. Empty means the usual one.
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -212,6 +215,7 @@ impl Topic {
             muted_until: 0,
             min_priority: lowest(),
             sound: String::new(),
+            stay_priority: None,
             icon: String::new(),
             icon_color: String::new(),
             icon_image: None,
@@ -271,6 +275,8 @@ pub struct Popups {
     pub sound_priority: u8,
     /// Messages below this priority are kept but show no popup, whatever their topic.
     pub min_priority: u8,
+    /// Popups from this priority on stay on screen until the user closes them. 0 is none of them.
+    pub stay_priority: u8,
     /// Say only which topic has a new message, for a screen that others can see.
     pub hide_text: bool,
     /// Offer a button to show the popup again later.
@@ -286,6 +292,12 @@ impl Popups {
     pub fn shows_picture(&self, topic: &Topic) -> bool {
         !self.hide_text && !topic.locked
     }
+
+    /// Whether the popup of a message stays on screen until the user closes it.
+    pub fn stays(&self, topic: &Topic, priority: u8) -> bool {
+        let least = topic.stay_priority.unwrap_or(self.stay_priority);
+        least > 0 && priority >= least
+    }
 }
 
 impl Default for Popups {
@@ -295,6 +307,7 @@ impl Default for Popups {
             sound: "none".into(),
             sound_priority: lowest(),
             min_priority: lowest(),
+            stay_priority: 5,
             hide_text: false,
             snooze: true,
             elsewhere: false,
@@ -484,6 +497,19 @@ mod tests {
             ("desktop".into(), "none".into(), "ding".into())
         );
         assert_eq!(Config::default().popups.sound, "none");
+    }
+
+    #[test]
+    fn urgent_popups_stay() {
+        let mut topic = Topic::new("t");
+        let mut popups = Config::parse("[popups]\nsnooze = false").unwrap().popups;
+        assert!(popups.stays(&topic, 5) && !popups.stays(&topic, 4));
+        topic.stay_priority = Some(1);
+        assert!(popups.stays(&topic, 1));
+        topic.stay_priority = Some(0);
+        assert!(!popups.stays(&topic, 5));
+        (topic.stay_priority, popups.stay_priority) = (None, 0);
+        assert!(!popups.stays(&topic, 5));
     }
 
     #[test]

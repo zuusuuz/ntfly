@@ -1252,12 +1252,14 @@ impl App {
             "" => {
                 let message = self.store.borrow().find(&shown.server, &shown.topic, &sequence)?;
                 let label = self.label(&shown.server, &shown.topic);
-                let known = self.topic(&shown.server, &shown.topic);
-                let hidden = self.config.borrow().popups.hide_text || known.is_some_and(|t| t.hides_text());
+                let topic = self.topic(&shown.server, &shown.topic).unwrap_or_else(|| Topic::new(&shown.topic));
+                let options = self.config.borrow().popups.clone();
+                let hidden = options.hide_text || topic.hides_text();
+                let lasting = message.as_ref().is_some_and(|m| options.stays(&topic, m.priority()));
                 let title = message.map(|m| m.title).filter(|title| !title.is_empty() && !hidden);
                 self.popups.close(&shown.server, &shown.topic, &sequence).await;
                 let title = title.unwrap_or_else(|| label.clone());
-                return self.popups.ask_when(Shown { token: None, ..shown }, &label, &title).await;
+                return self.popups.ask_when(Shown { token: None, ..shown }, &label, &title, lasting).await;
             }
             // Late at night, the next morning is too soon to be meant.
             "morning" => self.store.borrow().next_clock(now() + 3 * 60 * 60, MORNING, 0)?,

@@ -60,6 +60,11 @@ impl Message {
         self.priority.unwrap_or(3).clamp(1, 5)
     }
 
+    /// Whether the text is only what ntfy writes when a file came without a message.
+    pub fn only_names_file(&self) -> bool {
+        self.attachment.as_ref().is_some_and(|a| self.message == format!("You received a file: {}", a.name))
+    }
+
     pub fn is_markdown(&self) -> bool {
         self.content_type.as_deref().is_some_and(|t| t.starts_with("text/markdown"))
     }

@@ -10,7 +10,7 @@ use ntfly_core::{
     codes,
     config::{Markdown, Popups as Options, Topic},
     emoji,
-    message::{Action, Message, is_safe_link},
+    message::{Action, Media, Message, is_safe_link},
     render::{self, Target},
 };
 
@@ -184,20 +184,28 @@ impl Popups {
         }
         summary.push_str(title);
 
-        let mut body = render::body(&m.message, markdown, target);
+        // The picture or the line about the file says as much.
+        let text = if m.only_names_file() { "" } else { &m.message };
+        let mut body = render::body(text, markdown, target);
         let plain = |text: String| if target == Target::Markup { render::escape(&text) } else { text };
         // Not every Windows can show WebP pictures.
         let shows = picture.is_some_and(|file| !cfg!(windows) || file.extension().is_none_or(|end| end != "webp"));
         if let Some(file) = m.attachment.as_ref().filter(|_| !shows) {
-            body.push_str(&plain(format!("\nAttachment: {}", file.name)));
+            // The names of clips are often long and say little.
+            body.push_str(&match file.media() {
+                _ if file.is_from_giphy() => "\nGIF".into(),
+                Some(Media::Video) => "\nVideo".into(),
+                _ => plain(format!("\nAttachment: {}", file.name)),
+            });
         }
         if !tags.is_empty() {
             body.push_str(&plain(format!("\nTags: {}", tags.join(", "))));
         }
+        let mut body = body.trim_start_matches('\n');
         if locked {
-            body = "Notification received. Unlock to view.".into();
+            body = "Notification received. Unlock to view.";
         } else if hide {
-            body = "New message".into();
+            body = "New message";
         }
 
         let actions = buttons(m);
@@ -240,8 +248,9 @@ impl Popups {
             }
         };
         let image = topic.icon_image.as_deref().filter(|image| image.exists());
-        let notice =
-            Notice { image, picture, buttons: &buttons, urgency, sound, ..Notice::new(label, &summary, &body) };
+        let lasting = options.stays(topic, priority);
+        let notice = Notice::new(label, &summary, body);
+        let notice = Notice { image, picture, buttons: &buttons, urgency, lasting, sound, ..notice };
         self.notifier.show(Shown::new(server, &m.topic, Some(m.sequence())), &notice).await
     }
 
@@ -251,11 +260,11 @@ impl Popups {
         self.notifier.show(Shown::new(server, topic, None), &Notice::new(label, &title, "")).await
     }
 
-    /// Asks when a message should come back, in place of its popup.
-    pub async fn ask_when(&self, shown: Shown, label: &str, title: &str) -> Result<()> {
+    /// Asks when a message should come back, in place of its popup. It stays if that one did.
+    pub async fn ask_when(&self, shown: Shown, label: &str, title: &str, lasting: bool) -> Result<()> {
         let [a, b, c] = SNOOZES;
         let notice = Notice::new(label, title, "When should this come back?");
-        let notice = Notice { buttons: &[OPEN, a, b, c], sound: Sound::Silent, ..notice };
+        let notice = Notice { buttons: &[OPEN, a, b, c], lasting, sound: Sound::Silent, ..notice };
         self.notifier.show(shown, &notice).await
     }
 
