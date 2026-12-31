@@ -58,7 +58,7 @@ Changing something in the window rewrites `config.toml`, without any comments yo
 ## Sending from a terminal
 
 ```sh
-ntfly --send photo.jpg --to omv
+ntfly --send photo.jpg --to photos
 ntfly --to backups --title "Backup" --message "All done" --tags floppy_disk --priority high
 ```
 
