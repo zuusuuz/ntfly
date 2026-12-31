@@ -85,19 +85,23 @@ try {
     Start-Sleep 5
     # Win+N opens the list of notifications, where the switch for "Do not disturb" has the focus.
     $seen = $false
-    foreach ($try in 1..2) {
+    foreach ($switch in 0x20, 0x0D, 0) {
         foreach ($name in $pictures.Keys) {
             Invoke-RestMethod "$url/pictures?message=$([uri]::EscapeDataString("Here is $name"))" -Method Put -InFile "$dir\$name" -Headers @{ Filename = $name } | Out-Null
             Start-Sleep 3
             $width, $height, $count = Look $name $pictures[$name]
-            $seen = $seen -or $count -gt 0
+            $seen = $seen -or $count -gt 1000 # Icons may have the same colour.
             '{0,-24} {1,5:N0} KB   shown {2} x {3}, {4} pixels' -f $name, ((Get-Item "$dir\$name").Length / 1KB), $width, $height, $count
             Start-Sleep 6
         }
-        if ($seen) { break }
+        if ($seen -or $switch -eq 0) { break }
         'nothing was seen, now with "Do not disturb" the other way'
         Press @(0x5B, 0x4E)
-        Press @(0x20)
+        foreach ($name in $pictures.Keys) {
+            $width, $height, $count = Look "list-$name" $pictures[$name]
+            '{0,-24} in the list {1} x {2}, {3} pixels' -f $name, $width, $height, $count
+        }
+        Press @($switch)
         Press @(0x1B)
     }
     Get-Content "$dir\errors.txt" | Select-Object -First 5
