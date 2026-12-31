@@ -74,7 +74,8 @@ fn main() {
         .build();
     #[cfg(windows)]
     winresource::WindowsResource::new()
-        .set_icon("../../data/windows/ntfly.ico")
+        // Qt takes the icon with this name for its windows.
+        .set_icon_with_id("../../data/windows/ntfly.ico", "IDI_ICON1")
         .set("ProductName", "Ntfly")
         .set("FileDescription", "Ntfly")
         .compile()

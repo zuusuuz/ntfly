@@ -4,6 +4,8 @@ use std::pin::Pin;
 
 use anyhow::Result;
 
+// Windows has no use for the titles of the dialogs, which Qt shows there.
+#[cfg_attr(windows, allow(dead_code))]
 pub enum Ask {
     Request(i32, String),
     /// An empty secret removes the one that is there.

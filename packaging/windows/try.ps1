@@ -72,6 +72,11 @@ Is 'the service stays' (@(Get-Process ntflyd).Count -eq 1)
 Invoke-RestMethod "$url/school" -Method Post -Body 'You can stay in bed' -Headers @{ Title = 'No school today'; Tags = 'tada' } | Out-Null
 Start-Sleep 2
 Shoot 'popup'
+# Do not disturb is on here, which leaves popups to the list that Win+N opens.
+$keys = Add-Type -Name Keys -PassThru -MemberDefinition '[DllImport("user32.dll")] public static extern void keybd_event(byte key, byte scan, uint flags, IntPtr extra);'
+foreach ($key in @(0x5B, 0), @(0x4E, 0), @(0x4E, 2), @(0x5B, 2)) { $keys::keybd_event($key[0], 0, $key[1], [IntPtr]::Zero) }
+Start-Sleep 3
+Shoot 'list'
 
 $code = Run "$app\unins000.exe" '/VERYSILENT /SUPPRESSMSGBOXES'
 Start-Sleep 5
