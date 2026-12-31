@@ -14,4 +14,6 @@ install -Dm644 "data/$id.svg" "$to/share/icons/hicolor/scalable/apps/$id.svg"
 install -Dm644 "data/$id-symbolic.svg" "$to/share/icons/hicolor/symbolic/apps/$id-symbolic.svg"
 # Lets KRunner find messages.
 install -Dm644 "data/ntfly-krunner.desktop" "$to/share/krunner/dbusplugins/ntfly.desktop"
+install -Dm644 LICENSE "$to/share/licenses/ntfly/LICENSE"
 install -Dm644 "data/icons-licence.txt" "$to/share/licenses/ntfly/icons.txt"
+install -Dm644 "data/third-party-licences.txt" "$to/share/licenses/ntfly/third-party.txt"

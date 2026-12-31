@@ -168,6 +168,6 @@ NTFY_BIN=/path/to/ntfy dbus-run-session -- cargo test -- --include-ignored
 
 ## Licence and credits
 
-Ntfly is free software under the [GNU General Public License, version 3](https://www.gnu.org/licenses/gpl-3.0.html) (GPL-3.0-only).
+Ntfly is free software under the [GNU General Public License, version 3](LICENSE) (GPL-3.0-only).
 
 Ntfly is a client for [ntfy](https://github.com/binwiederhier/ntfy) by Philipp C. Heckel. Most topic icons are from [Lucide](https://lucide.dev) (ISC, see `data/icons-licence.txt`), and those of apps from [Simple Icons](https://simpleicons.org) (CC0). The logos are trademarks of their owners.

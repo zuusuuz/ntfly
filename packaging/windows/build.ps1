@@ -14,7 +14,9 @@ $out = 'target\windows'
 $app = "$out\Ntfly"
 if (Test-Path $app) { Remove-Item -Recurse -Force $app }
 New-Item -ItemType Directory $app | Out-Null
-Copy-Item target\release\ntfly.exe, target\release\ntflyd.exe, data\icons-licence.txt $app
+Copy-Item target\release\ntfly.exe, target\release\ntflyd.exe $app
+New-Item -ItemType Directory "$app\licences" | Out-Null
+Copy-Item LICENSE, data\icons-licence.txt, data\third-party-licences.txt, packaging\libraries\* "$app\licences"
 # Copies the parts of Qt that the window uses, and Microsoft's runtime next to them.
 windeployqt --release --qmldir crates\ntfly\qml --no-translations --no-opengl-sw --no-compiler-runtime `
     --skip-plugin-types qmltooling,generic,networkinformation "$app\ntfly.exe"; Check

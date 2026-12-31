@@ -2,8 +2,7 @@
 <component type="desktop-application">
   <id>io.github.zuusuuz.Ntfly</id>
   <metadata_license>CC0-1.0</metadata_license>
-  <!-- To be decided before the first public release. -->
-  <project_license>LicenseRef-proprietary</project_license>
+  <project_license>GPL-3.0-only</project_license>
   <name>Ntfly</name>
   <summary>Read and send ntfy notifications</summary>
   <developer id="io.github.zuusuuz">

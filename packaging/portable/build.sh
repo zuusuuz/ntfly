@@ -42,7 +42,36 @@ export QML_SOURCES_PATHS=$PWD/crates/ntfly/qml
 export LD_LIBRARY_PATH=$(qt QT_INSTALL_LIBS)
 export PATH=$tools:$PATH
 "$tools/linuxdeploy" --appdir "$app" --plugin qt
-rm -rf "$app/AppRun" "$app/apprun-hooks"
+rm -rf "$app/AppRun" "$app/AppRun.wrapped" "$app/apprun-hooks"
 install -m755 packaging/portable/AppRun "$app/AppRun"
 
-du -sh "$app"
+# Parts of Qt that the window does not use: it draws its own controls, and its texts are English.
+rm -rf "$app/usr/translations" "$app"/usr/qml/QtQuick/{NativeStyle,Particles,LocalStorage,VectorImage,tooling}
+for style in Material Imagine Universal FluentWinUI3 designer; do
+    rm -rf "$app/usr/qml/QtQuick/Controls/$style" "$app/usr/lib/libQt6QuickControls2$style"*
+done
+rm -f "$app"/usr/lib/libQt6{QuickParticles,QmlLocalStorage,Sql,QuickVectorImage,QuickVectorImageGenerator}.so*
+
+# The notices of what comes along.
+notices=$app/usr/share/licenses/ntfly/libraries
+mkdir -p "$notices/system"
+cp packaging/libraries/* "$notices"
+for library in "$app"/usr/lib/*.so*; do
+    name=$(basename "$library")
+    [ ! -e "$LD_LIBRARY_PATH/$name" ] || continue
+    owner=$(dpkg -S "*/$name" 2>/dev/null | head -1 | cut -d: -f1)
+    [ -n "$owner" ] || { echo "no notice was found for $name" >&2; exit 1; }
+    cp -L "/usr/share/doc/$owner/copyright" "$notices/system/$owner.txt"
+done
+unset LD_LIBRARY_PATH
+
+rm -f "$out"/Ntfly-*
+"$tools/appimagetool" --no-appstream --runtime-file "$tools/runtime" "$app" "$out/Ntfly-$version-x86_64.AppImage"
+
+name=Ntfly-$version-linux-x86_64
+rm -rf "${out:?}/$name"
+mkdir "$out/$name"
+cp -R "$app/usr" packaging/portable/install.sh packaging/portable/uninstall.sh LICENSE "$out/$name"
+tar -C "$out" --owner=0 --group=0 --sort=name -czf "$out/$name.tar.gz" "$name"
+rm -rf "${out:?}/$name"
+ls -lh "$out"/Ntfly-*
