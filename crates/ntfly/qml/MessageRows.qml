@@ -480,8 +480,13 @@ Item {
         anchors.fill: parent
         WheelHandler {
             acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
-            // A touchpad says how far to go. A wheel turns in steps, which are too large to be made at once.
-            onWheel: (event) => event.pixelDelta.y !== 0 ? rows.scrollBy(-event.pixelDelta.y) : rows.glide(-event.angleDelta.y / 120 * 80)
+            onWheel: (event) => {
+                // A touchpad says how far to go. A wheel turns in steps, which are too large to be made at once.
+                // Some desktops tell a distance for these too, but a very short one.
+                const steps = event.angleDelta.y / 120
+                const isWheel = event.pixelDelta.y === 0 || event.phase === Qt.NoScrollPhase && Number.isInteger(steps)
+                isWheel ? rows.glide(-80 * steps) : rows.scrollBy(-event.pixelDelta.y)
+            }
         }
     }
 }
