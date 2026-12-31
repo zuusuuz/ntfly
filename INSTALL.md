@@ -174,7 +174,7 @@ You need Rust 1.89 or newer, a C++ compiler, and Qt 6.4 or newer with Qt Quick:
 | --- | --- |
 | Arch | `base-devel rust qt6-base qt6-declarative qt6-svg qt6-imageformats qt6-multimedia noto-fonts-emoji` |
 | Debian, Ubuntu | `build-essential qt6-base-dev qt6-declarative-dev qt6-svg-dev qml6-module-qtquick qml6-module-qtquick-window qml6-module-qtquick-layouts qml6-module-qtquick-templates qml6-module-qtquick-dialogs qml6-module-qtquick-controls qml6-module-qtqml-workerscript qml6-module-qtmultimedia qt6-image-formats-plugins fonts-noto-color-emoji` |
-| Fedora (not tried) | `gcc-c++ qt6-qtbase-devel qt6-qtdeclarative-devel qt6-qtsvg qt6-qtimageformats qt6-qtmultimedia google-noto-color-emoji-fonts` |
+| Fedora (not tried) | `gcc-c++ lld qt6-qtbase-devel qt6-qtdeclarative-devel qt6-qtsvg qt6-qtimageformats qt6-qtmultimedia google-noto-color-emoji-fonts` |
 
 The image formats are for WebP, and the multimedia package is for videos and sounds. Without them, only those are missing. If your distribution's Rust is too old, take it from [rustup.rs](https://rustup.rs).
 
