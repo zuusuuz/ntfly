@@ -51,11 +51,16 @@ Item {
             color: pane.look.accent
             path: App.lockPath
         }
-        Line {
-            text: `${pane.label} is locked`
-            font.pixelSize: 18
-            font.weight: Font.DemiBold
-            Accessible.role: Accessible.Heading
+        Column {
+            width: parent.width
+            spacing: 4
+            Line {
+                text: "This topic is locked"
+                font.pixelSize: 18
+                font.weight: Font.DemiBold
+                Accessible.role: Accessible.Heading
+            }
+            Line { text: pane.label }
         }
         Line {
             text: App.lock.pin ? "Enter your PIN to view this topic." : "The file with your PIN is missing or damaged. Choose a new PIN to view this topic."

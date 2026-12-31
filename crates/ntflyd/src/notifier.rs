@@ -83,6 +83,16 @@ impl Notifier {
         if let Some(image) = notice.image {
             hints.insert("image-path", image.to_string_lossy().into_owned().into());
         }
+        // KDE shows a large preview of files. Elsewhere, there is only room for one picture.
+        if let Some(picture) = notice.picture {
+            let address = reqwest::Url::from_file_path(picture).map(String::from);
+            match address {
+                Ok(address) if self.proxy.get_capabilities().await?.iter().any(|a| a == "x-kde-urls") => {
+                    hints.insert("x-kde-urls", vec![address].into());
+                }
+                _ => drop(hints.insert("image-path", picture.to_string_lossy().into_owned().into())),
+            }
+        }
         // The desktop knows best when to be silent, for example while its user must not be disturbed.
         let plays = matches!(notice.sound, Sound::Desktop | Sound::File(_))
             && self.proxy.get_capabilities().await?.iter().any(|a| a == "sound");

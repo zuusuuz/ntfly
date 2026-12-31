@@ -2,6 +2,7 @@
 //! after a few hours, and the window should show them for as long as it shows the message.
 
 use std::{
+    cell::RefCell,
     fs,
     hash::{DefaultHasher, Hash, Hasher},
     io::Read,
@@ -17,7 +18,7 @@ use ntfly_core::{
     message::{Attachment, Media, is_safe_link},
 };
 use reqwest::Response;
-use tokio::io::AsyncWriteExt;
+use tokio::{io::AsyncWriteExt, sync::Notify};
 
 use crate::server;
 
@@ -32,11 +33,24 @@ const MAX_SAVED: u64 = 20 * 1024 * 1024 * 1024;
 
 pub struct Files {
     dir: PathBuf,
+    /// The folders of files that are being fetched, so that nothing is fetched twice at once.
+    coming: RefCell<Vec<PathBuf>>,
+    came: Notify,
+}
+
+/// Says that a file is no longer being fetched, however that ended.
+struct Coming<'a>(&'a Files, PathBuf);
+
+impl Drop for Coming<'_> {
+    fn drop(&mut self) {
+        self.0.coming.borrow_mut().retain(|folder| *folder != self.1);
+        self.0.came.notify_waiters();
+    }
 }
 
 impl Files {
     pub fn new(dir: PathBuf) -> Self {
-        Self { dir }
+        Self { dir, coming: RefCell::default(), came: Notify::new() }
     }
 
     /// The folder of a file's copy, so that the copy can have the file's own name.
@@ -69,6 +83,10 @@ impl Files {
     /// computers than the ntfy server. They learn that the message was read, so the user decides.
     pub async fn get(&self, server: &Server, file: &Attachment, anywhere: bool, most: u64) -> Result<Copy> {
         let media = file.media().context("it cannot be shown here")?;
+        let folder = self.folder(&server.url, &file.url);
+        while self.coming.borrow().contains(&folder) {
+            self.came.notified().await;
+        }
         let path = if let Some(path) = self.find(&server.url, file)? {
             path
         } else {
@@ -76,10 +94,12 @@ impl Files {
             if file.size.is_some_and(|size| size > most) {
                 bail!("it is too large to show here");
             }
+            self.coming.borrow_mut().push(folder.clone());
+            let _coming = Coming(self, folder.clone());
             let part = self.part(&server.url, &file.url)?;
             let result = async {
                 write(fetch(server, file, anywhere).await?, &part, Some(media), most).await?;
-                put(&part, &self.folder(&server.url, &file.url), file)
+                put(&part, &folder, file)
             };
             let result = result.await;
             if result.is_err() {

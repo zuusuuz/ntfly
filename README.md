@@ -10,7 +10,7 @@ Ntfly (pronounced "notifly") brings the messages of your [ntfy](https://ntfy.sh)
 
 ![The Ntfly window, with topics on the left, messages on the right and the reply bar below](docs/images/window.png)
 
-**Status:** early. It runs well on an Arch-based Linux with KDE Plasma and on Windows 11, and has had little testing elsewhere. There is no public release yet. Ntfly is a separate project and not affiliated with ntfy.
+**Status:** early. It runs well on an Arch-based Linux with KDE Plasma and on Windows 11, and has had little testing elsewhere. There is no release yet. Ntfly is a separate project and not affiliated with ntfy.
 
 [Features](#features) · [Memory use](#memory-use) · [Install](#install) · [Usage](#usage) · [Security and privacy](#security-and-privacy) · [Made with AI](#made-with-ai) · [Development](#development)
 
@@ -19,7 +19,7 @@ Ntfly (pronounced "notifly") brings the messages of your [ntfy](https://ntfy.sh)
 **Receiving**
 
 - Any number of servers and topics, with passwords, access tokens, private certificate authorities and client certificates
-- Popups with emoji tags, priorities and buttons, and with formatted text where the desktop can show it
+- Popups with emoji tags, priorities, buttons and pictures, and with formatted text where the desktop can show it
 - Messages you missed while offline are fetched, and summed up when there are many
 - Quiet hours that let urgent messages through, muting for a while, and a minimum priority
 - Rules that highlight, mute or always show messages with certain words
@@ -46,11 +46,16 @@ Ntfly (pronounced "notifly") brings the messages of your [ntfy](https://ntfy.sh)
 
 - Six themes, light and dark: Original, Breeze, libadwaita, Windows 11, Darkly and ntfy Material. Ntfly follows your desktop unless you pick one.
 - Your own colours, square corners, and a theme per topic
-- An icon for every topic: 208 symbols, over 500 app logos, letters, or your own picture
+- An icon for every topic: over 600 to pick from, most of them app logos, or letters, or your own picture
+- A narrow window hides the sidebar, so that Ntfly fits beside other windows
 
-| Windows 11 | Darkly | Original |
+| Windows 11 | Darkly | Original, with square corners and no outlines |
 | --- | --- | --- |
-| ![Appearance settings in the Windows 11 theme](docs/images/theme-windows-11.png) | ![The same settings in the Darkly theme](docs/images/theme-darkly.png) | ![The same settings in the Original theme](docs/images/theme-original.png) |
+| ![Appearance settings in the Windows 11 theme](docs/images/theme-windows-11.png) | ![The same settings in the Darkly theme](docs/images/theme-darkly.png) | ![The same settings in the Original theme with square corners](docs/images/theme-square.png) |
+
+| Narrow window | Picking a topic's icon | Moving a topic |
+| --- | --- | --- |
+| ![Ntfly in a narrow window, without the sidebar](docs/images/narrow.png) | ![The icon picker with app logos and colours](docs/images/topic-icons.png) | ![A topic being dragged to another place in the sidebar](docs/images/drag.png) |
 
 **On your desktop**
 
@@ -58,30 +63,28 @@ Ntfly (pronounced "notifly") brings the messages of your [ntfy](https://ntfy.sh)
 - Search from KRunner on KDE
 - Export and import of all settings and topics in one file, for Linux and Windows alike
 
-| Popup on Windows 11 | Notification settings | Picking a topic's icon |
+| Popup on Windows 11 | Notification settings | Export and import |
 | --- | --- | --- |
-| ![A Windows popup with a Snooze button](docs/images/popup-windows.png) | ![Settings for popups and login codes](docs/images/notifications.png) | ![The icon picker with symbols and colours](docs/images/topic-icons.png) |
+| ![A Windows popup with a Snooze button](docs/images/popup-windows.png) | ![Settings for popups and login codes](docs/images/notifications.png) | ![The buttons for export and import, and what is in the file](docs/images/export.png) |
 
 ## Memory use
 
-Measured on two everyday computers:
+Rough figures from everyday use, rounded up:
 
-| | Background service | Window, while open |
+| | Linux | Windows |
 | --- | --- | --- |
-| Windows 11 | 2.7 MB | 208.8 MB |
-| Arch-based Linux, KDE Plasma | just under 12 MB | about 250 MB |
+| Background service, always running | under 15 MB | under 5 MB |
+| Window, only while open | 150 to 250 MB | 150 to 250 MB |
 
-The Linux figures are with five topics full of messages, including videos and GIFs. Close the window and only the background service stays. The two systems count memory differently, so compare the rows with care.
+How much the window takes depends on what is in your topics: pictures, GIFs and videos need the most. Close it, and only the background service stays.
 
-![Windows Task Manager: Ntfly 208.8 MB, Ntfly background service 2.7 MB](docs/images/memory-windows.png)
-
-If you want the window smaller still, set "Scrolling" to "Low memory" under Settings, "General". It helps most in topics with many pictures.
+If you want the window smaller still, set "Scrolling" to "Low memory" under Settings, "General".
 
 ## Install
 
-There is no public download yet. The repository is private for now, so you need access to it.
+There is no release yet, so for now you take the latest build, or build Ntfly yourself.
 
-**Windows.** Open the newest run of the [Windows workflow](https://github.com/zuusuuz/ntfly/actions/workflows/windows.yml?query=branch%3Amain+is%3Asuccess), download "Ntfly for Windows", unpack it and run `Ntfly-0.1.0-setup.exe`. No administrator is needed. The installer is not signed, so Windows may warn you: "More info", then "Run anyway".
+**Windows.** Sign in to GitHub, open the newest run of the [Windows workflow](https://github.com/zuusuuz/ntfly/actions/workflows/windows.yml?query=branch%3Amain+is%3Asuccess), download "Ntfly for Windows", unpack it and run `Ntfly-0.1.0-setup.exe`. No administrator is needed. The installer is not signed, so Windows may warn you: "More info", then "Run anyway".
 
 **Arch Linux and relatives**
 
@@ -136,7 +139,7 @@ The PIN is for people who look at your screen or use your session. It does not e
 - The request of an `http` button never carries a server's login or client certificate.
 - Redirects from an ntfy server are refused.
 - Giphy is only contacted after you add a key and press the GIF button, or to show a GIF from there.
-- Images load by themselves only from the ntfy server. For others there is a button, because loading them tells their server that you read the message. You can change that in the settings. Videos and sounds load only once you press play. What a file is, is told from its content: PNG, JPEG, GIF and WebP images and common video and sound files are accepted, and anything else opens in the browser.
+- Images load by themselves only from the ntfy server, in messages and in popups. For others there is a button, because loading them tells their server that you read the message. You can change that in the settings. Videos and sounds load only once you press play. What a file is, is told from its content: PNG, JPEG, GIF and WebP images and common video and sound files are accepted, and anything else opens in the browser.
 - The PIN lock is for people who look at your screen or use your session. The background service refuses to hand out messages of locked topics, to the window, KRunner and other programs, until the PIN is entered. The PIN is kept only as a slow hash (Argon2id), and wrong attempts make you wait. Messages are not encrypted on the disk, so the PIN does not stop someone who can read your files. A topic is not locked on the server or on other devices either. If you forget the PIN, it can be removed together with the messages of all locked topics.
 - An exported file has no messages, logins, certificates, PIN or Giphy key in it. It does name your servers and topics, and anyone can read a topic without a login whose name they know, so keep the file private. An import uses no path from the file, never removes a lock, and changes neither the login nor the address of a server you already have.
 - Login codes are looked for on your computer only. Messages that are deleted for having one are deleted permanently from this computer. The ntfy server keeps its copy until that expires, usually 12 hours.
@@ -163,8 +166,8 @@ NTFY_BIN=/path/to/ntfy dbus-run-session -- cargo test -- --include-ignored
 #   $env:NTFY_URL = "http://127.0.0.1:2586"; cargo test -p ntflyd -- --include-ignored
 ```
 
-## Credits and licence
+## Licence and credits
+
+Ntfly is free software under the [GNU General Public License, version 3](https://www.gnu.org/licenses/gpl-3.0.html) (GPL-3.0-only).
 
 Ntfly is a client for [ntfy](https://github.com/binwiederhier/ntfy) by Philipp C. Heckel. Most topic icons are from [Lucide](https://lucide.dev) (ISC, see `data/icons-licence.txt`), and those of apps from [Simple Icons](https://simpleicons.org) (CC0). The logos are trademarks of their owners.
-
-Ntfly's own licence has not been decided yet.

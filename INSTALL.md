@@ -2,7 +2,7 @@
 
 The short version is in the [README](README.md#install). This page has every way to install Ntfly, how to update and remove it, and what to do when something does not work.
 
-There is no public release yet, so you need access to the repository, and on Linux you build Ntfly yourself.
+There is no release yet. On Windows you take the latest build, and on Linux you build Ntfly yourself.
 
 | System | How | Tried on |
 | --- | --- | --- |

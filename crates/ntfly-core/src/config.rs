@@ -275,6 +275,17 @@ pub struct Popups {
     pub hide_text: bool,
     /// Offer a button to show the popup again later.
     pub snooze: bool,
+    /// Load pictures from other servers than the topic's without being asked, for popups and in the
+    /// window. Those servers learn that the message was received.
+    pub elsewhere: bool,
+}
+
+impl Popups {
+    /// Whether popups may show the pictures of a topic's messages. Those of a locked topic never do,
+    /// even if the user lets them show the text.
+    pub fn shows_picture(&self, topic: &Topic) -> bool {
+        !self.hide_text && !topic.locked
+    }
 }
 
 impl Default for Popups {
@@ -286,6 +297,7 @@ impl Default for Popups {
             min_priority: lowest(),
             hide_text: false,
             snooze: true,
+            elsewhere: false,
         }
     }
 }

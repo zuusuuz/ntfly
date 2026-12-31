@@ -6,7 +6,7 @@ $ErrorActionPreference = 'Stop'
 $dir = Join-Path ([IO.Path]::GetTempPath()) "ntfly-memory-$PID"
 New-Item -ItemType Directory "$dir\ntfly" | Out-Null
 $url = 'http://127.0.0.1:2587'
-$server = Start-Process $Ntfy "serve --listen-http 127.0.0.1:2587 --base-url $url --cache-file $dir\cache.db --visitor-request-limit-burst 10000" -PassThru
+$server = Start-Process $Ntfy "serve --listen-http 127.0.0.1:2587 --base-url $url --cache-file $dir\cache.db --attachment-cache-dir $dir\files --visitor-request-limit-burst 10000" -PassThru
 Start-Sleep 3
 
 function Send($topic, $count) {
@@ -30,6 +30,9 @@ function Show($what) {
 
 $env:APPDATA = $dir
 $env:LOCALAPPDATA = $dir
+# Only as much of a picture as the service looks at.
+$picture = [byte[]]::new(5MB)
+[Array]::Copy([byte[]](0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 13), $picture, 12)
 $daemon = Start-Process (Resolve-Path $Service) -PassThru -RedirectStandardError "$dir\errors.txt"
 try {
     Start-Sleep 3
@@ -38,6 +41,15 @@ try {
     Show 'connected and at rest'
     Send t1 30
     Show 'after 30 messages'
+    Start-Sleep 9
+    Show 'after that, at rest'
+    Start-Sleep 50
+    Show 'a minute later'
+    foreach ($i in 1..5) {
+        Invoke-RestMethod "$url/t2" -Method Put -Body $picture -Headers @{ Filename = "picture $i.png" } | Out-Null
+    }
+    Start-Sleep 2
+    Show 'after 5 pictures of 5 MB'
     Start-Sleep 9
     Show 'after that, at rest'
     Start-Sleep 50
