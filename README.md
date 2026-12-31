@@ -148,7 +148,9 @@ The PIN is for people who look at your screen or use your session. It does not e
 
 ## Made with AI
 
-Ntfly is written with AI. The code, the texts, the app icon and this page were made by Claude, Anthropic's AI model, in Claude Code. A person decides what Ntfly should be and do, and tries it on real computers. There are automated tests, but nobody has done an independent security review. Keep that in mind before you trust it with anything sensitive.
+Ntfly is a team effort: a person decides what it should be and do, and tries it on real computers, and Claude, Anthropic's AI model, writes it. The code, the texts, the app icon and this page were made that way, in Claude Code.
+
+Care went into keeping your logins and messages safe, as [Security and privacy](#security-and-privacy) describes, and automated tests check how the app behaves. Nobody has done an independent security review so far. All the code is here for anyone to read, so if you know your way around Rust, you are very welcome to look and to report what you find.
 
 ## Development
 
