@@ -6,7 +6,7 @@
 
 const CHOICES = {
     theme: ["auto", ...Themes.IDS], mode: ["system", "light", "dark"], enter: ["send", "line"],
-    order: ["up", "down"], dates: ["older", "always", "never"]
+    order: ["up", "down"], dates: ["older", "always", "never"], scrolling: ["smooth", "low"]
 }
 const COLOR = /^#[0-9a-f]{6}$/i
 const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value)
@@ -22,7 +22,7 @@ function pack(prefs, places) {
 function pick(given, known) {
     const out = {}
     if (!isObject(given)) return out
-    for (const key of ["theme", "mode", "square", "outlines", "tray", "kde", "elsewhere", "date", "time", "enter", "order", "days", "dates", "seconds"]) {
+    for (const key of ["theme", "mode", "square", "outlines", "tray", "kde", "elsewhere", "date", "time", "enter", "order", "days", "dates", "seconds", "scrolling"]) {
         const value = given[key]
         const fine = CHOICES[key] ? CHOICES[key].includes(value)
             : typeof value === typeof known[key] && (typeof value !== "string" || value.length <= 40)
