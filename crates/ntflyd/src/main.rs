@@ -1,24 +1,35 @@
 //! The Ntfly background service: keeps the connections to ntfy servers open,
 //! stores messages, shows popups and sits in the tray. It never loads Qt.
 
+// Started at login, it must not open a terminal.
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
 mod app;
+#[cfg_attr(windows, path = "windows/bus.rs")]
 mod bus;
+#[cfg_attr(windows, path = "windows/clipboard.rs")]
 mod clipboard;
+#[cfg_attr(windows, path = "windows/desktop.rs")]
 mod desktop;
 mod files;
 mod mark;
+#[cfg_attr(windows, path = "windows/notifier.rs")]
+mod notifier;
 mod popup;
+#[cfg(windows)]
+#[path = "windows/registry.rs"]
+mod registry;
+#[cfg(unix)]
 mod runner;
 mod server;
 mod sounds;
+#[cfg_attr(windows, path = "windows/tray.rs")]
 mod tray;
+#[cfg(windows)]
+#[path = "windows/ui.rs"]
+mod ui;
 
-use std::{
-    env, fs,
-    os::unix::fs::{DirBuilderExt, PermissionsExt},
-    path::PathBuf,
-    process::ExitCode,
-};
+use std::{env, process::ExitCode};
 
 use anyhow::{Context, Result, bail};
 use ntfly_core::{
@@ -35,9 +46,10 @@ Usage:
   ntflyd login <server>  store a server's password or access token in the keyring
   ntflyd logout <server> remove it again
 
-The configuration file is ~/.config/ntfly/config.toml.";
+The configuration file is ";
 
 fn main() -> ExitCode {
+    desktop::prepare();
     // One thread is plenty for a handful of idle connections, and uses the least memory.
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build();
     let result = runtime.context("cannot start").and_then(|rt| rt.block_on(run()));
@@ -54,7 +66,7 @@ async fn run() -> Result<()> {
     let args: Vec<String> = env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     match args[..] {
-        [] => app::run(config_path()?, &data_dir()?).await,
+        [] => app::run(desktop::config_path()?, &desktop::data_dir()?).await,
         ["check"] => {
             let config = load_config()?;
             let topics: usize = config.servers.iter().map(|s| s.topics.len()).sum();
@@ -85,36 +97,22 @@ async fn run() -> Result<()> {
             Ok(())
         }
         ["--help" | "-h"] => {
-            println!("{HELP}");
+            println!("{HELP}{}.", desktop::config_path()?.display());
             Ok(())
         }
-        _ => bail!("unknown arguments\n\n{HELP}"),
+        // Windows adds this when it starts the service because a popup was pressed.
+        #[cfg(windows)]
+        ["-Embedding"] => app::run(desktop::config_path()?, &desktop::data_dir()?).await,
+        #[cfg(windows)]
+        ["open", url] => desktop::open_here(url),
+        #[cfg(windows)]
+        ["play"] => desktop::play_here(None),
+        #[cfg(windows)]
+        ["play", file] => desktop::play_here(Some(file)),
+        _ => bail!("unknown arguments\n\n{HELP}{}.", desktop::config_path()?.display()),
     }
-}
-
-fn config_path() -> Result<PathBuf> {
-    Ok(base_dir("XDG_CONFIG_HOME", ".config")?.join("ntfly/config.toml"))
 }
 
 fn load_config() -> Result<Config> {
-    Config::load(&config_path()?)
-}
-
-/// The folder for the history, readable only by its owner.
-fn data_dir() -> Result<PathBuf> {
-    let dir = base_dir("XDG_DATA_HOME", ".local/share")?.join("ntfly");
-    fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(&dir)
-        .and_then(|()| fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)))
-        .with_context(|| format!("cannot create {}", dir.display()))?;
-    Ok(dir)
-}
-
-fn base_dir(variable: &str, fallback: &str) -> Result<PathBuf> {
-    if let Some(dir) = env::var_os(variable).map(PathBuf::from).filter(|d| d.is_absolute()) {
-        return Ok(dir);
-    }
-    Ok(PathBuf::from(env::var_os("HOME").context("HOME is not set")?).join(fallback))
+    Config::load(&desktop::config_path()?)
 }

@@ -2,6 +2,7 @@ import QtQuick
 import io.github.zuusuuz.ntfly
 import "qrc:/ntfly/themes.js" as Themes
 import "qrc:/ntfly/icons.js" as Icons
+import "qrc:/ntfly/paths.js" as Paths
 
 /// The icon of a topic: the usual one, one of ours, a letter or two, or a picture.
 Item {
@@ -55,7 +56,7 @@ Item {
         anchors.centerIn: parent
         text: icon.lettered ? icon.kind.slice(5) : ""
         color: icon.ink
-        font.family: emoji ? "Noto Color Emoji" : icon.look.font
+        font.family: emoji ? icon.look.emojiFont : icon.look.font
         font.pixelSize: Math.round(icon.size * (emoji ? 0.62 : text.length > 1 ? 0.46 : 0.6))
         font.weight: Font.DemiBold
         textFormat: Text.PlainText
@@ -63,7 +64,7 @@ Item {
     Image {
         visible: icon.pictured
         anchors.fill: parent
-        source: icon.pictured ? "file://" + icon.picture.split("/").map(encodeURIComponent).join("/") : ""
+        source: icon.pictured ? Paths.address(icon.picture) : ""
         fillMode: Image.PreserveAspectFit
         mipmap: true
     }

@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Templates as T
 import io.github.zuusuuz.ntfly
+import "qrc:/ntfly/paths.js" as Paths
 
 /// Asks which topic a file from a file manager should go to.
 T.Popup {
@@ -51,7 +52,7 @@ T.Popup {
             }
             Words {
                 width: parent.width
-                text: send.file.split("/").pop()
+                text: Paths.name(send.file)
                 color: Theme.card.muted
                 wrapMode: Text.NoWrap
                 elide: Text.ElideMiddle

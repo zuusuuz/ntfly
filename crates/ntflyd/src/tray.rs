@@ -1,9 +1,10 @@
 //! The tray icon and its menu.
 
-use ksni::{Icon, MenuItem, ToolTip, menu::StandardItem};
+use anyhow::Result;
+use ksni::{MenuItem, ToolTip, TrayMethods, menu::StandardItem};
 use tokio::sync::mpsc::UnboundedSender;
 
-use crate::desktop;
+use crate::{bus::Bus, desktop};
 
 pub enum Command {
     Open { token: Option<String> },
@@ -19,15 +20,40 @@ pub struct TopicLine {
     pub unread: u32,
 }
 
-pub struct Tray {
-    pub commands: UnboundedSender<Command>,
+/// What the tray icon tells.
+#[derive(Default)]
+pub struct Overview {
     pub topics: Vec<TopicLine>,
     /// One line per server that is not connected.
     pub problems: Vec<String>,
     pub paused: bool,
 }
 
+pub struct Tray(ksni::Handle<Icon>);
+
 impl Tray {
+    pub async fn start(_: &Bus, commands: UnboundedSender<Command>) -> Result<Self> {
+        let icon = Icon { commands, now: Overview::default() };
+        // Flatpak gives out no names like the one trays usually take. They work without it.
+        let icon = icon.assume_sni_available(true).disable_dbus_name(desktop::in_flatpak());
+        Ok(Self(icon.spawn().await?))
+    }
+
+    pub async fn update(&self, now: Overview) {
+        self.0.update(|icon| icon.now = now).await;
+    }
+
+    pub async fn shutdown(&self) {
+        self.0.shutdown().await;
+    }
+}
+
+struct Icon {
+    commands: UnboundedSender<Command>,
+    now: Overview,
+}
+
+impl Overview {
     fn unread(&self) -> u32 {
         self.topics.iter().map(|t| t.unread).sum()
     }
@@ -42,7 +68,7 @@ impl Tray {
     }
 }
 
-impl ksni::Tray for Tray {
+impl ksni::Tray for Icon {
     fn id(&self) -> String {
         ntfly_core::api::APP_ID.into()
     }
@@ -54,15 +80,15 @@ impl ksni::Tray for Tray {
     fn icon_name(&self) -> String {
         // The paused one is the desktop's own, which people know.
         let usual = || desktop::icon("io.github.zuusuuz.Ntfly-symbolic", "notifications");
-        if self.paused { "notifications-disabled" } else { usual() }.into()
+        if self.now.paused { "notifications-disabled" } else { usual() }.into()
     }
 
-    fn icon_pixmap(&self) -> Vec<Icon> {
+    fn icon_pixmap(&self) -> Vec<ksni::Icon> {
         Vec::new()
     }
 
     fn tool_tip(&self) -> ToolTip {
-        ToolTip { title: "Ntfly".into(), description: self.summary(), ..Default::default() }
+        ToolTip { title: "Ntfly".into(), description: self.now.summary(), ..Default::default() }
     }
 
     fn activate(&mut self, _x: i32, _y: i32, token: Option<String>) {
@@ -71,8 +97,8 @@ impl ksni::Tray for Tray {
 
     fn menu(&self) -> Vec<MenuItem<Self>> {
         let label = |text: String| StandardItem { label: text, enabled: false, ..Default::default() }.into();
-        let mut items: Vec<MenuItem<Self>> = vec![label(self.summary())];
-        items.extend(self.problems.iter().cloned().map(label));
+        let mut items: Vec<MenuItem<Self>> = vec![label(self.now.summary())];
+        items.extend(self.now.problems.iter().cloned().map(label));
         items.push(MenuItem::Separator);
         items.push(
             StandardItem {
@@ -84,7 +110,7 @@ impl ksni::Tray for Tray {
             }
             .into(),
         );
-        for line in self.topics.iter().filter(|t| t.unread > 0) {
+        for line in self.now.topics.iter().filter(|t| t.unread > 0) {
             let (server, topic) = (line.server.clone(), line.topic.clone());
             items.push(
                 StandardItem {
@@ -100,7 +126,7 @@ impl ksni::Tray for Tray {
         }
         items.push(
             StandardItem {
-                label: if self.paused { "Resume popups" } else { "Pause popups for 1 hour" }.into(),
+                label: if self.now.paused { "Resume popups" } else { "Pause popups for 1 hour" }.into(),
                 activate: Box::new(|tray: &mut Self, _| {
                     let _ = tray.commands.send(Command::TogglePause);
                 }),

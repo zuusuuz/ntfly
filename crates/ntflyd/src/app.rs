@@ -4,18 +4,13 @@ use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
     path::{Path, PathBuf},
-    process::Stdio,
     rc::Rc,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 use anyhow::{Context, Result, bail};
-use futures_util::StreamExt;
-use ksni::TrayMethods;
 use ntfly_core::{
-    api::{
-        self, APP_ID, Found, MessageView, Publish, Request, SERVICE_PATH, ServerState, State, TopicState, pending_login,
-    },
+    api::{self, Found, MessageView, Publish, Request, ServerState, State, TopicState, pending_login},
     codes,
     config::{Auth, Config, Effect, Server, Topic, minutes},
     keyring,
@@ -23,24 +18,25 @@ use ntfly_core::{
     store::{Change, Filter, Plan, Store},
 };
 use tokio::{
-    signal::unix::{SignalKind, signal},
     sync::{Notify, mpsc},
     task::{AbortHandle, LocalSet, spawn_local},
     time::Instant,
 };
 
 use crate::{
-    bus::{self, Api},
+    bus::{self, Bus},
     clipboard, desktop,
     files::{Files, MAX_UNASKED},
     mark,
-    popup::{COPY, Popups, SILENCE, SNOOZE, Shown},
-    runner::{self, Runner},
+    notifier::Notifier,
+    popup::{self, COPY, Popups, SILENCE, SNOOZE, Shown},
     server,
-    tray::{Command, TopicLine, Tray},
+    tray::{Command, Overview, TopicLine, Tray},
 };
 
 const PAUSE: Duration = Duration::from_secs(60 * 60);
+/// How long nothing must happen before memory is handed back.
+const REST: Duration = Duration::from_secs(5);
 /// When it is morning for a message that is to come back then.
 const MORNING: u16 = 8 * 60;
 /// How long messages may take to arrive after the computer wakes up or the service starts. Before that,
@@ -48,16 +44,6 @@ const MORNING: u16 = 8 * 60;
 const CATCH_UP: i64 = 2 * 60;
 /// More missed messages than this in one topic become a single popup.
 const MAX_MISSED_POPUPS: usize = 5;
-
-#[zbus::proxy(
-    interface = "org.freedesktop.login1.Manager",
-    default_service = "org.freedesktop.login1",
-    default_path = "/org/freedesktop/login1"
-)]
-trait LoginManager {
-    #[zbus(signal)]
-    fn prepare_for_sleep(&self, starting: bool) -> zbus::Result<()>;
-}
 
 /// Where a message that arrives was sent from.
 #[derive(PartialEq, Eq)]
@@ -78,7 +64,7 @@ pub enum Status {
 }
 
 pub struct App {
-    bus: zbus::Connection,
+    bus: Bus,
     config: RefCell<Config>,
     config_path: PathBuf,
     /// Where the window keeps pictures of topic icons.
@@ -88,7 +74,7 @@ pub struct App {
     store: RefCell<Store>,
     popups: Popups,
     files: Files,
-    tray: Option<ksni::Handle<Tray>>,
+    tray: Option<Tray>,
     /// The running connections by server address, with the settings they were made with.
     connections: RefCell<HashMap<String, (Server, AbortHandle)>>,
     problems: RefCell<HashMap<String, String>>,
@@ -99,43 +85,29 @@ pub struct App {
     viewing: RefCell<Option<(String, String)>>,
     /// Fires when there is something new to wait for, see [`App::keep_time`].
     planned: Notify,
+    /// Fires when something was done, see [`App::rest`].
+    busy: Notify,
     /// Fires when the computer wakes up, because connections rarely survive that.
     pub resumed: Notify,
 }
 
 pub async fn run(config_path: PathBuf, data: &Path) -> Result<()> {
     let config = Config::load(&config_path)?;
-    let bus = zbus::Connection::session().await.context("no desktop session was found")?;
     let (requests, mut asked) = mpsc::unbounded_channel();
-    bus.object_server().at(runner::PATH, Runner::new(requests.clone())).await?;
-    bus.object_server().at(SERVICE_PATH, Api(requests)).await?;
-    // Owning the name also makes sure that only one copy runs. The default flags would let a
-    // second copy take the name over, so ask only not to wait for it.
-    match bus.request_name_with_flags(APP_ID, zbus::fdo::RequestNameFlags::DO_NOT_QUEUE).await {
-        Ok(zbus::fdo::RequestNameReply::PrimaryOwner) => {}
-        Ok(_) | Err(zbus::Error::NameTaken) => bail!("Ntfly is already running"),
-        Err(e) => return Err(e.into()),
-    }
+    let bus = bus::start(requests).await?;
 
     let history = data.join("history.db");
     let store = Store::open(&history).with_context(|| format!("cannot open {}", history.display()))?;
     let (commands, mut inbox) = mpsc::unbounded_channel();
-    let tray = Tray { commands, topics: Vec::new(), problems: Vec::new(), paused: false };
-    let tray = match tray
-        .assume_sni_available(true)
-        // Flatpak gives out no names like the one trays usually take. They work without it.
-        .disable_dbus_name(desktop::in_flatpak())
-        .spawn()
-        .await
-    {
-        Ok(handle) => Some(handle),
+    let tray = match Tray::start(&bus, commands).await {
+        Ok(tray) => Some(tray),
         Err(e) => {
-            eprintln!("ntflyd: running without a tray icon: {e}");
+            eprintln!("ntflyd: running without a tray icon: {e:#}");
             None
         }
     };
     let app = Rc::new(App {
-        popups: Popups::new(&bus, config.popups.clone(), data.join("sounds")).await?,
+        popups: Popups::new(Notifier::new(&bus).await?, config.popups.clone(), data.join("sounds")),
         files: Files::new(data.join("images")),
         bus,
         config: RefCell::new(config),
@@ -150,10 +122,11 @@ pub async fn run(config_path: PathBuf, data: &Path) -> Result<()> {
         outgoing: RefCell::default(),
         viewing: RefCell::default(),
         planned: Notify::new(),
+        busy: Notify::new(),
         resumed: Notify::new(),
     });
 
-    let mut terminate = signal(SignalKind::terminate())?;
+    let mut end = std::pin::pin!(desktop::told_to_end());
     LocalSet::new()
         .run_until(async {
             app.update_connections();
@@ -167,6 +140,7 @@ pub async fn run(config_path: PathBuf, data: &Path) -> Result<()> {
             spawn_local(app.clone().prune_hourly());
             spawn_local(app.clone().watch_sleep());
             spawn_local(app.clone().keep_time());
+            spawn_local(app.clone().rest());
             loop {
                 tokio::select! {
                     command = inbox.recv() => match command {
@@ -187,8 +161,7 @@ pub async fn run(config_path: PathBuf, data: &Path) -> Result<()> {
                         // On its own, so that sending a large file holds nothing up.
                         spawn_local(async move { answer.send(app.handle(request).await) });
                     }
-                    _ = tokio::signal::ctrl_c() => break,
-                    _ = terminate.recv() => break,
+                    () = &mut end => break,
                 }
             }
         })
@@ -221,6 +194,7 @@ impl App {
     }
 
     async fn handle(self: Rc<Self>, request: Request) -> Result<String> {
+        self.busy.notify_one();
         match request {
             Request::State => return Ok(serde_json::to_string(&self.state())?),
             Request::Messages { server, topic, search, limit, deleted, from, to, clock, pinned } => {
@@ -863,25 +837,26 @@ impl App {
     /// Brings the tray and the window up to date.
     async fn refresh(&self) {
         bus::emit_changed(&self.bus).await;
+        self.busy.notify_one();
         let Some(tray) = &self.tray else { return };
-        let mut topics = Vec::new();
-        let mut problems = Vec::new();
-        for ServerState { server, problem, topics: list } in self.state().servers {
-            problems.extend(problem.map(|_| format!("Not connected to {}", server.url)));
-            topics.extend(list.into_iter().map(|t| TopicLine {
-                server: server.url.clone(),
-                label: t.topic.label().to_owned(),
-                topic: t.topic.name,
-                unread: t.unread,
-            }));
+        tray.update(self.overview()).await;
+    }
+
+    fn overview(&self) -> Overview {
+        let (config, store, problems) = (self.config.borrow(), self.store.borrow(), self.problems.borrow());
+        let problems = config.servers.iter().filter(|s| problems.contains_key(&s.url));
+        let topics = config.servers.iter().flat_map(|s| s.topics.iter().map(move |t| (s, t)));
+        let topics = topics.map(|(s, t)| TopicLine {
+            server: s.url.clone(),
+            topic: t.name.clone(),
+            label: t.label().to_owned(),
+            unread: store.unread(&s.url, &t.name).unwrap_or(0),
+        });
+        Overview {
+            topics: topics.collect(),
+            problems: problems.map(|s| format!("Not connected to {}", s.url)).collect(),
+            paused: self.is_paused(),
         }
-        let paused = self.is_paused();
-        tray.update(|t| {
-            t.topics = topics;
-            t.problems = problems;
-            t.paused = paused;
-        })
-        .await;
     }
 
     async fn toggle_pause(self: Rc<Self>) {
@@ -897,6 +872,16 @@ impl App {
             });
         }
         self.refresh().await;
+    }
+
+    /// Hands back the memory that work has left behind, once there was none for a while.
+    async fn rest(self: Rc<Self>) {
+        loop {
+            self.busy.notified().await;
+            while tokio::time::timeout(REST, self.busy.notified()).await.is_ok() {}
+            self.log(self.store.borrow().rest());
+            desktop::give_back();
+        }
     }
 
     fn prune(&self) -> Result<()> {
@@ -931,64 +916,30 @@ impl App {
     }
 
     async fn watch_sleep(self: Rc<Self>) {
-        // Without systemd-logind, a lost connection is still noticed by its silence.
-        let _: zbus::Result<()> = async {
-            let bus = zbus::Connection::system().await?;
-            let mut signals = LoginManagerProxy::new(&bus).await?.receive_prepare_for_sleep().await?;
-            while let Some(signal) = signals.next().await {
-                if !signal.args()?.starting {
-                    self.resumed.notify_waiters();
-                }
-            }
-            Ok(())
-        }
-        .await;
+        // Where the system does not tell, a lost connection is still noticed by its silence.
+        desktop::watch_sleep(|| self.resumed.notify_waiters()).await;
     }
 
     async fn listen_to_popups(self: Rc<Self>) {
-        let result: Result<()> = async {
-            let proxy = &self.popups.proxy;
-            let mut clicks = proxy.receive_action_invoked().await?;
-            let mut closed = proxy.receive_notification_closed().await?;
-            let mut tokens = proxy.receive_activation_token().await?;
-            loop {
-                tokio::select! {
-                    // A token comes just before the click that it belongs to.
-                    biased;
-                    Some(signal) = tokens.next() => {
-                        let args = signal.args()?;
-                        self.popups.set_token(args.id, args.activation_token.clone());
-                    }
-                    Some(signal) = clicks.next() => {
-                        let args = signal.args()?;
-                        if let Some(shown) = self.popups.get(args.id) {
-                            spawn_local(self.clone().clicked(args.id, args.action_key.clone(), shown));
-                        }
-                    }
-                    Some(signal) = closed.next() => {
-                        self.popups.forget(signal.args()?.id);
-                    }
-                    else => bail!("the desktop session ended"),
-                }
-            }
-        }
-        .await;
-        self.log(result.context("popup buttons will not work"));
+        let clicked = |shown, key| drop(spawn_local(self.clone().clicked(shown, key)));
+        self.log(self.popups.notifier.listen(clicked).await.context("popup buttons will not work"));
     }
 
-    async fn clicked(self: Rc<Self>, id: u32, key: String, shown: Shown) {
-        let token = shown.token.as_deref();
+    async fn clicked(self: Rc<Self>, shown: Shown, key: String) {
         if let Some(when) = key.strip_prefix(SNOOZE) {
-            return self.log(self.snooze(id, when.trim(), shown.clone()).await);
+            return self.log(self.snooze(when.trim(), shown).await);
         }
-        let action = key.parse::<usize>().ok().and_then(|i| shown.actions.get(i));
+        let token = shown.token.as_deref();
+        let find = |sequence: &String| self.store.borrow().find(&shown.server, &shown.topic, sequence).ok()?;
+        let message = shown.sequence.as_ref().and_then(find);
+        let action = message.as_ref().and_then(|m| popup::buttons(m).get(key.parse::<usize>().ok()?).copied());
         let result = match action {
-            None if key == COPY => match &shown.code {
-                Some(code) => clipboard::copy(&self.bus, code).await,
+            None if key == COPY => match message.as_ref().and_then(|m| codes::find(&m.title, &m.message)) {
+                Some(code) => clipboard::copy(&self.bus, &code).await,
                 None => return,
             },
             None if key != "default" => return,
-            None => match &shown.click {
+            None => match message.as_ref().and_then(|m| m.click.as_ref()).filter(|url| is_safe_link(url)) {
                 Some(url) => open_link(url, token).await,
                 None => bus::open_window(&self.bus, Some((&shown.server, &shown.topic)), "", token).await,
             },
@@ -1001,7 +952,7 @@ impl App {
                 // Clicking the popup itself, or an action marked `clear`, deals with the message.
                 if action.is_none_or(|a| a.clear) {
                     self.log(self.store.borrow().mark_read(&shown.server, &shown.topic, shown.sequence.as_deref()));
-                    self.popups.close_id(id).await;
+                    self.popups.notifier.close(&shown.server, &shown.topic, shown.sequence.as_deref()).await;
                     self.refresh().await;
                 }
             }
@@ -1016,7 +967,7 @@ impl App {
 
 impl App {
     /// Shows a popup again later. Without a time, it asks for one.
-    async fn snooze(self: &Rc<Self>, id: u32, when: &str, shown: Shown) -> Result<()> {
+    async fn snooze(self: &Rc<Self>, when: &str, shown: Shown) -> Result<()> {
         let Some(sequence) = shown.sequence.clone() else { return Ok(()) };
         let time = match when {
             "" => {
@@ -1024,7 +975,7 @@ impl App {
                 let label = self.label(&shown.server, &shown.topic);
                 let hidden = self.config.borrow().popups.hide_text;
                 let title = message.map(|m| m.title).filter(|title| !title.is_empty() && !hidden);
-                self.popups.close_id(id).await;
+                self.popups.close(&shown.server, &shown.topic, &sequence).await;
                 let title = title.unwrap_or_else(|| label.clone());
                 return self.popups.ask_when(Shown { token: None, ..shown }, &label, &title).await;
             }
@@ -1034,7 +985,7 @@ impl App {
         };
         self.store.borrow().plan(&shown.server, &shown.topic, &sequence, Plan::Remind, Some(time))?;
         self.store.borrow().mark_read(&shown.server, &shown.topic, Some(&sequence))?;
-        self.popups.close_id(id).await;
+        self.popups.close(&shown.server, &shown.topic, &sequence).await;
         self.planned.notify_one();
         self.refresh().await;
         Ok(())
@@ -1049,16 +1000,7 @@ async fn open_link(url: &str, token: Option<&str>) -> Result<()> {
     if !is_safe_link(url) {
         bail!("this kind of link is not allowed");
     }
-    let mut command = tokio::process::Command::new("xdg-open");
-    command.arg(url).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-    if let Some(token) = token {
-        command.env("XDG_ACTIVATION_TOKEN", token);
-    }
-    let status = command.status().await.context("cannot start xdg-open")?;
-    if !status.success() {
-        bail!("no program could open the link");
-    }
-    Ok(())
+    desktop::open_link(url, token).await
 }
 
 /// Runs an `http` action. It uses a client of its own, so a message can never make

@@ -2,6 +2,7 @@ pragma Singleton
 import QtQuick
 import io.github.zuusuuz.ntfly
 import "qrc:/ntfly/samples.js" as Samples
+import "qrc:/ntfly/paths.js" as Paths
 
 /// What the window knows, and everything it can ask the background service for.
 QtObject {
@@ -595,13 +596,13 @@ QtObject {
         }), title, name)
     }
     function pathOf(address) {
-        return decodeURIComponent(address.replace(/^file:\/\//, ""))
+        return Paths.path(address)
     }
     /// Opens a file or folder on this computer, given as its path or address, or anything else in the browser.
     function openFile(address) {
         if (/^https?:/.test(address)) return openLink(address)
         const path = pathOf(address)
-        if (!backend.openFile(path)) Qt.openUrlExternally("file://" + path.split("/").map(encodeURIComponent).join("/"))
+        if (!backend.openFile(path)) Qt.openUrlExternally(Paths.address(path))
     }
     /// Shows a file of this computer in the browser, or the link where that does not work.
     function showInBrowser(address, link) {

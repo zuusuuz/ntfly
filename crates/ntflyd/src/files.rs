@@ -105,11 +105,19 @@ impl Files {
                 }
             };
             // Only now, so that nothing is lost there if the download fails.
-            tokio::fs::copy(from, to).await.context("cannot write the file")
+            tokio::fs::copy(from, &to).await.context("cannot write the file")?;
+            // Windows then asks before it runs a program from there, as it does for a browser's downloads.
+            #[cfg(windows)]
+            {
+                let mut mark = to.into_os_string();
+                mark.push(":Zone.Identifier");
+                let _ = fs::write(mark, "[ZoneTransfer]\r\nZoneId=3\r\n");
+            }
+            anyhow::Ok(())
         };
         let result = result.await;
         let _ = fs::remove_file(&part);
-        result.map(drop)
+        result
     }
 
     /// Removes the copies of files, given as their server and address.

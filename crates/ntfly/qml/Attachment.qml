@@ -1,5 +1,6 @@
 import QtQuick
 import io.github.zuusuuz.ntfly
+import "qrc:/ntfly/paths.js" as Paths
 
 /// The file that came with a message. Pictures, videos and sounds are shown in place.
 Column {
@@ -42,7 +43,7 @@ Column {
             if (!attachment) return
             busy = false
             if (!ok) return problem = answer
-            const place = "file://" + answer.path.split("/").map(encodeURIComponent).join("/")
+            const place = Paths.address(answer.path)
             // Large at once, or in the message.
             if (then) return then(place)
             moves = answer.moves
@@ -67,7 +68,7 @@ Column {
             App.say("Saving…")
             App.ask({ do: "save_file", server: message.server, topic: message.topic, sequence: message.sequence, to: path }, (ok, why) => {
                 if (!ok) return App.say(`The file was not saved: ${why}`)
-                App.say(`Saved as ${path.split("/").pop()}`, "Open folder", () => App.openFile(path.slice(0, path.lastIndexOf("/") + 1)))
+                App.say(`Saved as ${Paths.name(path)}`, "Open folder", () => App.openFile(Paths.folder(path)))
             })
         })
     }

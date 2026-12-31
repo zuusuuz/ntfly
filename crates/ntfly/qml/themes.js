@@ -47,8 +47,8 @@ const THEMES = {
 }
 
 const IDS = Object.keys(THEMES)
-const BY_DESKTOP = { kde: "breeze", gnome: "adwaita", other: "original" }
-const DESKTOP_NAMES = { kde: "KDE Plasma", gnome: "GNOME", other: "another desktop" }
+const BY_DESKTOP = { kde: "breeze", gnome: "adwaita", windows: "windows", other: "original" }
+const DESKTOP_NAMES = { kde: "KDE Plasma", gnome: "GNOME", windows: "Windows", other: "another desktop" }
 
 const rgb = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16))
 

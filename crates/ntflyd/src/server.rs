@@ -61,10 +61,10 @@ pub async fn run(app: Rc<App>, server: Rc<Server>) {
 }
 
 async fn connect(app: &Rc<App>, server: &Server, connected: &mut bool) -> Result<()> {
-    let session = Session::new(server).await?;
+    let mut session = Some(Session::new(server).await?);
     let names: Vec<&str> = server.topics.iter().map(|t| t.name.as_str()).collect();
     let opening = async {
-        let mut live = session.listen(&names.join(",")).await?;
+        let mut live = session.as_ref().expect("still there").listen(&names.join(",")).await?;
         let first = live.next().await?.context("the server closed the connection")?;
         anyhow::Ok((live, first))
     };
@@ -79,8 +79,11 @@ async fn connect(app: &Rc<App>, server: &Server, connected: &mut bool) -> Result
         if message.event == Event::Open {
             // Fetch what was missed only once the live stream is open: nothing can
             // fall in between, and anything seen twice is ignored by its id.
-            for topic in &names {
-                catch_up(app, server, &session, topic).await?;
+            // It is not needed after that, and holds all certificate authorities of the system.
+            if let Some(session) = session.take() {
+                for topic in &names {
+                    catch_up(app, server, &session, topic).await?;
+                }
             }
             *connected = true;
             app.set_status(&server.url, Status::Online).await;

@@ -75,4 +75,12 @@ fn main() {
         .cpp_file("cpp/window.cpp")
         .include_dir("cpp")
         .build();
+    #[cfg(windows)]
+    winresource::WindowsResource::new()
+        // Qt takes the icon with this name for its windows.
+        .set_icon_with_id("../../data/windows/ntfly.ico", "IDI_ICON1")
+        .set("ProductName", "Ntfly")
+        .set("FileDescription", "Ntfly")
+        .compile()
+        .expect("cannot add the icon");
 }

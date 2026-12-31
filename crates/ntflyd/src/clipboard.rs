@@ -4,9 +4,10 @@ use std::{env, process::Stdio};
 
 use anyhow::{Result, bail};
 use tokio::{io::AsyncWriteExt, process::Command};
-use zbus::Connection;
 
-pub async fn copy(bus: &Connection, text: &str) -> Result<()> {
+use crate::bus::Bus;
+
+pub async fn copy(bus: &Bus, text: &str) -> Result<()> {
     // Plasma has a clipboard manager that takes text from anyone.
     const KLIPPER: &str = "org.kde.klipper";
     let place = Some("org.kde.klipper.klipper");

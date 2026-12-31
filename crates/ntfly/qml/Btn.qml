@@ -84,7 +84,7 @@ T.AbstractButton {
                     anchors.verticalCenter: parent.verticalCenter
                     text: modelData
                     color: control.ink
-                    font.family: index === 1 ? "Noto Color Emoji" : control.font.family
+                    font.family: index === 1 ? control.look.emojiFont : control.font.family
                     font.pixelSize: control.font.pixelSize
                     textFormat: Text.PlainText
                 }

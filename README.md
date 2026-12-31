@@ -1,6 +1,6 @@
 # Ntfly
 
-A native [ntfy](https://ntfy.sh) client for Linux: small, quick, and at home in the system tray. Not Electron.
+A native [ntfy](https://ntfy.sh) client for Linux and Windows: small, quick, and at home in the system tray. Not Electron.
 
 **Status:** early. The background service and the window work. There is no download yet: build it, or a package, yourself.
 
@@ -73,13 +73,32 @@ If ntfy is behind a proxy, turn on the proxy's WebSocket support (in Nginx Proxy
 | Debian, Ubuntu | `cargo install cargo-deb`, then `cargo deb -p ntfly`. The file is in `target/debian`. | Ubuntu 24.04 |
 | Arch | `cd packaging/arch && makepkg -si`. The same after a `git pull` updates it. | Arch, Qt 6.12 |
 | Fedora, openSUSE | `cargo install cargo-generate-rpm`, then `cargo build --release` and `cargo generate-rpm -p crates/ntfly`. The file is in `target/generate-rpm`. | not yet |
+| Windows | `packaging/windows/build.ps1`, see [Windows](#windows). | Windows Server 2025 |
 | Flatpak | The commands are at the top of `packaging/flatpak/io.github.zuusuuz.Ntfly.yml`. | not yet |
 
 Build a deb or rpm on the distribution you want to use it on, or an older one: it needs at least the Qt and C library it was built with.
 
+## Windows
+
+The same programs run on Windows 10 (1809) and 11. The installer needs no administrator, adds Ntfly to the start menu, and can start the service at login. The zip runs from any folder. Neither is signed yet, so Windows warns before the first start: "More info", then "Run anyway".
+
+What is different there:
+
+- Popups are Windows' own notifications. They show plain text and up to five buttons, and stay in the notification centre.
+- Logins are in the Credential Manager, the settings in `%APPDATA%\ntfly`, and the history in `%LOCALAPPDATA%\ntfly`.
+- "Send with Ntfly" is in Explorer's menu for files, under "Show more options" in Windows 11.
+
+To build it, install these, put Qt's `bin` folder into `PATH`, and run `packaging\windows\build.ps1`:
+
+- [Rust](https://rustup.rs), which offers to install Microsoft's C++ build tools as well
+- [Qt](https://www.qt.io/download-qt-installer-oss) 6.8 or newer for MSVC 2022, with Qt Multimedia and Qt Image Formats
+- [Inno Setup 6](https://jrsoftware.org/isinfo.php)
+
+GitHub does the same for every pull request: the installer is among the files of the "Windows" workflow's run.
+
 ## Security
 
-- Logins are stored in the desktop's keyring, never in a file, and are not sent over plain `http` to another computer unless the configuration allows it.
+- Logins are stored in the desktop's keyring, or Windows' Credential Manager, never in a file, and are not sent over plain `http` to another computer unless the configuration allows it.
 - Messages cannot open anything but `http`, `https` and `mailto` links, and HTML in them is shown as text.
 - The request of an `http` button never carries a server's login or client certificate.
 - Redirects from an ntfy server are refused.
@@ -91,8 +110,8 @@ Build a deb or rpm on the distribution you want to use it on, or an older one: i
 ## Layout
 
 - `crates/ntfly-core`: messages, markdown, configuration and history. No desktop code.
-- `crates/ntflyd`: the background service. It does not use Qt.
-- `crates/ntfly`: the window, in Rust and QML. It talks to the service over the session bus, and all its memory is freed when it closes. The themes are in `qml/themes.js`.
+- `crates/ntflyd`: the background service. It does not use Qt. What differs on Windows is in `src/windows`.
+- `crates/ntfly`: the window, in Rust and QML. It talks to the service over the session bus, or on Windows a named pipe that only the user can open, and all its memory is freed when it closes. The themes are in `qml/themes.js`.
 
 ## Icons
 
@@ -104,4 +123,6 @@ Most topic icons are from [Lucide](https://lucide.dev) (ISC, see `data/icons-lic
 cargo test
 # Also run the service against a real ntfy server program:
 NTFY_BIN=/path/to/ntfy dbus-run-session -- cargo test -- --include-ignored
+# On Windows, with an ntfy server that runs already:
+#   $env:NTFY_URL = "http://127.0.0.1:2586"; cargo test -p ntflyd -- --include-ignored
 ```

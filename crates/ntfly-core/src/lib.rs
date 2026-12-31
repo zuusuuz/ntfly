@@ -6,10 +6,14 @@ pub mod api;
 pub mod codes;
 pub mod config;
 pub mod emoji;
+#[cfg(windows)]
+pub mod folders;
 #[cfg(feature = "desktop")]
+#[cfg_attr(windows, path = "keyring_windows.rs")]
 pub mod keyring;
 pub mod message;
-#[cfg(feature = "desktop")]
+pub mod pipe;
+#[cfg(all(unix, feature = "desktop"))]
 pub mod portal;
 pub mod render;
 pub mod store;

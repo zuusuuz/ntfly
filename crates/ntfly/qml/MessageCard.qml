@@ -222,7 +222,7 @@ Item {
                 visible: text !== ""
                 anchors.baseline: title.baseline
                 text: item.message.icons
-                font.family: "Noto Color Emoji"
+                font.family: item.look.emojiFont
                 font.pixelSize: 15
             }
             Text {
