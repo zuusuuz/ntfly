@@ -109,13 +109,28 @@ jobs:
           path: |
             ~/.cargo/registry
             target/release
-          key: rpm-${{ hashFiles('Cargo.lock', '.cargo/config.toml') }}
+          key: rpm-bytecode-${{ hashFiles('Cargo.lock', '.cargo/config.toml') }}
+      # The C++ code that Qt makes from QML only runs with the very version of Qt it was made with.
+      # Without it, one package does for every later version, on other distributions too.
+      - name: Let Qt turn QML into byte code only
+        run: |
+          cd /usr/lib64/qt6/libexec
+          mv qmlcachegen qmlcachegen.qt
+          cat > qmlcachegen <<'END'
+          #!/bin/sh
+          case " $* " in
+          *" --resource-name "*) exec /usr/lib64/qt6/libexec/qmlcachegen.qt "$@" ;;
+          *) exec /usr/lib64/qt6/libexec/qmlcachegen.qt --only-bytecode "$@" ;;
+          esac
+          END
+          chmod +x qmlcachegen
       - name: Build
         run: |
           cargo install --locked cargo-generate-rpm
           cargo build --release --locked
           ~/.cargo/bin/cargo-generate-rpm generate-rpm -p crates/ntfly
-          rpm -qpR target/generate-rpm/*.rpm
+          rpm -qpR target/generate-rpm/*.rpm | tee needs
+          if grep PRIVATE_API needs; then echo "This rpm only fits one version of Qt."; exit 1; fi
       - uses: actions/upload-artifact@v7
         with:
           name: Ntfly rpm

@@ -213,6 +213,7 @@ cargo install cargo-deb
 cargo deb -p ntfly
 
 # .rpm, in target/generate-rpm. The package rpm-build has to be installed: it finds what Ntfly needs.
+# An .rpm made this way only fits your version of Qt. The one to download fits later versions too.
 cargo install cargo-generate-rpm
 cargo build --release
 cargo generate-rpm -p crates/ntfly
