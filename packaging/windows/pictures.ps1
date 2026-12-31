@@ -78,19 +78,21 @@ Draw 'tall.jpg' 900 1600 0x00ffff Jpeg
 Draw 'small.png' 64 48 0xff8000 Png
 Draw 'still.gif' 400 300 0x80ff00 Gif
 [IO.File]::WriteAllBytes("$dir\one.webp", [Convert]::FromBase64String('UklGRiwBAABXRUJQVlA4ICABAAAwHQCdASqQASwBPjEYjESiIaEQFAAgAwS0t3C7sI9uA/AAAAtVqEF2lQLJdrxcnIe+2TkPfbJyHvtk5D32ych77ZOQ99snIe+2TkPfbJyHvtk5D32ych77ZOQ99snIe+2TkPfbJyHvtk5D32ych77ZOQ99snIe+2TkPfbJyHvtk5D32ych77ZOQ99snIe+2TkPfbJyHvtk5D32ych77ZOQ99snIe+2TkPfbJyHvtk5D32ych77ZOQ99snIe+2TkPfbJyHvtk5D32ych77ZOQ99snIe+2TkPfbJyHvtk5D32ych77ZOQ99snIe+2TkPfbJiAAD+/+BZz//+tg/rYP62D/62D///SbPE2eJs+bwaMapgAAAAAAAAAAAAAAAAAAA='))
+# Red and green take turns, a second each.
+[IO.File]::WriteAllBytes("$dir\moving.gif", [Convert]::FromBase64String('R0lGODlhLAHIAIEAAO4IQQAAAAAAAAAAACH/C05FVFNDQVBFMi4wAwEAAAAh+QQAZAAAACwAAAAALAHIAAAI/wABCBxIsKDBgwgTKlzIsKHDhxAjSpxIsaLFixgzatzIsaPHjyBDihxJsqTJkyhTqlzJsqXLlzBjypxJs6bNmzhz6tzJs6fPn0CDCh1KtKjRo0iTKl3KtKnTp1CjSp1KtarVq1izat3KtavXr2DDih1LtqzZs2jTql3Ltq3bt3Djyp1Lt67du3jz6t3Lt6/fv4ADCx5MuLDhw4gTK17MuLHjx5AjS55MubLly5gza97MubPnz6BDix5NurTp06hTq17NurXr17Bjy55Nu7bt27hz697Nu7fv38CDCx9OvLjx48iTK1/OvLnz59CjS59Ovbr169iza9/Ovbv37+DDi5QfT768+fPo06tfz769+/fw48ufT7++/fv48+vfz7+///8ABijggAQWaOCBCCao4IIMNujggxBGKOGEFFZo4YUYZqjhhhx26OGHIIYo4ogklmjiiSimqOKKLLbo4oswxijjjDTWaOONOOao44489ujjj0AGKeSQRBZp5JFIJqnkkkw26eSTUEYp5ZRUVmnllVhmuWNAACH5BAFkAAEALAAAAAAsAcgAgQjuQQAAAAAAAAAAAAj/AAEIHEiwoMGDCBMqXMiwocOHECNKnEixosWLGDNq3Mixo8ePIEOKHEmypMmTKFOqXMmypcuXMGPKnEmzps2bOHPq3Mmzp8+fQIMKHUq0qNGjSJMqXcq0qdOnUKNKnUq1qtWrWLNq3cq1q9evYMOKHUu2rNmzaNOqXcu2rdu3cOPKnUu3rt27ePPq3cu3r9+/gAMLHky4sOHDiBMrXsy4sePHkCNLnky5suXLmDNr3sy5s+fPoEOLHk26tOnTqFOrXs26tevXsGPLnk27tu3buHPr3s27t+/fwIMLH068uPHjyJMrX868ufPn0KNLn069uvXr2LNr3869u/fv4MOLlB9Pvrz58+jTq1/Pvr379/Djy59Pv779+/jz69/Pv7///wAGKOCABBZo4IEIJqjgggw26OCDEEYo4YQUVmjhhRhmqOGGHHbo4YcghijiiCSWaOKJKKao4oostujiizDGKOOMNNZo44045qjjjjz26OOPQAYp5JBEFmnkkUgmqeSSTDbp5JNQRinllFRWaeWVWGa5Y0AAOw=='))
 $pictures = [ordered]@{ 'a wide & large one.png' = 0xff00ff; 'tall.jpg' = 0x00ffff; 'small.png' = 0xff8000; 'still.gif' = 0x80ff00; 'one.webp' = 0x8000ff }
 
 $daemon = Start-Process (Resolve-Path $Service) -PassThru -RedirectStandardError "$dir\errors.txt"
 try {
     Start-Sleep 5
     # Win+N opens the list of notifications, where the switch for "Do not disturb" has the focus.
-    $seen = $false
+    $seen = @()
     foreach ($switch in 0x20, 0x0D, 0) {
         foreach ($name in $pictures.Keys) {
             Invoke-RestMethod "$url/pictures?message=$([uri]::EscapeDataString("Here is $name"))" -Method Put -InFile "$dir\$name" -Headers @{ Filename = $name } | Out-Null
             Start-Sleep 3
             $width, $height, $count = Look $name $pictures[$name]
-            $seen = $seen -or $count -gt 1000 # Icons may have the same colour.
+            if ($count -gt 1000) { $seen += $name } # Icons may have the same colour.
             '{0,-24} {1,5:N0} KB   shown {2} x {3}, {4} pixels' -f $name, ((Get-Item "$dir\$name").Length / 1KB), $width, $height, $count
             Start-Sleep 6
         }
@@ -104,8 +106,17 @@ try {
         Press @($switch)
         Press @(0x1B)
     }
+    Invoke-RestMethod "$url/pictures?message=Moving" -Method Put -InFile "$dir\moving.gif" -Headers @{ Filename = 'moving.gif' } | Out-Null
+    Start-Sleep 2
+    $colours = foreach ($i in 1..5) {
+        foreach ($rgb in 0xff0040, 0x00ff40) { if ((Look 'moving' $rgb)[2] -gt 1000) { '{0:x6}' -f $rgb } }
+        Start-Sleep -Milliseconds 400
+    }
+    "moving.gif showed: $colours"
     Get-Content "$dir\errors.txt" | Select-Object -First 5
-    if (-not $seen) { throw 'no picture was seen in a popup' }
+    # WebP needs a part of Windows that is not on every computer.
+    $missing = $pictures.Keys | Where-Object { $_ -notin $seen -and $_ -ne 'one.webp' }
+    if ($missing) { throw "not seen in a popup: $missing" }
 }
 finally {
     Stop-Process $daemon, $server -ErrorAction SilentlyContinue

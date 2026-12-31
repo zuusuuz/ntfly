@@ -186,7 +186,9 @@ impl Popups {
 
         let mut body = render::body(&m.message, markdown, target);
         let plain = |text: String| if target == Target::Markup { render::escape(&text) } else { text };
-        if let Some(file) = m.attachment.as_ref().filter(|_| picture.is_none()) {
+        // Not every Windows can show WebP pictures.
+        let shows = picture.is_some_and(|file| !cfg!(windows) || file.extension().is_none_or(|end| end != "webp"));
+        if let Some(file) = m.attachment.as_ref().filter(|_| !shows) {
             body.push_str(&plain(format!("\nAttachment: {}", file.name)));
         }
         if !tags.is_empty() {
