@@ -1,9 +1,9 @@
-# Builds and tests the background service on real Windows, and prints how much memory it takes.
+# Tests Ntfly on real Windows, prints how much memory the service takes, and makes the installer.
 name: Windows
 
 on:
   pull_request:
-    paths: [".cargo/**", ".github/workflows/windows.yml", "crates/ntflyd/**", "crates/ntfly-core/**", "Cargo.lock", "packaging/windows/**"]
+    paths: [".cargo/**", ".github/workflows/windows.yml", "crates/**", "data/windows/**", "Cargo.lock", "packaging/windows/**"]
   workflow_dispatch:
 
 permissions:
@@ -54,3 +54,51 @@ jobs:
       - name: Memory
         if: always()
         run: packaging/windows/memory.ps1 target/release/ntflyd.exe $env:NTFY_EXE
+
+  installer:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      AWS_LC_SYS_PREBUILT_NASM: 1
+      CARGO_TERM_COLOR: never
+      NTFY: v2.41.0
+      QT: 6.10.1
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            target/release
+          key: installer-${{ hashFiles('Cargo.lock', '.cargo/config.toml') }}
+      - uses: actions/cache@v4
+        id: qt
+        with:
+          path: C:/Qt
+          key: qt-${{ env.QT }}
+      - name: Get Qt
+        if: steps.qt.outputs.cache-hit != 'true'
+        run: |
+          pip install aqtinstall
+          aqt install-qt windows desktop $env:QT win64_msvc2022_64 -O C:/Qt -m qtmultimedia qtimageformats qtshadertools
+      - name: Build
+        run: |
+          $env:PATH = "C:\Qt\$env:QT\msvc2022_64\bin;$env:PATH"
+          packaging/windows/build.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Ntfly for Windows
+          path: |
+            target/windows/*.exe
+            target/windows/*.zip
+      - name: Try
+        run: |
+          $zip = "ntfy_$($env:NTFY.TrimStart('v'))_windows_amd64.zip"
+          Invoke-WebRequest "https://github.com/binwiederhier/ntfy/releases/download/$env:NTFY/$zip" -OutFile $zip
+          Expand-Archive $zip ntfy
+          packaging/windows/try.ps1 (Get-ChildItem ntfy -Recurse -Filter ntfy.exe).FullName
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screenshots
+          path: target/windows/shots

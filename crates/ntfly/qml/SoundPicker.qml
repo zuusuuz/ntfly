@@ -1,5 +1,6 @@
 import QtQuick
 import io.github.zuusuuz.ntfly
+import "qrc:/ntfly/paths.js" as Paths
 
 /// Picks the sound of popups, and lets it be heard.
 Row {
@@ -11,7 +12,7 @@ Row {
     property string otherwise: "none"
     signal picked(string value)
 
-    readonly property bool own: value.startsWith("/")
+    readonly property bool own: Paths.isAbsolute(value)
     spacing: 8
 
     Select {
@@ -20,7 +21,7 @@ Row {
             ...sounds.first, { value: "none", name: "No sound" }, { value: "desktop", name: "The desktop's own" },
             { value: "ding", name: "Ding" }, { value: "chime", name: "Chime" }, { value: "pop", name: "Pop" },
             { value: "drop", name: "Drop" }, { value: "beep", name: "Beep" }, { value: "knock", name: "Knock" },
-            ...(sounds.own ? [{ value: sounds.value, name: sounds.value.split("/").pop() }] : []),
+            ...(sounds.own ? [{ value: sounds.value, name: Paths.name(sounds.value) }] : []),
             { value: "pick", name: "A sound file…" }
         ]
         value: sounds.value

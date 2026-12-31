@@ -34,6 +34,7 @@ QtObject {
         const installed = Qt.fontFamilies()
         return shape.fonts.find((f) => installed.includes(f)) ?? Qt.application.font.family
     }
+    readonly property string emojiFont: Qt.platform.os === "windows" ? "Segoe UI Emoji" : "Noto Color Emoji"
     readonly property int r: shape.r
     readonly property int textSize: 14
     readonly property int smallSize: 13

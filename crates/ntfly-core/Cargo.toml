@@ -7,7 +7,7 @@ repository.workspace = true
 publish.workspace = true
 
 [features]
-desktop = ["dep:futures-util", "dep:oo7", "dep:windows", "dep:zbus"]
+desktop = ["dep:futures-util", "dep:oo7", "dep:tokio", "dep:windows", "dep:zbus"]
 
 [dependencies]
 anyhow = "1.0.105"
@@ -23,4 +23,5 @@ oo7 = { version = "0.5.0", default-features = false, features = ["tokio", "nativ
 zbus = { version = "6.9.0", default-features = false, features = ["proxy", "service", "tokio"], optional = true }
 
 [target.'cfg(windows)'.dependencies]
+tokio = { version = "1.55.0", default-features = false, features = ["net"], optional = true }
 windows = { version = "0.101.0", features = ["Win32_Security_Authorization", "Win32_Security_Credentials", "Win32_System_Threading"], optional = true }

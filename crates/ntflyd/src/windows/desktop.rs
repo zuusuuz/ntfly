@@ -1,8 +1,9 @@
 //! What Ntfly leaves with Windows, and what it asks Windows to do.
 
-use std::{env, fs, path::PathBuf, process::Stdio};
+use std::{env, path::PathBuf, process::Stdio};
 
 use anyhow::{Context, Result, bail};
+use ntfly_core::folders;
 use tokio::process::Command;
 use windows::{
     Win32::{
@@ -25,19 +26,11 @@ const NAME: &str = "Ntfly";
 const SEND: &str = r"Software\Classes\*\shell\Ntfly.Send";
 
 pub fn config_path() -> Result<PathBuf> {
-    Ok(folder("APPDATA")?.join(r"ntfly\config.toml"))
+    Ok(folders::config()?.join("config.toml"))
 }
 
-/// The folder for the history. Windows lets only its user into it.
 pub fn data_dir() -> Result<PathBuf> {
-    let dir = folder("LOCALAPPDATA")?.join("ntfly");
-    fs::create_dir_all(&dir).with_context(|| format!("cannot create {}", dir.display()))?;
-    Ok(dir)
-}
-
-fn folder(variable: &str) -> Result<PathBuf> {
-    let dir = env::var_os(variable).map(PathBuf::from).filter(|dir| dir.is_absolute());
-    dir.with_context(|| format!("{variable} is not set"))
+    folders::data()
 }
 
 /// A program next to this one, in quotes as a command line needs it. Names of files cannot hold quotes.

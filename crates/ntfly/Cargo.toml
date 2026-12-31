@@ -12,14 +12,23 @@ anyhow = "1.0.105"
 cxx = "1.0.176"
 cxx-qt = "0.10.0"
 cxx-qt-lib = { version = "0.10.0", features = ["qt_gui", "qt_qml"] }
-futures-util = { version = "0.3.34", default-features = false }
 ntfly-core = { version = "0.1.0", path = "../ntfly-core", features = ["desktop"] }
 serde_json = "1.0.157"
 tokio = { version = "1.55.0", default-features = false, features = ["rt", "macros", "time", "sync", "process", "io-util"] }
+
+[target.'cfg(unix)'.dependencies]
+futures-util = { version = "0.3.34", default-features = false }
 zbus = { version = "6.9.0", default-features = false, features = ["proxy", "service", "tokio"] }
+
+[target.'cfg(windows)'.dependencies]
+tokio = { version = "1.55.0", default-features = false, features = ["net"] }
+windows = { version = "0.101.0", features = ["Win32_System_Console", "Win32_System_Registry", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
 [build-dependencies]
 cxx-qt-build = "0.10.0"
+
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1.34"
 
 # Both take finished programs: cargo build --release, then
 #   cargo deb -p ntfly --no-build    or    cargo generate-rpm -p crates/ntfly

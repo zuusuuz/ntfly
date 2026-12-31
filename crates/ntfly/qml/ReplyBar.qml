@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Templates as T
 import io.github.zuusuuz.ntfly
+import "qrc:/ntfly/paths.js" as Paths
 
 /// Everything needed to send a message, in one place.
 Item {
@@ -345,7 +346,7 @@ Item {
                     id: filePill
                     what: "file"
                     used: bar.file !== ""
-                    text: `File: ${bar.file.split("/").pop()}`
+                    text: `File: ${Paths.name(bar.file)}`
                     onClicked: bar.pickFile()
                     onRemoved: { bar.file = ""; area.forceActiveFocus() }
                 }
@@ -599,7 +600,7 @@ Item {
         keys: ["text/uri-list"]
         onDropped: (drop) => {
             const url = drop.urls.length > 0 ? drop.urls[0].toString() : ""
-            if (url.startsWith("file:///")) bar.file = decodeURIComponent(url.slice(7))
+            if (url.startsWith("file:")) bar.file = Paths.path(url)
         }
     }
 }

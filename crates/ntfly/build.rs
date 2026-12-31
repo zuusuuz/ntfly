@@ -69,4 +69,11 @@ fn main() {
         .cpp_file("cpp/icon.cpp")
         .include_dir("cpp")
         .build();
+    #[cfg(windows)]
+    winresource::WindowsResource::new()
+        .set_icon("../../data/windows/ntfly.ico")
+        .set("ProductName", "Ntfly")
+        .set("FileDescription", "Ntfly")
+        .compile()
+        .expect("cannot add the icon");
 }

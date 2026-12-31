@@ -143,7 +143,7 @@ Flyout {
                     x: grid.named ? 8 : (parent.width - width) / 2
                     anchors.verticalCenter: parent.verticalCenter
                     text: cell.modelData[1]
-                    font.family: "Noto Color Emoji"
+                    font.family: look.emojiFont
                     font.pixelSize: 21
                 }
                 Text {

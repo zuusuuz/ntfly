@@ -139,7 +139,13 @@ impl Attachment {
             stem = &stem[..stem.char_indices().next_back().map_or(0, |(at, _)| at)];
         }
         let stem = if stem.is_empty() { "file" } else { stem };
-        end.or_else(|| ending(address)).map_or_else(|| stem.to_owned(), |end| format!("{stem}.{end}"))
+        // Windows takes these for devices, whatever their ending.
+        let first = stem.split('.').next().unwrap_or_default().trim_end().to_ascii_uppercase();
+        let is_port =
+            ["COM", "LPT"].iter().any(|port| first.strip_prefix(port).is_some_and(|n| n.chars().count() == 1));
+        let reserved = is_port || ["CON", "PRN", "AUX", "NUL"].contains(&&*first);
+        let stem = if reserved { format!("_{stem}") } else { stem.to_owned() };
+        end.or_else(|| ending(address)).map_or_else(|| stem.clone(), |end| format!("{stem}.{end}"))
     }
 
     /// The path on the ntfy server, if the server keeps the file itself.
@@ -229,6 +235,10 @@ mod tests {
         assert_eq!(named("backup", "https://s/file/a1.pdf?x=1.y"), "backup.pdf");
         assert_eq!(named("../../etc/pass\0wd", "https://s/file/a1"), "passwd");
         assert_eq!(named("..", "https://s.example/"), "file");
+        assert_eq!(
+            named("nul.txt", "") + &named("COM1.tar.gz", "") + &named("console", ""),
+            "_nul.txt_COM1.tar.gzconsole"
+        );
         assert_eq!(named("a:b\u{202e}gpj.exe", ""), "a_bgpj.exe");
         let long = named(&format!("{}.png", "ä".repeat(200)), "");
         assert!(long.len() <= 124 && long.ends_with("ä.png"), "{long}");

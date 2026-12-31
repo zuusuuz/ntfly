@@ -126,6 +126,14 @@ async fn serves_the_window() {
     let messages = window.wait_for("the message", list.clone(), |m| !m[0].is_null()).await;
     assert_eq!((&messages[0]["title"], &messages[0]["unread"]), (&json!("Größe"), &json!(true)));
     assert!(messages[0]["html"].as_str().unwrap().contains("<strong>b</strong> &lt;c&gt;"));
+    // It is told right after, and heard with the next answers.
+    for _ in 0..50 {
+        if window.changes > seen {
+            break;
+        }
+        window.ask(state.clone()).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
     assert!(window.changes > seen);
     window.ask(json!({"do": "publish", "server": url, "topic": topic, "message": "from here"})).await.unwrap();
     let messages = window.wait_for("the own message", list.clone(), |m| !m[1].is_null()).await;

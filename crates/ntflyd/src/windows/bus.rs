@@ -19,22 +19,15 @@ use ntfly_core::{
 };
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
-    net::windows::named_pipe::{ClientOptions, NamedPipeServer, ServerOptions},
+    net::windows::named_pipe::{ClientOptions, NamedPipeServer},
     sync::{
         mpsc::{UnboundedSender, unbounded_channel},
         oneshot,
     },
 };
-use windows::{
-    Win32::{
-        Foundation::{ERROR_ACCESS_DENIED, HLOCAL, LocalFree},
-        Security::{
-            Authorization::{ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1},
-            PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES,
-        },
-        UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow},
-    },
-    core::HSTRING,
+use windows::Win32::{
+    Foundation::ERROR_ACCESS_DENIED,
+    UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow},
 };
 
 use crate::ui;
@@ -59,7 +52,7 @@ pub async fn start(requests: UnboundedSender<(Request, Answer)>) -> Result<Bus> 
     if ClientOptions::new().open(&name).is_ok() {
         bail!("Ntfly is already running");
     }
-    let first = match create(&name, true) {
+    let first = match pipe::serve(&name, true) {
         Err(e) if e.raw_os_error() == Some(ERROR_ACCESS_DENIED.0 as i32) => bail!("Ntfly is already running"),
         first => first.context("cannot open the way to the window")?,
     };
@@ -69,41 +62,12 @@ pub async fn start(requests: UnboundedSender<(Request, Answer)>) -> Result<Bus> 
     Ok(bus)
 }
 
-/// One end of the pipe, for one program. Only programs of the same user can open the other one, and the
-/// first call fails if there is a service already.
-fn create(name: &str, first: bool) -> std::io::Result<NamedPipeServer> {
-    let user = pipe::user().map_err(std::io::Error::other)?;
-    let mut rights = PSECURITY_DESCRIPTOR::default();
-    // SAFETY: Windows makes the description, which is freed once the pipe was created with it.
-    unsafe {
-        ConvertStringSecurityDescriptorToSecurityDescriptorW(
-            &HSTRING::from(format!("D:P(A;;GA;;;{user})")),
-            SDDL_REVISION_1,
-            &mut rights,
-            None,
-        )?;
-        let mut attributes = SECURITY_ATTRIBUTES {
-            nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
-            lpSecurityDescriptor: rights.0,
-            bInheritHandle: false.into(),
-        };
-        // Other computers are refused by default.
-        let pipe = ServerOptions::new()
-            .first_pipe_instance(first)
-            .in_buffer_size(4096)
-            .out_buffer_size(4096)
-            .create_with_security_attributes_raw(name, (&raw mut attributes).cast());
-        LocalFree(Some(HLOCAL(rights.0)));
-        pipe
-    }
-}
-
 async fn accept(bus: Bus, name: String, mut waiting: NamedPipeServer, requests: UnboundedSender<(Request, Answer)>) {
     loop {
         let connected = waiting.connect().await;
         // The next one must be there before this one is used, or programs would find no service.
         let next = loop {
-            match create(&name, false) {
+            match pipe::serve(&name, false) {
                 Ok(next) => break next,
                 Err(e) => eprintln!("ntflyd: cannot wait for the window: {e}"),
             }

@@ -1,6 +1,6 @@
 //! The object through which the QML window reaches Rust.
 
-use std::{os::unix::process::CommandExt, pin::Pin, process::Stdio};
+use std::pin::Pin;
 
 use cxx_qt::Threading;
 use cxx_qt_lib::QString;
@@ -84,7 +84,7 @@ pub mod qobject {
         #[qinvokable]
         fn tags(self: &Self) -> QString;
 
-        /// The desktop's name: kde, gnome or other.
+        /// The desktop's name: kde, gnome, windows or other.
         #[qinvokable]
         fn desktop(self: &Self) -> QString;
 
@@ -211,8 +211,17 @@ impl qobject::Backend {
         service::ask(Ask::PickPlace(id, title.to_string(), name.to_string()));
     }
 
+    /// Qt can do this itself on Windows.
+    #[cfg(windows)]
+    fn open_file(&self, _path: &QString) -> bool {
+        false
+    }
+
     /// Since 6.12, Qt goes through the desktop's portal, which asks every time which program to use.
+    #[cfg(unix)]
     fn open_file(&self, path: &QString) -> bool {
+        use std::{os::unix::process::CommandExt, process::Stdio};
+
         // In there, the portal is the only way.
         if std::path::Path::new("/.flatpak-info").exists() {
             return false;
@@ -238,6 +247,9 @@ impl qobject::Backend {
     }
 
     fn desktop(&self) -> QString {
+        if cfg!(windows) {
+            return QString::from("windows");
+        }
         let names = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default().to_ascii_lowercase();
         let has = |name| names.split(':').any(|n| n == name);
         QString::from(if has("kde") {

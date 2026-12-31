@@ -1,10 +1,14 @@
 //! Ntfly's window. It shows what the background service knows, and exits when closed.
 
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
 mod backend;
 mod cli;
 mod kde;
 mod prefs;
+#[cfg_attr(windows, path = "service_windows.rs")]
 mod service;
+mod talk;
 
 use std::{env, process::ExitCode};
 
@@ -13,6 +17,8 @@ use cxx_qt_lib::{QGuiApplication, QQmlApplicationEngine, QString, QUrl};
 use ntfly_core::api::APP_ID;
 
 fn main() -> ExitCode {
+    #[cfg(windows)]
+    prepare();
     let fail = |e: anyhow::Error| {
         eprintln!("ntfly: {e:#}");
         ExitCode::FAILURE
@@ -62,4 +68,22 @@ fn main() -> ExitCode {
     let code = app.as_mut().map_or(1, |app| app.exec());
     service::finish();
     ExitCode::from(code.clamp(0, 255) as u8)
+}
+
+/// Lets answers be seen in the terminal that a command was typed into, and makes the taskbar treat the
+/// window, its shortcut and the popups as one app.
+#[cfg(windows)]
+fn prepare() {
+    use windows::{
+        Win32::{
+            System::Console::{ATTACH_PARENT_PROCESS, AttachConsole},
+            UI::Shell::SetCurrentProcessExplicitAppUserModelID,
+        },
+        core::HSTRING,
+    };
+    // SAFETY: the text lives until the call returns. Without a terminal, the first one fails.
+    unsafe {
+        let _ = AttachConsole(ATTACH_PARENT_PROCESS);
+        let _ = SetCurrentProcessExplicitAppUserModelID(&HSTRING::from(APP_ID));
+    }
 }

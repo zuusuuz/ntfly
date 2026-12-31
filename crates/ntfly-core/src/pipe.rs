@@ -44,21 +44,35 @@ pub enum Tell {
     Quit,
 }
 
+/// What a second window says to the first one before it ends: what to come to the front with.
+#[derive(Debug, Default, Deserialize, Serialize)]
+pub struct Call {
+    pub server: String,
+    pub topic: String,
+    /// A file to send.
+    pub file: String,
+    pub search: String,
+}
+
 #[cfg(all(windows, feature = "desktop"))]
-pub use here::{name, user};
+pub use here::{name, serve, window_name};
 
 #[cfg(all(windows, feature = "desktop"))]
 mod here {
     use anyhow::Result;
+    use tokio::net::windows::named_pipe::{NamedPipeServer, ServerOptions};
     use windows::{
         Win32::{
             Foundation::{CloseHandle, HANDLE, HLOCAL, LocalFree},
             Security::{
-                Authorization::ConvertSidToStringSidW, GetTokenInformation, TOKEN_QUERY, TOKEN_USER, TokenUser,
+                Authorization::{
+                    ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
+                },
+                GetTokenInformation, PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES, TOKEN_QUERY, TOKEN_USER, TokenUser,
             },
             System::Threading::{GetCurrentProcess, OpenProcessToken},
         },
-        core::PWSTR,
+        core::{HSTRING, PWSTR},
     };
 
     /// The pipe of this user's service.
@@ -66,8 +80,42 @@ mod here {
         Ok(format!(r"\\.\pipe\{}.{}", crate::api::APP_ID, user()?))
     }
 
+    /// The pipe of this user's window, while it is open. It takes one line, with a [`super::Call`].
+    pub fn window_name() -> Result<String> {
+        Ok(format!(r"\\.\pipe\{}.{}", crate::api::WINDOW_NAME, user()?))
+    }
+
+    /// One end of a pipe, for one program. Only programs of the same user can open the other one. As the
+    /// `first`, it fails if there is a pipe of that name already.
+    pub fn serve(name: &str, first: bool) -> std::io::Result<NamedPipeServer> {
+        let user = user().map_err(std::io::Error::other)?;
+        let mut rights = PSECURITY_DESCRIPTOR::default();
+        // SAFETY: Windows makes the description, which is freed once the pipe was created with it.
+        unsafe {
+            ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                &HSTRING::from(format!("D:P(A;;GA;;;{user})")),
+                SDDL_REVISION_1,
+                &mut rights,
+                None,
+            )?;
+            let mut attributes = SECURITY_ATTRIBUTES {
+                nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
+                lpSecurityDescriptor: rights.0,
+                bInheritHandle: false.into(),
+            };
+            // Other computers are refused by default.
+            let pipe = ServerOptions::new()
+                .first_pipe_instance(first)
+                .in_buffer_size(4096)
+                .out_buffer_size(4096)
+                .create_with_security_attributes_raw(name, (&raw mut attributes).cast());
+            LocalFree(Some(HLOCAL(rights.0)));
+            pipe
+        }
+    }
+
     /// The user's security identifier, as text.
-    pub fn user() -> Result<String> {
+    fn user() -> Result<String> {
         let mut token = HANDLE::default();
         // SAFETY: the pointers are valid for the calls, the buffer is aligned for what is written into
         // it, and the text is freed after it was copied.
