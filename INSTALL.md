@@ -29,15 +29,15 @@ Ntfly is made for 64-bit Windows 11, and for Windows 10 from version 1809 on. Wi
 
 Download one of these from the [releases page](https://github.com/zuusuuz/ntfly/releases):
 
-- `Ntfly-0.1.0-setup.exe` installs Ntfly for you alone, without an administrator. It adds Ntfly to the start menu, and can start it in the background when you sign in.
-- `Ntfly-0.1.0-portable.zip` runs from any folder. Unpack it and start `ntfly.exe`. Keep all its files together.
+- The file that ends in `-setup.exe` installs Ntfly for you alone, without an administrator. It adds Ntfly to the start menu, and can start it in the background when you sign in.
+- The one that ends in `-portable.zip` runs from any folder. Unpack it and start `ntfly.exe`. Keep all its files together.
 
 Neither file is signed, so Windows may say that it protected your PC. Click "More info", then "Run anyway".
 
 ### What is different on Windows
 
 - Popups are Windows' own notifications. They show plain text and up to five buttons, and stay in the notification centre.
-- When the first urgent message comes, Windows asks once whether Ntfly may send important notifications.
+- Popups that stay on screen, such as those of urgent messages, count as reminders for Windows. Whether reminders show while "Do not disturb" is on is up to Windows' settings: "System", "Notifications", "Set priority notifications".
 - "Send with Ntfly" is in Explorer's menu for files, under "Show more options" in Windows 11. Turn it on under Settings, "General".
 
 ### Update and remove
@@ -60,7 +60,7 @@ The installer and the zip are then in `target\windows`.
 
 ## Linux
 
-Run the commands in the folder with the file that you downloaded, such as `~/Downloads`. For the ones that begin with `git clone`, any folder will do.
+Run the commands in the folder with the file that you downloaded, such as `~/Downloads`. The `*` in them stands for the version, so delete older downloads of Ntfly from that folder first. For the ones that begin with `git clone`, any folder will do.
 
 ### Flatpak
 
@@ -76,7 +76,7 @@ You can also install the file from the release, but then you have to update by h
 
 ```sh
 cd ~/Downloads
-flatpak install --user ./Ntfly-0.1.0-x86_64.flatpak
+flatpak install --user ./Ntfly-*-x86_64.flatpak
 ```
 
 Ntfly is in the menu then. If Flatpak does not find a runtime, add Flathub for your user and try again:
@@ -102,14 +102,14 @@ One file that runs without installing anything:
 
 ```sh
 cd ~/Downloads
-chmod +x Ntfly-0.1.0-x86_64.AppImage
-./Ntfly-0.1.0-x86_64.AppImage
+chmod +x Ntfly-*-x86_64.AppImage
+./Ntfly-*-x86_64.AppImage
 ```
 
 Keep it in a folder where it can stay, such as `~/Applications`. To have Ntfly in the menu with its icon, and in KRunner:
 
 ```sh
-./Ntfly-0.1.0-x86_64.AppImage --add-to-menu
+./Ntfly-*-x86_64.AppImage --add-to-menu
 ```
 
 - **Update:** quit Ntfly from the tray, replace the file, and start it once. If its name changed, use `--add-to-menu` again.
@@ -121,7 +121,7 @@ If it says that it cannot mount something, your system lacks FUSE. Install the p
 
 ```sh
 cd ~/Downloads
-sudo apt install ./ntfly_0.1.0-1_amd64.deb
+sudo apt install ./ntfly_*_amd64.deb
 ```
 
 - **Update:** quit Ntfly from the tray, then install the newer file in the same way.
@@ -131,8 +131,8 @@ sudo apt install ./ntfly_0.1.0-1_amd64.deb
 
 ```sh
 cd ~/Downloads
-sudo dnf install ./ntfly-0.1.0-1.x86_64.rpm                             # Fedora
-sudo zypper install --allow-unsigned-rpm ./ntfly-0.1.0-1.x86_64.rpm     # openSUSE
+sudo dnf install ./ntfly-*.x86_64.rpm                             # Fedora
+sudo zypper install --allow-unsigned-rpm ./ntfly-*.x86_64.rpm     # openSUSE
 ```
 
 - **Update:** quit Ntfly from the tray, then install the newer file in the same way.
@@ -146,11 +146,11 @@ The same files as in the AppImage, with a script that puts them in place:
 
 ```sh
 cd ~/Downloads
-tar xf Ntfly-0.1.0-linux-x86_64.tar.gz
-./Ntfly-0.1.0-linux-x86_64/install.sh
+tar xf Ntfly-*-linux-x86_64.tar.gz
+./Ntfly-*-linux-x86_64/install.sh
 ```
 
-This installs Ntfly for you alone, in `~/.local`. For everybody on the computer, use `sudo ./Ntfly-0.1.0-linux-x86_64/install.sh /usr/local`. You can delete the unpacked folder afterwards.
+This installs Ntfly for you alone, in `~/.local`. For everybody on the computer, use `sudo ./Ntfly-*-linux-x86_64/install.sh /usr/local`. You can delete the unpacked folder afterwards.
 
 - **Update:** quit Ntfly from the tray, then do the same with the newer file.
 - **Remove:** `~/.local/lib/ntfly/uninstall.sh`, or `sudo /usr/local/lib/ntfly/uninstall.sh`
