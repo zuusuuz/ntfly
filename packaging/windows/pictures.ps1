@@ -1,0 +1,108 @@
+# Sends messages with pictures, and looks on the screen whether Windows shows them in the popups.
+# For test machines only: it turns "Do not disturb" off or on.
+# Usage: pictures.ps1 <ntflyd.exe> <ntfy.exe>
+param([string]$Service, [string]$Ntfy)
+$ErrorActionPreference = 'Stop'
+Set-Location (Join-Path $PSScriptRoot '..\..')
+$shots = 'target\windows\shots'
+New-Item -ItemType Directory -Force $shots | Out-Null
+Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+$tools = Add-Type -Name Tools -PassThru -MemberDefinition @'
+[DllImport("user32.dll")] public static extern void keybd_event(byte key, byte scan, uint flags, IntPtr extra);
+
+/// Fills four bytes for each pixel with a colour and some noise, so that files get large.
+public static void Paint(byte[] pixels, int rgb) {
+    var random = new Random(1);
+    for (int i = 0; i < pixels.Length; i += 4) {
+        for (int c = 0; c < 3; c++) pixels[i + c] = (byte)((rgb >> 8 * c & 255) * 230 / 255 + random.Next(16));
+        pixels[i + 3] = 255;
+    }
+}
+
+/// Width, height and number of the pixels that have about this colour.
+public static int[] Find(byte[] pixels, int width, int rgb) {
+    int left = width, right = -1, top = int.MaxValue, bottom = -1, count = 0;
+    for (int i = 0; i < pixels.Length; i += 4) {
+        bool fits = true;
+        for (int c = 0; c < 3; c++) fits &= Math.Abs(pixels[i + c] - ((rgb >> 8 * c & 255) * 230 / 255 + 8)) < 24;
+        if (!fits) continue;
+        int x = i / 4 % width, y = i / 4 / width;
+        left = Math.Min(left, x); right = Math.Max(right, x); top = Math.Min(top, y); bottom = Math.Max(bottom, y);
+        count++;
+    }
+    return count == 0 ? new[] { 0, 0, 0 } : new[] { right - left + 1, bottom - top + 1, count };
+}
+'@
+
+# The pixels of a picture as bytes, or the other way around.
+function Move-Pixels($picture, [byte[]]$bytes, $way) {
+    $all = [Drawing.Rectangle]::new(0, 0, $picture.Width, $picture.Height)
+    $data = $picture.LockBits($all, 'ReadWrite', 'Format32bppArgb')
+    if ($way -eq 'in') { [Runtime.InteropServices.Marshal]::Copy($bytes, 0, $data.Scan0, $bytes.Length) }
+    else { [Runtime.InteropServices.Marshal]::Copy($data.Scan0, $bytes, 0, $bytes.Length) }
+    $picture.UnlockBits($data)
+}
+function Draw($name, $width, $height, $rgb, $format) {
+    $picture = [Drawing.Bitmap]::new($width, $height)
+    $bytes = [byte[]]::new($width * $height * 4)
+    $tools::Paint($bytes, $rgb)
+    Move-Pixels $picture $bytes 'in'
+    $picture.Save("$dir\$name", $format)
+}
+function Look($name, $rgb) {
+    $area = [Windows.Forms.SystemInformation]::VirtualScreen
+    $screen = [Drawing.Bitmap]::new($area.Width, $area.Height)
+    [Drawing.Graphics]::FromImage($screen).CopyFromScreen($area.Location, [Drawing.Point]::Empty, $area.Size)
+    $screen.Save((Join-Path (Resolve-Path $shots) "picture-$name.png"))
+    $bytes = [byte[]]::new($area.Width * $area.Height * 4)
+    Move-Pixels $screen $bytes 'out'
+    , $tools::Find($bytes, $area.Width, $rgb)
+}
+function Press($keys) {
+    foreach ($key in $keys) { $tools::keybd_event($key, 0, 0, [IntPtr]::Zero) }
+    [Array]::Reverse($keys)
+    foreach ($key in $keys) { $tools::keybd_event($key, 0, 2, [IntPtr]::Zero) }
+    Start-Sleep 2
+}
+
+$dir = Join-Path ([IO.Path]::GetTempPath()) "ntfly-pictures-$PID"
+New-Item -ItemType Directory "$dir\ntfly", "$dir\files" | Out-Null
+$url = 'http://127.0.0.1:2589'
+$server = Start-Process $Ntfy "serve --listen-http 127.0.0.1:2589 --base-url $url --cache-file $dir\cache.db --attachment-cache-dir $dir\files" -PassThru -WindowStyle Hidden
+[IO.File]::WriteAllText("$dir\ntfly\config.toml", "[[server]]`nurl = `"$url`"`n[[server.topic]]`nname = `"pictures`"`n")
+$env:APPDATA = $dir
+$env:LOCALAPPDATA = $dir
+
+Draw 'a wide & large one.png' 2400 1600 0xff00ff Png
+Draw 'tall.jpg' 900 1600 0x00ffff Jpeg
+Draw 'small.png' 64 48 0xff8000 Png
+Draw 'still.gif' 400 300 0x80ff00 Gif
+[IO.File]::WriteAllBytes("$dir\one.webp", [Convert]::FromBase64String('UklGRiwBAABXRUJQVlA4ICABAAAwHQCdASqQASwBPjEYjESiIaEQFAAgAwS0t3C7sI9uA/AAAAtVqEF2lQLJdrxcnIe+2TkPfbJyHvtk5D32ych77ZOQ99snIe+2TkPfbJyHvtk5D32ych77ZOQ99snIe+2TkPfbJyHvtk5D32ych77ZOQ99snIe+2TkPfbJyHvtk5D32ych77ZOQ99snIe+2TkPfbJyHvtk5D32ych77ZOQ99snIe+2TkPfbJyHvtk5D32ych77ZOQ99snIe+2TkPfbJyHvtk5D32ych77ZOQ99snIe+2TkPfbJyHvtk5D32ych77ZOQ99snIe+2TkPfbJiAAD+/+BZz//+tg/rYP62D/62D///SbPE2eJs+bwaMapgAAAAAAAAAAAAAAAAAAA='))
+$pictures = [ordered]@{ 'a wide & large one.png' = 0xff00ff; 'tall.jpg' = 0x00ffff; 'small.png' = 0xff8000; 'still.gif' = 0x80ff00; 'one.webp' = 0x8000ff }
+
+$daemon = Start-Process (Resolve-Path $Service) -PassThru -RedirectStandardError "$dir\errors.txt"
+try {
+    Start-Sleep 5
+    # Win+N opens the list of notifications, where the switch for "Do not disturb" has the focus.
+    $seen = $false
+    foreach ($try in 1..2) {
+        foreach ($name in $pictures.Keys) {
+            Invoke-RestMethod "$url/pictures?message=$([uri]::EscapeDataString("Here is $name"))" -Method Put -InFile "$dir\$name" -Headers @{ Filename = $name } | Out-Null
+            Start-Sleep 3
+            $width, $height, $count = Look $name $pictures[$name]
+            $seen = $seen -or $count -gt 0
+            '{0,-24} {1,5:N0} KB   shown {2} x {3}, {4} pixels' -f $name, ((Get-Item "$dir\$name").Length / 1KB), $width, $height, $count
+            Start-Sleep 6
+        }
+        if ($seen) { break }
+        'nothing was seen, now with "Do not disturb" the other way'
+        Press @(0x5B, 0x4E)
+        Press @(0x20)
+        Press @(0x1B)
+    }
+    Get-Content "$dir\errors.txt" | Select-Object -First 5
+    if (-not $seen) { throw 'no picture was seen in a popup' }
+}
+finally {
+    Stop-Process $daemon, $server -ErrorAction SilentlyContinue
+}

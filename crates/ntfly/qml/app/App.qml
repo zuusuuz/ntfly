@@ -29,8 +29,8 @@ QtObject {
 
     property var prefs: Object.assign({
         theme: "auto", mode: "system", own: {}, square: false, outlines: true, tray: true, last: null,
-        // Colours from KDE's settings, the looks of single topics, and pictures from other servers without a click.
-        kde: true, looks: {}, elsewhere: false,
+        // Colours from KDE's settings, and the looks of single topics.
+        kde: true, looks: {},
         date: "", time: "", enter: "send",
         // The newest message last or first ("up" or "down"), headings for days, and dates beside
         // times: of "older" messages, "always" or "never".
@@ -39,7 +39,7 @@ QtObject {
         saved: []
     }, stored())
     property var servers: []
-    property var popups: ({ markdown: "auto", sound: "none", sound_priority: 1, min_priority: 1, hide_text: false, snooze: true })
+    property var popups: ({ markdown: "auto", sound: "none", sound_priority: 1, min_priority: 1, hide_text: false, snooze: true, elsewhere: false })
     property var history: ({ days: 90, hours: 0, deleted_days: 30 })
     property var quiet: ({ on: false, from: "22:00", to: "07:00", priority: 5, silent: false })
     property var codes: ({ copy: true, delete_after: 0 })
@@ -218,6 +218,11 @@ QtObject {
             startsAtLogin = state.starts_at_login
             const first = !ready
             ready = true
+            // Older versions kept this in the window, but popups go by it as well.
+            if (prefs.elsewhere !== undefined) {
+                if (prefs.elsewhere) savePopups({ elsewhere: true })
+                setPref("elsewhere", undefined)
+            }
             if (!currentTopic && !all) openAny()
             loadMessages()
             if (view === "deleted") loadDeleted()

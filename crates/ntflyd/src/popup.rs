@@ -14,6 +14,8 @@ use ntfly_core::{
     render::{self, Target},
 };
 
+use tokio::task::AbortHandle;
+
 use crate::{notifier::Notifier, sounds};
 
 /// The keys of our own buttons. Those of a message have numbers.
@@ -76,7 +78,10 @@ pub struct Notice<'a> {
     pub title: &'a str,
     pub body: &'a str,
     pub sign: Sign,
+    /// A small one that stands for the topic.
     pub image: Option<&'a Path>,
+    /// The one that came with the message.
+    pub picture: Option<&'a Path>,
     /// Keys and texts. The key `default` stands for a click on the popup itself.
     pub buttons: &'a [(&'a str, &'a str)],
     /// From 0 to 2.
@@ -91,7 +96,18 @@ const OPEN: (&str, &str) = (OPEN_KEY, "Open");
 impl<'a> Notice<'a> {
     fn new(label: &'a str, title: &'a str, body: &'a str) -> Self {
         let (sign, sound) = (Sign::Message, Sound::Usual);
-        Self { label, title, body, sign, image: None, buttons: &[OPEN], urgency: 1, lasting: false, sound }
+        Self {
+            label,
+            title,
+            body,
+            sign,
+            image: None,
+            picture: None,
+            buttons: &[OPEN],
+            urgency: 1,
+            lasting: false,
+            sound,
+        }
     }
 }
 
@@ -100,11 +116,13 @@ pub struct Popups {
     pub options: RefCell<Options>,
     /// Where our own sounds are kept.
     sounds: PathBuf,
+    /// Popups that wait for their picture: server, topic and sequence.
+    waiting: RefCell<Vec<([String; 3], AbortHandle)>>,
 }
 
 impl Popups {
     pub fn new(notifier: Notifier, options: Options, sounds: PathBuf) -> Self {
-        Self { notifier, options: RefCell::new(options), sounds }
+        Self { notifier, options: RefCell::new(options), sounds, waiting: RefCell::default() }
     }
 
     /// Lets a sound be heard, as the settings name it.
@@ -112,13 +130,45 @@ impl Popups {
         sounds::play(sounds::file(sound, &self.sounds)?.as_deref()).await
     }
 
+    /// Remembers a popup that waits, so that it does not come once its message is read or gone.
+    pub fn wait(&self, server: &str, m: &Message, task: AbortHandle) {
+        let key = [server, &m.topic, m.sequence()].map(str::to_owned);
+        self.waiting.borrow_mut().push((key, task));
+    }
+
+    /// Ends the wait for a popup, whose task calls this itself right before it shows it.
+    pub fn arrived(&self, server: &str, m: &Message) {
+        self.waiting.borrow_mut().retain(|([s, t, q], _)| (&**s, &**t, &**q) != (server, &m.topic, m.sequence()));
+    }
+
+    /// Forgets popups that still wait.
+    pub fn stop(&self, server: &str, topic: &str, sequence: Option<&str>) {
+        self.waiting.borrow_mut().retain(|([s, t, q], task)| {
+            let is_it = s == server && t == topic && sequence.is_none_or(|sequence| q == sequence);
+            if is_it {
+                task.abort();
+            }
+            !is_it
+        });
+    }
+
     /// `silent` is for popups without a sound, whatever the settings say. `offer_code` adds a button for a login code.
-    pub async fn show(&self, server: &str, m: &Message, topic: &Topic, silent: bool, offer_code: bool) -> Result<()> {
+    pub async fn show(
+        &self,
+        server: &str,
+        m: &Message,
+        topic: &Topic,
+        picture: Option<&Path>,
+        silent: bool,
+        offer_code: bool,
+    ) -> Result<()> {
         let label = topic.label();
         let can = self.notifier.abilities().await?;
         let options = self.options.borrow().clone();
         let locked = topic.hides_text();
         let hide = options.hide_text || locked;
+        // The settings may have changed while it was on its way.
+        let picture = picture.filter(|_| options.shows_picture(topic));
         let target = if can.markup { Target::Markup } else { Target::Plain };
         let markdown = match options.markdown {
             Markdown::Auto => m.is_markdown(),
@@ -136,7 +186,7 @@ impl Popups {
 
         let mut body = render::body(&m.message, markdown, target);
         let plain = |text: String| if target == Target::Markup { render::escape(&text) } else { text };
-        if let Some(file) = &m.attachment {
+        if let Some(file) = m.attachment.as_ref().filter(|_| picture.is_none()) {
             body.push_str(&plain(format!("\nAttachment: {}", file.name)));
         }
         if !tags.is_empty() {
@@ -188,7 +238,8 @@ impl Popups {
             }
         };
         let image = topic.icon_image.as_deref().filter(|image| image.exists());
-        let notice = Notice { image, buttons: &buttons, urgency, sound, ..Notice::new(label, &summary, &body) };
+        let notice =
+            Notice { image, picture, buttons: &buttons, urgency, sound, ..Notice::new(label, &summary, &body) };
         self.notifier.show(Shown::new(server, &m.topic, Some(m.sequence())), &notice).await
     }
 
@@ -221,10 +272,12 @@ impl Popups {
     }
 
     pub async fn close(&self, server: &str, topic: &str, sequence: &str) {
+        self.stop(server, topic, Some(sequence));
         self.notifier.close(server, topic, Some(sequence)).await;
     }
 
     pub async fn close_topic(&self, server: &str, topic: &str) {
+        self.stop(server, topic, None);
         self.notifier.close_topic(server, topic).await;
     }
 }

@@ -23,7 +23,7 @@ Column {
     // Only pictures that the ntfy server keeps are shown at once. Others would tell a
     // stranger that the message was read, unless the user has said that this is fine.
     // A GIF that was sent from here has been seen already.
-    Component.onCompleted: if (isPicture && (file.on_server || App.prefs.elsewhere || isGiphy && message.sent)) load()
+    Component.onCompleted: if (isPicture && (file.on_server || App.popups.elsewhere || isGiphy && message.sent)) load()
 
     /// Giphy does not allow copies, so its GIFs always come from there.
     readonly property bool isGiphy: /^https:\/\/[a-z0-9-]+\.giphy\.com\//.test(file.url ?? "")

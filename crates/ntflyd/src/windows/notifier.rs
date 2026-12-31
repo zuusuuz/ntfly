@@ -190,9 +190,11 @@ fn content(shown: Option<&Shown>, notice: &Notice<'_>) -> String {
     if notice.label != notice.title && notice.sign == Sign::Message {
         xml.push_str(&format!("<text placement=\"attribution\">{}</text>", escape(notice.label)));
     }
-    if let Some(image) = notice.image.and_then(Path::to_str) {
-        let address = image.replace('\\', "/").replace('%', "%25").replace('#', "%23");
-        xml.push_str(&format!("<image placement=\"appLogoOverride\" src=\"file:///{}\"/>", escape(&address)));
+    for (image, place) in [(notice.image, " placement=\"appLogoOverride\""), (notice.picture, "")] {
+        if let Some(image) = image.and_then(Path::to_str) {
+            let address = image.replace('\\', "/").replace('%', "%25").replace('#', "%23");
+            xml.push_str(&format!("<image{place} src=\"file:///{}\"/>", escape(&address)));
+        }
     }
     xml.push_str("</binding></visual>");
     // A click on the popup itself needs no button, unless it would have none but has to.
@@ -315,6 +317,7 @@ mod tests {
             body: "full\n\"now\"",
             sign: Sign::Message,
             image: Some(Path::new(r"C:\my icons\50%.png")),
+            picture: Some(Path::new(r"C:\files\a & b.jpg")),
             buttons: &buttons,
             urgency: 2,
             lasting: false,
@@ -323,6 +326,7 @@ mod tests {
         let xml = content(Some(&shown), &notice);
         assert!(xml.contains("<text>&lt;Disk&gt;</text><text>full\n&quot;now&quot;</text>"), "{xml}");
         assert!(xml.contains("file:///C:/my icons/50%25.png") && xml.contains("scenario=\"urgent\""));
+        assert!(xml.contains("<image src=\"file:///C:/files/a &amp; b.jpg\"/>"), "{xml}");
         assert_eq!(xml.matches("<action ").count(), MOST_BUTTONS);
         assert!(xml.contains("Snooze") && xml.contains("A&amp;B") && !xml.contains("\"Open\""));
         let document = XmlDocument::new();
@@ -361,6 +365,7 @@ mod tests {
             body: "Text",
             sign: Sign::Message,
             image: None,
+            picture: None,
             buttons: &[("default", "Open"), ("snooze", "Snooze")],
             urgency: 1,
             lasting: false,

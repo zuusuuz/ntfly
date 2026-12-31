@@ -54,6 +54,15 @@ jobs:
       - name: Memory
         if: always()
         run: packaging/windows/memory.ps1 target/release/ntflyd.exe $env:NTFY_EXE
+      - name: Pictures in popups
+        timeout-minutes: 5
+        run: packaging/windows/pictures.ps1 target/release/ntflyd.exe $env:NTFY_EXE
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: popups
+          path: target/windows/shots
+          if-no-files-found: ignore
 
   installer:
     runs-on: windows-latest

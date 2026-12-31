@@ -116,6 +116,12 @@ impl Attachment {
         })
     }
 
+    /// Giphy does not allow copies, so its pictures always have to come from there.
+    pub fn is_from_giphy(&self) -> bool {
+        let host = self.url.strip_prefix("https://").and_then(|rest| rest.split('/').next());
+        host.is_some_and(|host| host.ends_with(".giphy.com"))
+    }
+
     /// A name that the file can have on this computer. The sender chose it, so it may hold anything.
     pub fn file_name(&self) -> String {
         const MOST: usize = 120;

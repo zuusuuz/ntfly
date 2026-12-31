@@ -15,12 +15,12 @@ use ntfly_core::{
     config::{Auth, Config, Effect, Server, Topic, minutes},
     keyring,
     lock::Lock,
-    message::{Action, Event, Message, is_safe_link},
+    message::{Action, Event, Media, Message, is_safe_link},
     store::{Change, Filter, Plan, Store},
 };
 use tokio::{
     sync::{Notify, mpsc},
-    task::{AbortHandle, LocalSet, spawn_local},
+    task::{AbortHandle, JoinHandle, LocalSet, spawn_local},
     time::Instant,
 };
 
@@ -43,6 +43,8 @@ const MORNING: u16 = 8 * 60;
 /// How long messages may take to arrive after the computer wakes up or the service starts. Before that,
 /// no topic counts as silent.
 const CATCH_UP: i64 = 2 * 60;
+/// How long a popup waits for the picture of its message.
+const PICTURE_WAIT: Duration = Duration::from_secs(4);
 /// More missed messages than this in one topic become a single popup.
 const MAX_MISSED_POPUPS: usize = 5;
 
@@ -432,9 +434,9 @@ impl App {
                 if topic.locked && !self.lock.has_pin() {
                     bail!("choose a PIN first");
                 }
-                let hides = topic.hides_text();
+                let hides = (topic.hides_text(), topic.locked);
                 let (name, old_name) = (topic.name.clone(), renamed.as_ref().unwrap_or(&topic.name).clone());
-                let hid = self.topic(&server, &old_name).is_some_and(|old| old.hides_text());
+                let hid = self.topic(&server, &old_name).map_or((false, false), |old| (old.hides_text(), old.locked));
                 let was_expected = self.topic(&server, &old_name).map(|old| (old.silence_after, old.silence_by));
                 let expected_anew = was_expected != Some((topic.silence_after, topic.silence_by.clone()));
                 let old_icon = self.topic(&server, &old_name).and_then(|old| old.icon_image);
@@ -447,8 +449,8 @@ impl App {
                     }
                 })?;
                 self.forget_icon(old_icon);
-                if hides && !hid {
-                    // Those that are on screen may still tell what a message says.
+                if hides.0 && !hid.0 || hides.1 && !hid.1 {
+                    // Those that are on screen may still tell what a message says, or show its picture.
                     self.popups.close_topic(&server, &old_name).await;
                 }
                 if renamed.is_some() {
@@ -786,12 +788,52 @@ impl App {
         Ok(())
     }
 
-    async fn show(&self, server: &str, m: &Message) -> Result<()> {
+    async fn show(self: &Rc<Self>, server: &str, m: &Message) -> Result<()> {
+        let silent = self.is_quiet_time(m) && self.ruling(server, m) != Some(Effect::Always);
+        self.show_with_picture(server, m, silent).await
+    }
+
+    /// Shows a popup, which waits a moment for the picture if the message has one. The connection
+    /// does not wait with it.
+    async fn show_with_picture(self: &Rc<Self>, server: &str, m: &Message, silent: bool) -> Result<()> {
+        // One that waits is out of date now.
+        self.popups.stop(server, &m.topic, Some(m.sequence()));
+        let Some(picture) = self.picture(server, m) else { return self.popup(server, m, None, silent).await };
+        let (app, server_, m_) = (self.clone(), server.to_owned(), m.clone());
+        let task = spawn_local(async move {
+            // After that, the picture still arrives for the window.
+            let picture = tokio::time::timeout(PICTURE_WAIT, picture).await.ok().and_then(Result::ok).flatten();
+            app.popups.arrived(&server_, &m_);
+            app.log(app.popup(&server_, &m_, picture.as_deref(), silent).await);
+            app.busy.notify_one();
+        });
+        self.popups.wait(server, m, task.abort_handle());
+        Ok(())
+    }
+
+    /// Fetches the picture that came with a message, if its popup may show it.
+    fn picture(self: &Rc<Self>, server: &str, m: &Message) -> Option<JoinHandle<Option<PathBuf>>> {
+        let file = m.attachment.clone().filter(|file| file.media() == Some(Media::Image) && !file.is_from_giphy())?;
+        let (server, topic) = (self.server(server).ok()?, self.topic(server, &m.topic)?);
+        let anywhere = {
+            let options = &self.config.borrow().popups;
+            if !options.shows_picture(&topic) || !options.elsewhere && file.on_server(&server.url).is_none() {
+                return None;
+            }
+            options.elsewhere
+        };
+        let app = self.clone();
+        // Without the picture, the popup names the file.
+        let fetch =
+            async move { app.files.get(&server, &file, anywhere, MAX_UNASKED).await.ok().map(|copy| copy.path) };
+        Some(spawn_local(fetch))
+    }
+
+    async fn popup(&self, server: &str, m: &Message, picture: Option<&Path>, silent: bool) -> Result<()> {
         let topic = self.topic(server, &m.topic).unwrap_or_else(|| Topic::new(&m.topic));
         let topic = self.marked(topic, server, m);
-        let silent = self.is_quiet_time(m) && self.ruling(server, m) != Some(Effect::Always);
         let offer_code = self.config.borrow().codes.copy;
-        self.popups.show(server, m, &topic, silent, offer_code).await.context("cannot show a popup")
+        self.popups.show(server, m, &topic, picture, silent, offer_code).await.context("cannot show a popup")
     }
 
     /// The topic with another picture for the popup, if a rule highlights the message.
@@ -889,7 +931,7 @@ impl App {
         }
     }
 
-    async fn follow_plans(&self) -> Result<()> {
+    async fn follow_plans(self: &Rc<Self>) -> Result<()> {
         let due = self.store.borrow_mut().take_plans(now())?;
         let any = !due.is_empty();
         for ((server, topic, sequence), plan) in due {
@@ -907,11 +949,8 @@ impl App {
                 }
                 Plan::Remind => {
                     let message = self.store.borrow().find(&server, &topic, &sequence)?;
-                    let known = self.topic(&server, &topic);
-                    if let (Some(message), Some(topic)) = (message, known) {
-                        let topic = self.marked(topic, &server, &message);
-                        let offer_code = self.config.borrow().codes.copy;
-                        self.log(self.popups.show(&server, &message, &topic, false, offer_code).await);
+                    if let Some(message) = message.filter(|_| self.topic(&server, &topic).is_some()) {
+                        self.log(self.show_with_picture(&server, &message, false).await);
                     }
                 }
             }
