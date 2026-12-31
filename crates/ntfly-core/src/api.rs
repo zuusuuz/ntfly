@@ -229,6 +229,22 @@ pub enum Request {
     StartAtLogin {
         on: bool,
     },
+    /// Writes all settings and topics to a file, with those of the window, which only the window understands.
+    /// Logins and the PIN are not in it. Answers with the names of sound files that had to be left out.
+    Export {
+        to: PathBuf,
+        window: serde_json::Value,
+    },
+    /// Answers with what an import would do, as [`Preview`](crate::transfer::Preview).
+    PreviewImport {
+        from: PathBuf,
+    },
+    /// Adds what is in the file: `topics` with their servers, or `settings`, or both.
+    Import {
+        from: PathBuf,
+        topics: bool,
+        settings: bool,
+    },
     Quit,
 }
 

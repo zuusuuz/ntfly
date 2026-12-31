@@ -519,6 +519,47 @@ async fn shows_updates_and_survives_a_restart() {
     assert_eq!((&state["lock"]["pin"], &state["servers"][0]["topics"][0]["closed"]), (&json!(false), &json!(false)));
     assert_eq!((list("home", "").await, all().await.len()), (json!([]), others));
     ask(json!({"do": "mark_read"})).await.unwrap();
+
+    // Settings and topics go to a file and come back, but nothing changes before the user says so.
+    let file = setup.dir.join("export.json");
+    let state = async || ask(json!({"do": "state"})).await.unwrap();
+    let before = state().await;
+    let left_out = ask(json!({"do": "export", "to": file, "window": {"theme": "darkly"}})).await.unwrap();
+    assert_eq!(left_out, json!([]));
+    let messages = all().await.len();
+    ask(json!({"do": "remove_topic", "server": setup.url, "topic": "picky"})).await.unwrap();
+    ask(json!({"do": "save_rules", "rules": []})).await.unwrap();
+    let changed = state().await;
+    let plan = ask(json!({"do": "preview_import", "from": file})).await.unwrap();
+    let new: Vec<_> = plan["topics"].as_array().unwrap().iter().filter(|t| t["change"] == "new").collect();
+    assert_eq!((new.len(), &new[0]["name"]), (1, &json!("picky")), "{plan}");
+    assert_eq!((&plan["rules"], &plan["window"]["theme"]), (&json!(3), &json!("darkly")));
+    assert_eq!(state().await["rules"], changed["rules"]);
+    ask(json!({"do": "import", "from": file, "topics": true, "settings": true})).await.unwrap();
+    let after = state().await;
+    let names = |state: &serde_json::Value| {
+        let topics = state["servers"][0]["topics"].as_array().unwrap().iter();
+        let mut names: Vec<_> = topics.map(|t| (t["name"].to_string(), t["min_priority"].to_string())).collect();
+        names.sort();
+        names
+    };
+    assert_eq!((names(&after), &after["rules"]), (names(&before), &before["rules"]));
+    // The messages of the new topic come from the server again.
+    wait_for("the topic's messages", async || (all().await.len() == messages).then_some(())).await;
+    assert!(
+        ask(json!({"do": "import", "from": setup.dir.join("ntfly/config.toml"), "topics": true, "settings": true}))
+            .await
+            .is_err()
+    );
+    // An import can change locked topics, so it needs the PIN.
+    ask(json!({"do": "set_pin", "salt": salt, "proof": pin})).await.unwrap();
+    ask(json!({"do": "lock"})).await.unwrap();
+    let import = json!({"do": "import", "from": file, "topics": true, "settings": true});
+    assert!(ask(import).await.unwrap_err().to_string().contains("PIN"));
+    ask(json!({"do": "remove_pin", "proof": pin})).await.unwrap();
+    ask(json!({"do": "save_rules", "rules": []})).await.unwrap();
+    wait_for("the reconnection", async || state().await["servers"][0]["problem"].is_null().then_some(())).await;
+    ask(json!({"do": "mark_read"})).await.unwrap();
     let base = setup.popup_count();
 
     // The server restarts. A message sent meanwhile is shown once, and nothing is shown twice.

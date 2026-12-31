@@ -60,6 +60,7 @@ fn main() {
         "LockPane",
         "SavedMessages",
         "TokenLink",
+        "Transfer",
         "Sidebar",
         "TagPicker",
         "Flyout",

@@ -17,6 +17,8 @@ Column {
             /// What the server says about the user, once it has answered.
             property var account: null
             property string problem
+            /// Such as after an import, which brings no logins.
+            readonly property bool unsaved: problem.startsWith("no login saved")
             readonly property var missing: (account?.topics ?? []).filter((t) => !App.findTopic(entry.modelData, t.name))
             width: accounts.width
             spacing: 10
@@ -37,13 +39,14 @@ Column {
                     spacing: 2
                     Words {
                         width: parent.width
-                        text: `Signed in to ${entry.modelData.replace(/^https?:\/\//, "")}`
-                            + (entry.account || entry.server.username ? ` as ${entry.account?.username ?? entry.server.username}` : "")
+                        text: `${entry.unsaved ? "Not signed in" : "Signed in"} to ${entry.modelData.replace(/^https?:\/\//, "")}`
+                            + (!entry.unsaved && (entry.account || entry.server.username) ? ` as ${entry.account?.username ?? entry.server.username}` : "")
                         font.weight: Font.DemiBold
                     }
                     Words {
                         width: parent.width
-                        text: entry.problem !== "" ? `The account cannot be shown: ${entry.problem}` : !entry.account ? "Asking the server…"
+                        text: entry.unsaved ? "No login is saved for this server. Click “Edit login” above to sign in."
+                            : entry.problem !== "" ? `The account cannot be shown: ${entry.problem}` : !entry.account ? "Asking the server…"
                             : [entry.account.tier, entry.account.messages_limit > 0 ? `${App.countText(entry.account.messages)} of ${App.countText(entry.account.messages_limit)} messages sent today` : "",
                                 entry.account.files_limit > 0 ? `${App.sizeText(entry.account.files)} of ${App.sizeText(entry.account.files_limit)} for files used` : ""]
                                 .filter((t) => t).join("  ·  ")

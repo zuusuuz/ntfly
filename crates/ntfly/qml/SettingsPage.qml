@@ -29,11 +29,12 @@ Item {
         id: page
         anchors { fill: parent; topMargin: strip.y + strip.height }
         Loader {
+            id: tab
             width: parent.width
             source: `Settings${App.settingsTab}.qml`
             onLoaded: page.contentY = 0
             Connections {
-                target: item
+                target: tab.item
                 ignoreUnknownSignals: true
                 function onShowAt(y) { page.contentY = Math.max(0, Math.min(y, page.contentHeight - page.height)) }
             }
