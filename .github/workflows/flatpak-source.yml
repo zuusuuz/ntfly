@@ -1,0 +1,54 @@
+# Puts the Flatpak of a published release into Ntfly's own Flatpak source on GitHub Pages, from where people
+# get updates. It needs the secret FLATPAK_KEY, and Pages with "GitHub Actions" as its source. See RELEASING.md.
+name: Flatpak source
+
+on:
+  release:
+    types: [released]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    container:
+      image: ubuntu:26.04
+      options: --privileged
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Get the tools
+        run: |
+          apt-get update -qq
+          DEBIAN_FRONTEND=noninteractive apt-get install -y -qq flatpak ostree gpg gpg-agent gh > /dev/null
+      - uses: actions/checkout@v7
+      - name: Make the source
+        env:
+          FLATPAK_KEY: ${{ secrets.FLATPAK_KEY }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          [ -n "$FLATPAK_KEY" ] || { echo '::error::The secret FLATPAK_KEY is missing. RELEASING.md says how to make it.'; exit 1; }
+          export GNUPGHOME=$(mktemp -d)
+          gpg --batch --quiet --import <<< "$FLATPAK_KEY"
+          key=$(gpg --list-secret-keys --with-colons | awk -F: '$1 == "fpr" { print $10; exit }')
+          gh release download --pattern '*.flatpak' --dir bundle
+          packaging/flatpak/source.sh bundle/*.flatpak site "https://${GITHUB_REPOSITORY_OWNER}.github.io/${GITHUB_REPOSITORY#*/}" "$key"
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: site
+      - uses: actions/deploy-pages@v5
+        id: pages

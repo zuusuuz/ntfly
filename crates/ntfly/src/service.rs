@@ -3,7 +3,7 @@
 use std::{
     collections::HashMap,
     env,
-    path::PathBuf,
+    path::Path,
     process::Stdio,
     sync::{Arc, Mutex, OnceLock},
     time::Duration,
@@ -13,7 +13,7 @@ use anyhow::{Context, Result};
 use futures_util::StreamExt;
 use ntfly_core::{
     api::{APP_ID, WINDOW_NAME, WINDOW_PATH},
-    keyring, portal,
+    keyring, portal, programs,
 };
 use serde_json::Value;
 use tokio::{
@@ -23,6 +23,7 @@ use tokio::{
 };
 use zbus::{Connection, OwnedVariant, Variant, fdo, interface, proxy};
 
+use crate::prefs;
 pub use crate::talk::{Answer, Ask, News};
 
 type Tell = Arc<dyn Fn(News) + Send + Sync>;
@@ -79,13 +80,14 @@ pub fn first_window(server: &str, topic: &str, file: &str, search: &str) -> Resu
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
     let (called, calls) = unbounded_channel();
     let bus = runtime.block_on(async {
-        let bus = Connection::session().await.context("no desktop session was found")?;
         if !topic.is_empty() || !file.is_empty() {
             let token = String::new();
             let (server, topic, file, search) = (server.into(), topic.into(), file.into(), search.into());
             let _ = called.send(News::Called { server, topic, file, search, token });
         }
-        bus.object_server().at(WINDOW_PATH, Window(called)).await?;
+        // Calls that come right after the name is there get lost if the object is only added afterwards.
+        let bus = zbus::connection::Builder::session().serve_at(WINDOW_PATH, Window(called));
+        let bus = bus.build().await.context("no desktop session was found")?;
         match bus.request_name_with_flags(WINDOW_NAME, fdo::RequestNameFlags::DO_NOT_QUEUE).await {
             Ok(fdo::RequestNameReply::PrimaryOwner) => Ok(Some(bus)),
             Ok(_) | Err(zbus::Error::NameTaken) => {
@@ -152,7 +154,7 @@ async fn run(
     let names = fdo::DBusProxy::new(bus).await?;
     let mut owners = names.receive_name_owner_changed_with_args(&[(0, APP_ID)]).await?;
     if names.name_has_owner(APP_ID.try_into()?).await? {
-        tell(News::Connected(true, String::new()));
+        tell(greet(&service).await);
     } else {
         start_service(tell.clone());
     }
@@ -162,7 +164,11 @@ async fn run(
             Some(_) = pending.join_next() => {}
             Some(change) = owners.next() => {
                 let is_there = change.args()?.new_owner.is_some();
-                tell(News::Connected(is_there, if is_there { "" } else { "It stopped, and is starting again." }.into()));
+                tell(if is_there {
+                    greet(&service).await
+                } else {
+                    News::Connected(false, "It stopped, and is starting again.".into())
+                });
                 if !is_there {
                     // Not at once, so that a service that keeps failing does not keep us busy.
                     let (names, tell) = (names.clone(), tell.clone());
@@ -227,6 +233,31 @@ async fn run(
             else => return Ok(()),
         }
     }
+}
+
+/// Whether the service that runs is ours. A Flatpak and an installed Ntfly reach each other, but neither can
+/// see the pictures and settings of the other.
+async fn greet(service: &ServiceProxy<'_>) -> News {
+    let state = service.call(r#"{"do":"state"}"#);
+    let other = match tokio::time::timeout(Duration::from_secs(5), state).await {
+        Ok(Ok(state)) => {
+            let state: Value = serde_json::from_str(&state).unwrap_or_default();
+            let ours = prefs::data_dir().map(|dir| dir.to_string_lossy().into_owned());
+            // Older versions do not say where they keep things.
+            let theirs = state["data"].as_str().map(str::to_owned);
+            theirs.map_or(Path::new("/.flatpak-info").exists(), |theirs| Some(theirs) != ours)
+        }
+        // The next request will tell what is wrong.
+        _ => false,
+    };
+    let why = if other {
+        "Another copy of Ntfly runs instead, such as a Flatpak beside an installed one, and has settings and \
+         messages of its own. To use this one, choose \u{201c}Quit\u{201d} in the menu of the tray icon, then open Ntfly \
+         again."
+    } else {
+        ""
+    };
+    News::Connected(!other, why.into())
 }
 
 /// Only the explanation, without the bus's name for the error.
@@ -307,18 +338,20 @@ async fn ask_portal(
 
 /// Starts the background service, which stays when the window closes.
 fn start_service(tell: Tell) {
-    let beside = env::current_exe().ok().map(|exe| exe.with_file_name("ntflyd")).filter(|p| p.exists());
-    let program = beside.unwrap_or_else(|| PathBuf::from("ntflyd"));
+    let program = programs::command("ntflyd");
     tokio::spawn(async move {
-        let mut command = Command::new(&program);
+        let mut command = Command::new(&program[0]);
+        command.args(&program[1..]);
         command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).process_group(0);
         let ended = match command.spawn() {
             Ok(mut service) => service.wait().await.is_ok_and(|status| !status.success()),
-            Err(e) => return tell(News::Connected(false, format!("{} could not start: {e}", program.display()))),
+            Err(e) => {
+                return tell(News::Connected(false, format!("{} could not start: {e}", program[0].to_string_lossy())));
+            }
         };
         if ended {
             // Most likely a mistake in the configuration file, which this explains.
-            let check = Command::new(&program).arg("check").output().await;
+            let check = Command::new(&program[0]).args(&program[1..]).arg("check").output().await;
             let why = check.map(|o| String::from_utf8_lossy(&o.stderr).trim().to_owned()).unwrap_or_default();
             tell(News::Connected(false, why));
         }

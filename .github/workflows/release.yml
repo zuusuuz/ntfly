@@ -1,0 +1,58 @@
+# Builds every package and puts them into a draft of a release. Nobody but the owner sees the draft until they
+# publish it. To start it: Actions, "Release", "Run workflow". The version is the one in Cargo.toml.
+name: Release
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    uses: ./.github/workflows/linux.yml
+  windows:
+    uses: ./.github/workflows/windows.yml
+
+  draft:
+    needs: [linux, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          path: files
+          pattern: "Ntfly *"
+          merge-multiple: true
+      - name: Make the draft
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          tag=v$version
+          if [ "$(gh release view "$tag" --json isDraft --jq .isDraft 2>/dev/null || true)" = false ]; then
+            echo "::error::$tag is published already. Raise the version in Cargo.toml first."
+            exit 1
+          fi
+          cd files
+          sha256sum -- * > SHA256SUMS
+          cat SHA256SUMS
+          file() { ls $1; }
+          cat > ../notes.md <<END
+          | System | Download |
+          | --- | --- |
+          | Windows 10 and 11 | \`$(file '*-setup.exe')\`, or \`$(file '*-portable.zip')\` to run without installing |
+          | Any Linux | \`$(file '*.flatpak')\` or \`$(file '*.AppImage')\` |
+          | Debian, Ubuntu | \`$(file '*.deb')\` |
+          | Fedora, openSUSE Tumbleweed | \`$(file '*.rpm')\` |
+          | Any Linux, by hand | \`$(file '*-linux-x86_64.tar.gz')\` |
+
+          How to install each of them: [INSTALL.md](https://github.com/$GH_REPO/blob/$tag/INSTALL.md)
+          END
+          # A draft of an earlier try gives way to this one.
+          gh release list --json tagName,isDraft --jq '.[] | select(.isDraft) | .tagName' | grep -qxF "$tag" &&
+            gh release delete "$tag" --yes
+          gh release create "$tag" --draft --title "Ntfly $version" --notes-file ../notes.md --target "$GITHUB_SHA" ./*

@@ -5,6 +5,7 @@ description = "Read and send ntfy notifications"
 edition.workspace = true
 rust-version.workspace = true
 repository.workspace = true
+license.workspace = true
 publish.workspace = true
 
 [dependencies]
@@ -51,11 +52,12 @@ assets = [
     ["../../data/io.github.zuusuuz.Ntfly-symbolic.svg", "usr/share/icons/hicolor/symbolic/apps/", "644"],
     ["../../data/ntfly-krunner.desktop", "usr/share/krunner/dbusplugins/ntfly.desktop", "644"],
     ["../../data/icons-licence.txt", "usr/share/doc/ntfly/", "644"],
+    ["../../data/third-party-licences.txt", "usr/share/doc/ntfly/", "644"],
 ]
 
 [package.metadata.generate-rpm]
 summary = "Read and send ntfy notifications"
-license = "LicenseRef-Undecided"
+license = "GPL-3.0-only"
 assets = [
     { source = "target/release/ntfly", dest = "/usr/bin/ntfly", mode = "755" },
     { source = "target/release/ntflyd", dest = "/usr/bin/ntflyd", mode = "755" },
@@ -64,13 +66,18 @@ assets = [
     { source = "../../data/io.github.zuusuuz.Ntfly.svg", dest = "/usr/share/icons/hicolor/scalable/apps/", mode = "644" },
     { source = "../../data/io.github.zuusuuz.Ntfly-symbolic.svg", dest = "/usr/share/icons/hicolor/symbolic/apps/", mode = "644" },
     { source = "../../data/ntfly-krunner.desktop", dest = "/usr/share/krunner/dbusplugins/ntfly.desktop", mode = "644" },
+    { source = "../../LICENSE", dest = "/usr/share/licenses/ntfly/", mode = "644" },
     { source = "../../data/icons-licence.txt", dest = "/usr/share/licenses/ntfly/", mode = "644" },
+    { source = "../../data/third-party-licences.txt", dest = "/usr/share/licenses/ntfly/", mode = "644" },
 ]
 
+# By their names in Fedora or in openSUSE. The libraries are found by themselves.
 [package.metadata.generate-rpm.requires]
-qt6-qtdeclarative = "*"
-qt6-qtsvg = "*"
-qt6-qtimageformats = "*"
-qt6-qtmultimedia = "*"
-google-noto-color-emoji-fonts = "*"
+"(qt6-qtdeclarative or qt6-declarative-imports)" = "*"
+"(qt6-qtsvg or libQt6Svg6)" = "*"
+"(google-noto-color-emoji-fonts or google-noto-coloremoji-fonts)" = "*"
 xdg-utils = "*"
+
+[package.metadata.generate-rpm.recommends]
+"(qt6-qtimageformats or qt6-imageformats)" = "*"
+"(qt6-qtmultimedia or qt6-multimedia-imports)" = "*"

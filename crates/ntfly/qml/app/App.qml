@@ -215,6 +215,8 @@ QtObject {
     }
 
     function refresh() {
+        // Another copy of Ntfly may be there, whose topics and pictures are not ours.
+        if (!backend.connected) return
         ask({ do: "state" }, (ok, state) => {
             if (!ok) return
             // Only what is different, so that nothing on screen is made anew without a reason.
@@ -299,6 +301,7 @@ QtObject {
     }
     /// The service shows no popups for the topic on screen, and marks it as read.
     function tellViewing() {
+        if (!backend.connected) return
         const visible = windowActive && view === "topic" && current && !all && !closed
         ask({ do: "viewing", at: visible ? [current.server, current.topic] : null })
     }

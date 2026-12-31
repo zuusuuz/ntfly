@@ -7,6 +7,7 @@ runtime-version: '6.11'
 sdk: org.kde.Sdk
 sdk-extensions:
   - org.freedesktop.Sdk.Extension.rust-stable
+branch: stable
 command: ntfly
 finish-args:
   - --share=network
@@ -14,9 +15,13 @@ finish-args:
   - --socket=wayland
   - --socket=fallback-x11
   - --device=dri
+  # The sounds of messages and videos.
+  - --socket=pulseaudio
   # Popups with buttons, and the tray icon.
   - --talk-name=org.freedesktop.Notifications
   - --talk-name=org.kde.StatusNotifierWatcher
+  # Copies login codes from popups. Plasma's clipboard is the only one that takes text without a window.
+  - --talk-name=org.kde.klipper
   # Reconnects after sleep.
   - --system-talk-name=org.freedesktop.login1
 build-options:
@@ -33,6 +38,8 @@ modules:
     build-commands:
       - cargo build --release --locked
       - packaging/install.sh / /app
+      # Only files with the name of the app can be seen from outside.
+      - mv /app/share/krunner/dbusplugins/ntfly.desktop /app/share/krunner/dbusplugins/io.github.zuusuuz.Ntfly.desktop
     sources:
       - type: dir
         path: ../..

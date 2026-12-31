@@ -16,6 +16,8 @@ pub mod message;
 pub mod pipe;
 #[cfg(all(unix, feature = "desktop"))]
 pub mod portal;
+#[cfg(unix)]
+pub mod programs;
 pub mod render;
 pub mod store;
 pub mod transfer;

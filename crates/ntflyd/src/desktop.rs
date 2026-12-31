@@ -10,7 +10,7 @@ use std::{
 
 use anyhow::{Context, Result, bail};
 use futures_util::StreamExt;
-use ntfly_core::{api::APP_ID, portal};
+use ntfly_core::{api::APP_ID, portal, programs};
 use tokio::{
     process::Command,
     signal::unix::{SignalKind, signal},
@@ -57,6 +57,11 @@ fn base_dir(variable: &str, fallback: &str) -> Result<PathBuf> {
         return Ok(dir);
     }
     Ok(PathBuf::from(env::var_os("HOME").context("HOME is not set")?).join(fallback))
+}
+
+/// The icons that come inside our AppImage.
+pub fn own_icons() -> Option<PathBuf> {
+    programs::image().map(|image| image.join("usr/share/icons"))
 }
 
 /// The name of an icon of ours if it is installed, or one that every desktop has.
@@ -141,12 +146,13 @@ pub async fn set_start_at_login(bus: &Connection, on: bool) -> Result<()> {
         ask_portal(bus, on).await?;
         String::new()
     } else {
-        let program = env::current_exe()?;
-        let program = program.to_str().context("the program is in a folder with an unusual name")?;
+        let program = programs::command("ntflyd");
+        let program: Option<Vec<_>> = program.iter().map(|part| part.to_str().map(quote)).collect();
+        let program = program.context("the program is in a folder with an unusual name")?.join(" ");
         format!(
             "[Desktop Entry]\nType=Application\nName=Ntfly\nComment=Shows notifications from ntfy\n\
              Exec={}\nIcon={APP_ID}\nTerminal=false\nNoDisplay=true\nX-GNOME-Autostart-enabled=true\n",
-            quote(program)
+            program
         )
     };
     if on {
@@ -208,7 +214,7 @@ pub fn set_send_from_files(on: bool) -> Result<()> {
         }
         return Ok(());
     }
-    let window = env::current_exe()?.with_file_name("ntfly");
+    let window = PathBuf::from(programs::command("ntfly").remove(0));
     let window = window.to_str().context("the program is in a folder with an unusual name")?;
     let (entry, shell) = (quote(window), format!("'{}'", window.replace('\'', r"'\''")));
     let paths = env::var_os("PATH").unwrap_or_default();

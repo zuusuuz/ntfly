@@ -83,11 +83,19 @@ If you want the window smaller still, set "Scrolling" to "Low memory" under Sett
 
 ## Install
 
-There is no release yet, so for now you take the latest build, or build Ntfly yourself.
+Download the file for your system from the [releases page](https://github.com/zuusuuz/ntfly/releases):
 
-**Windows.** Sign in to GitHub, open the newest run of the [Windows workflow](https://github.com/zuusuuz/ntfly/actions/workflows/windows.yml?query=branch%3Amain+is%3Asuccess), download "Ntfly for Windows", unpack it and run `Ntfly-0.1.0-setup.exe`. No administrator is needed. The installer is not signed, so Windows may warn you: "More info", then "Run anyway".
+| System | File |
+| --- | --- |
+| Windows 10 and 11 | `-setup.exe` |
+| Any Linux | `.flatpak` or `.AppImage` |
+| Debian 12 and 13, Ubuntu 24.04 and 26.04 | `.deb` |
+| Fedora, openSUSE Tumbleweed | `.rpm` |
+| Any Linux, by hand | `.tar.gz` |
 
-**Arch Linux and relatives**
+The Windows installer needs no administrator. It is not signed, so Windows may warn you: "More info", then "Run anyway".
+
+**Arch Linux and relatives** build a package:
 
 ```sh
 git clone https://github.com/zuusuuz/ntfly.git
@@ -95,7 +103,7 @@ cd ntfly/packaging/arch
 makepkg -si
 ```
 
-**Other systems.** [INSTALL.md](INSTALL.md) has Debian and Ubuntu, Fedora, Flatpak, building from source, updating, removing and troubleshooting. It also says which of these have been tried.
+[INSTALL.md](INSTALL.md) has the commands for each of them, updating, removing, building from source and troubleshooting. It also says on which systems they were tried.
 
 ## Usage
 
@@ -171,6 +179,6 @@ NTFY_BIN=/path/to/ntfy dbus-run-session -- cargo test -- --include-ignored
 
 ## Licence and credits
 
-Ntfly is free software under the [GNU General Public License, version 3](https://www.gnu.org/licenses/gpl-3.0.html) (GPL-3.0-only).
+Ntfly is free software under the [GNU General Public License, version 3](LICENSE) (GPL-3.0-only).
 
 Ntfly is a client for [ntfy](https://github.com/binwiederhier/ntfy) by Philipp C. Heckel. Most topic icons are from [Lucide](https://lucide.dev) (ISC, see `data/icons-licence.txt`), and those of apps from [Simple Icons](https://simpleicons.org) (CC0). The logos are trademarks of their owners.

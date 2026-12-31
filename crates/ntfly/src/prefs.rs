@@ -19,12 +19,12 @@ pub fn config_dir() -> Option<PathBuf> {
 }
 
 #[cfg(windows)]
-fn data_dir() -> Option<PathBuf> {
+pub fn data_dir() -> Option<PathBuf> {
     ntfly_core::folders::data().ok()
 }
 
 #[cfg(unix)]
-fn data_dir() -> Option<PathBuf> {
+pub fn data_dir() -> Option<PathBuf> {
     let set = env::var_os("XDG_DATA_HOME").map(PathBuf::from).filter(|dir| dir.is_absolute());
     let data = set.or_else(|| Some(PathBuf::from(env::var_os("HOME")?).join(".local/share")))?;
     Some(data.join("ntfly"))

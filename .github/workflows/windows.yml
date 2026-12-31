@@ -5,12 +5,13 @@ on:
   pull_request:
     paths: [".cargo/**", ".github/workflows/windows.yml", "crates/**", "data/windows/**", "Cargo.lock", "packaging/windows/**"]
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
 
 concurrency:
-  group: windows-${{ github.ref }}
+  group: windows-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -24,8 +25,8 @@ jobs:
       NTFY: v2.41.0
       NTFY_URL: http://127.0.0.1:2586
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/cache/restore@v4
+      - uses: actions/checkout@v7
+      - uses: actions/cache/restore@v6
         id: built
         with:
           path: |
@@ -35,7 +36,7 @@ jobs:
           restore-keys: windows-
       - name: Build
         run: cargo test --locked --no-run -p ntflyd -p ntfly-core; if ($?) { cargo build --locked --release -p ntflyd }
-      - uses: actions/cache/save@v4
+      - uses: actions/cache/save@v6
         if: steps.built.outputs.cache-hit != 'true'
         with:
           path: |
@@ -66,7 +67,7 @@ jobs:
       - name: Pictures in popups
         timeout-minutes: 5
         run: packaging/windows/pictures.ps1 target/release/ntflyd.exe $env:NTFY_EXE
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: popups
@@ -82,8 +83,8 @@ jobs:
       NTFY: v2.41.0
       QT: 6.10.1
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/cache/restore@v4
+      - uses: actions/checkout@v7
+      - uses: actions/cache/restore@v6
         id: built
         with:
           path: |
@@ -91,7 +92,7 @@ jobs:
             target/release
           key: installer-${{ hashFiles('Cargo.lock', '.cargo/config.toml') }}
           restore-keys: installer-
-      - uses: actions/cache/restore@v4
+      - uses: actions/cache/restore@v6
         id: qt
         with:
           path: C:/Qt
@@ -101,7 +102,7 @@ jobs:
         run: |
           pip install aqtinstall
           aqt install-qt windows desktop $env:QT win64_msvc2022_64 -O C:/Qt -m qtmultimedia qtimageformats qtshadertools
-      - uses: actions/cache/save@v4
+      - uses: actions/cache/save@v6
         if: steps.qt.outputs.cache-hit != 'true'
         with:
           path: C:/Qt
@@ -110,14 +111,14 @@ jobs:
         run: |
           $env:PATH = "C:\Qt\$env:QT\msvc2022_64\bin;$env:PATH"
           packaging/windows/build.ps1
-      - uses: actions/cache/save@v4
+      - uses: actions/cache/save@v6
         if: steps.built.outputs.cache-hit != 'true'
         with:
           path: |
             ~/.cargo/registry
             target/release
           key: installer-${{ hashFiles('Cargo.lock', '.cargo/config.toml') }}
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: Ntfly for Windows
           path: |
@@ -130,7 +131,7 @@ jobs:
           Invoke-WebRequest "https://github.com/binwiederhier/ntfy/releases/download/$env:NTFY/$zip" -OutFile $zip
           Expand-Archive $zip ntfy
           packaging/windows/try.ps1 (Get-ChildItem ntfy -Recurse -Filter ntfy.exe).FullName
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: screenshots

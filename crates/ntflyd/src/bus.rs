@@ -1,9 +1,12 @@
 //! How the window reaches the service, and the service the window.
 
-use std::{env, path::PathBuf, process::Stdio};
+use std::process::Stdio;
 
 use anyhow::{Context, Result, bail};
-use ntfly_core::api::{APP_ID, Request, SERVICE_PATH, WINDOW_NAME, WINDOW_PATH};
+use ntfly_core::{
+    api::{APP_ID, Request, SERVICE_PATH, WINDOW_NAME, WINDOW_PATH},
+    programs,
+};
 use tokio::sync::{mpsc::UnboundedSender, oneshot};
 use zbus::{fdo, interface};
 
@@ -32,9 +35,12 @@ impl Api {
 
 /// Makes this the one service that programs reach, and passes on what they ask.
 pub async fn start(requests: UnboundedSender<(Request, Answer)>) -> Result<Bus> {
-    let bus = Bus::session().await.context("no desktop session was found")?;
-    bus.object_server().at(runner::PATH, Runner::new(requests.clone())).await?;
-    bus.object_server().at(SERVICE_PATH, Api(requests)).await?;
+    // Both are there before the name is. The window calls as soon as it sees the name, and a call that came
+    // before the objects were ready would never be answered.
+    let bus = zbus::connection::Builder::session()
+        .serve_at(runner::PATH, Runner::new(requests.clone()))
+        .serve_at(SERVICE_PATH, Api(requests));
+    let bus = bus.build().await.context("no desktop session was found")?;
     // Owning the name also makes sure that only one copy runs. The default flags would let a
     // second copy take the name over, so ask only not to wait for it.
     match bus.request_name_with_flags(APP_ID, fdo::RequestNameFlags::DO_NOT_QUEUE).await {
@@ -70,10 +76,9 @@ pub async fn open_window(bus: &Bus, at: Option<(&str, &str)>, search: &str, toke
         bus.call_method(Some(WINDOW_NAME), WINDOW_PATH, Some(WINDOW_NAME), "Show", &arguments).await?;
         return Ok(());
     }
-    // Next to this program when run from a build folder or a package's private folder.
-    let beside = env::current_exe().ok().map(|exe| exe.with_file_name("ntfly")).filter(|p| p.exists());
-    let mut command = tokio::process::Command::new(beside.unwrap_or_else(|| PathBuf::from("ntfly")));
-    command.args([server, topic, search]).stdin(Stdio::null());
+    let program = programs::command("ntfly");
+    let mut command = tokio::process::Command::new(&program[0]);
+    command.args(&program[1..]).args([server, topic, search]).stdin(Stdio::null());
     if let Some(token) = token {
         command.env("XDG_ACTIVATION_TOKEN", token);
     }
