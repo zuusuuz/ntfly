@@ -5,6 +5,8 @@ import io.github.zuusuuz.ntfly
 Column {
     id: page
     spacing: 36
+    /// Asks the page to scroll to a place in here.
+    signal showAt(real y)
 
     Section {
         name: "Servers and logins"
@@ -41,7 +43,9 @@ Column {
                             width: parent.width
                             text: entry.modelData.topics.length === 0 ? "No topics"
                                 : !entry.modelData.problem ? "Connected"
-                                : entry.modelData.problem === "connecting" ? "Connecting…" : entry.modelData.problem
+                                : entry.modelData.problem === "connecting" ? "Connecting…"
+                                : entry.modelData.problem.startsWith("no login saved") ? "No login is saved for this server. Click “Edit login” to sign in."
+                                : entry.modelData.problem
                             color: Theme.card.muted
                             font.pixelSize: Theme.smallSize
                         }
@@ -147,6 +151,21 @@ Column {
             Btn {
                 text: "Open account page"
                 onClicked: Qt.openUrlExternally("https://ntfy.sh/account")
+            }
+        }
+    }
+
+    Section {
+        id: transfer
+        name: "Export and import"
+        Transfer {
+            width: parent.width
+            onPlanned: scroll.start()
+            // The page has its full height only once it was drawn again.
+            Timer {
+                id: scroll
+                interval: 50
+                onTriggered: page.showAt(transfer.y)
             }
         }
     }

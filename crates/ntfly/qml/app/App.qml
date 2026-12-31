@@ -3,6 +3,7 @@ import QtQuick
 import io.github.zuusuuz.ntfly
 import "qrc:/ntfly/samples.js" as Samples
 import "qrc:/ntfly/paths.js" as Paths
+import "qrc:/ntfly/transfer.js" as Transfer
 
 /// What the window knows, and everything it can ask the background service for.
 QtObject {
@@ -188,8 +189,12 @@ QtObject {
         }
     }
     function setPref(key, value) {
-        const next = Object.assign({}, prefs)
-        next[key] = value
+        const change = {}
+        change[key] = value
+        setPrefs(change)
+    }
+    function setPrefs(change) {
+        const next = Object.assign({}, prefs, change)
         prefs = next
         backend.savePrefs(JSON.stringify(next))
     }
@@ -690,6 +695,44 @@ QtObject {
     }
     function saveHistory(change) {
         ask({ do: "save_history", history: Object.assign({}, history, change) }, (ok, why) => { if (!ok) say(why) })
+    }
+
+    /// Writes all settings and topics to a file. `done` gets the names of sounds that had to be left out.
+    function exportSettings(path, done) {
+        const places = [].concat(...servers.map((s) => s.topics.map((t) => `${s.server.url} ${t.name}`)))
+        ask({ do: "export", to: path, window: Transfer.pack(prefs, places) }, done)
+    }
+    /// Tells what an import would do, as the service says it, together with the window's own settings.
+    function previewImport(path, done) {
+        ask({ do: "preview_import", from: path }, (ok, plan) => {
+            if (!ok) return done(false, plan)
+            const place = (t) => `${t.server} ${t.name}`
+            plan.places = plan.topics.map(place)
+            plan.looks = Transfer.looks(plan.window, plan.places)
+            const here = Transfer.looks(prefs, plan.places)
+            for (const topic of plan.topics) {
+                if (topic.change === "same" && !Transfer.same(plan.looks[place(topic)], here[place(topic)])) topic.change = "changed"
+            }
+            plan.prefs = Transfer.pick(plan.window, prefs)
+            plan.messages = Transfer.newMessages(plan.prefs, prefs.saved)
+            plan.saved = plan.messages.length
+            delete plan.prefs.saved
+            plan.settings = plan.settings || Object.keys(plan.prefs).some((key) => !Transfer.same(plan.prefs[key], prefs[key]))
+            done(true, plan)
+        })
+    }
+    function importSettings(path, plan, topics, settings, done) {
+        ask({ do: "import", from: path, topics: topics, settings: settings }, (ok, why) => {
+            if (!ok) return done(false, why)
+            const change = settings ? Object.assign({}, plan.prefs, { saved: [...prefs.saved, ...plan.messages] }) : {}
+            if (topics) {
+                change.looks = Object.assign({}, prefs.looks)
+                for (const place of plan.places) delete change.looks[place]
+                Object.assign(change.looks, plan.looks)
+            }
+            setPrefs(change)
+            done(true)
+        })
     }
 
     /// Lets the user pick a file, with the desktop's own dialog. `done` gets its path.

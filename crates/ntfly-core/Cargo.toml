@@ -11,6 +11,7 @@ desktop = ["dep:futures-util", "dep:oo7", "dep:tokio", "dep:windows", "dep:zbus"
 
 [dependencies]
 anyhow = "1.0.105"
+base64 = "0.23.1"
 pulldown-cmark = { version = "0.13.6", default-features = false, features = ["html"] }
 rusqlite = { version = "0.44.0", features = ["bundled"] }
 serde = { version = "1.0.230", features = ["derive"] }

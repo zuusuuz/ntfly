@@ -4,6 +4,7 @@
     <file>icons.js</file>
     <file>paths.js</file>
     <file>samples.js</file>
+    <file>transfer.js</file>
     <file>format.js</file>
     <file alias="shadow-4.png">../assets/shadow-4.png</file>
     <file alias="shadow-12.png">../assets/shadow-12.png</file>
