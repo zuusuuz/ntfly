@@ -307,9 +307,11 @@ pub struct Limits {
     pub files_total: Option<u64>,
     /// Bytes that may be sent and fetched in a day.
     pub bandwidth: Option<u64>,
-    /// Messages sent in the last day, and how many may be.
+    /// Messages sent today, and how many may be. Those that arrive do not count.
     pub messages: Option<u64>,
     pub messages_total: Option<u64>,
+    /// When that starts over, in seconds since 1970. Older servers do not say it.
+    pub resets_at: Option<u64>,
 }
 
 #[derive(Debug, Serialize)]

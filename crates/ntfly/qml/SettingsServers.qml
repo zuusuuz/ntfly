@@ -7,6 +7,7 @@ Column {
     spacing: 36
     /// Asks the page to scroll to a place in here.
     signal showAt(real y)
+    Component.onCompleted: App.countAllSent()
 
     Section {
         name: "Servers and logins"
@@ -72,6 +73,33 @@ Column {
                     }
                 }
 
+                Column {
+                    id: today
+                    readonly property var count: App.sentToday[entry.server.url]
+                    readonly property color ink: App.runsLow(count) ? Theme.colors.hot : Theme.accent
+                    visible: count !== undefined
+                    width: parent.width
+                    spacing: 6
+                    Words {
+                        width: parent.width
+                        text: !today.count ? "" : `${App.countText(today.count.sent)} of ${App.countText(today.count.total)} messages sent today, ${App.countText(today.count.left)} left`
+                            + (today.count.resets ? `. Starts over: ${App.momentText(today.count.resets)}.` : "")
+                        color: App.runsLow(today.count) ? Theme.colors.hot : Theme.card.text
+                        font.pixelSize: Theme.smallSize
+                    }
+                    Rectangle {
+                        width: parent.width
+                        height: 4
+                        radius: Math.min(2, Theme.r)
+                        color: Theme.card.line
+                        Rectangle {
+                            width: today.count ? parent.width * Math.min(1, today.count.sent / today.count.total) : 0
+                            height: parent.height
+                            radius: parent.radius
+                            color: today.ink
+                        }
+                    }
+                }
                 Loader {
                     active: entry.showsLimits
                     visible: active
@@ -135,6 +163,14 @@ Column {
                     }
                 }
             }
+        }
+        Words {
+            visible: Object.keys(App.sentToday).length > 0
+            width: parent.width
+            text: "Only messages that you send count towards a server's daily limit, not the ones you receive. "
+                + "Unless you have a paid plan, the server counts everything sent from your internet connection together, also from other devices and programs."
+            color: Theme.card.muted
+            font.pixelSize: Theme.smallSize
         }
         Btn {
             text: "Add topic or server"
