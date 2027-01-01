@@ -482,6 +482,8 @@ pub struct FileView {
     pub url: Option<String>,
     /// What it can be shown as.
     pub media: Option<Media>,
+    /// It can be fetched and opened in the text editor.
+    pub text: bool,
     /// The ntfy server keeps it, so that showing it tells nobody else.
     pub on_server: bool,
 }
@@ -539,9 +541,10 @@ impl MessageView {
             click: m.click.filter(|url| is_safe_link(url)),
             file: m.attachment.map(|a| FileView {
                 media: a.media(),
+                text: a.is_text() && a.on_server(&server).is_some(),
                 on_server: a.on_server(&server).is_some(),
                 save_name: a.file_name(),
-                name: a.name,
+                name: a.shown_name(),
                 size: a.size,
                 expires: a.expires,
                 url: Some(a.url).filter(|url| is_safe_link(url)),

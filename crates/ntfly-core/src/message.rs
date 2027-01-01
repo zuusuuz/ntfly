@@ -1,6 +1,6 @@
 //! The JSON messages an ntfy server sends.
 
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, path::Path};
 
 use serde::{Deserialize, Serialize};
 
@@ -121,6 +121,23 @@ impl Attachment {
         })
     }
 
+    /// Whether it may be opened in the text editor. Only endings that no system runs are in here: a script is
+    /// text too, but Windows starts some of them. The name decides, because programs go by that.
+    pub fn is_text(&self) -> bool {
+        const TEXTS: &[&str] = &[
+            "txt", "text", "log", "md", "markdown", "ini", "conf", "cfg", "json", "yaml", "yml", "toml", "csv", "tsv",
+            "xml",
+        ];
+        let name = self.file_name();
+        let ending = Path::new(&name).extension().and_then(|end| end.to_str());
+        self.media().is_none() && ending.is_some_and(|end| TEXTS.iter().any(|text| text.eq_ignore_ascii_case(end)))
+    }
+
+    /// The name as the sender wrote it, without what could make it look like another one.
+    pub fn shown_name(&self) -> String {
+        self.name.chars().filter(|&c| !c.is_control() && !is_hidden(c)).collect()
+    }
+
     /// Giphy does not allow copies, so its pictures always have to come from there.
     pub fn is_from_giphy(&self) -> bool {
         let host = self.url.strip_prefix("https://").and_then(|rest| rest.split('/').next());
@@ -130,12 +147,10 @@ impl Attachment {
     /// A name that the file can have on this computer. The sender chose it, so it may hold anything.
     pub fn file_name(&self) -> String {
         const MOST: usize = 120;
-        // These can hide the real ending from the user.
-        let hidden = |c: char| matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}');
         let own = self.name.rsplit(['/', '\\']).next().unwrap_or_default();
         let clean: String = own
             .chars()
-            .filter(|&c| !c.is_control() && !hidden(c))
+            .filter(|&c| !c.is_control() && !is_hidden(c))
             .map(|c| if "<>:\"|?*".contains(c) { '_' } else { c })
             .collect();
         let clean = clean.trim_matches([' ', '.']);
@@ -192,6 +207,11 @@ pub struct Action {
     pub value: Option<String>,
 }
 
+/// Characters that nobody sees, and that can hide the real ending of a file's name.
+fn is_hidden(c: char) -> bool {
+    matches!(c, '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}')
+}
+
 /// Whether a link from a message may be opened. Messages can come from anyone
 /// who knows a topic, so local files and program-launching schemes are refused.
 pub fn is_safe_link(url: &str) -> bool {
@@ -235,6 +255,31 @@ mod tests {
         ] {
             assert_eq!(place(other), None, "{other}");
         }
+    }
+
+    #[test]
+    fn knows_what_is_text() {
+        let is = |name: &str, mime: Option<&str>| {
+            let url = "https://s/file/a".into();
+            Attachment { name: name.into(), url, mime: mime.map(Into::into), size: None, expires: None }.is_text()
+        };
+        for text in ["notes.txt", "Backup.LOG", "a.json", "run.bat.txt"] {
+            assert!(is(text, None) && is(text, Some("text/plain; charset=utf-8")), "{text}");
+        }
+        // Whatever the sender or the server says about them, and however the name looks.
+        let others = ["a.txt.exe", "a.bat", "a.js", "a.reg", "a.sh", "a.desktop", "a.html", "a.url", "a.py"];
+        for other in others.into_iter().chain(["a.txt .lnk", "a\u{202e}txt.exe", "a"]) {
+            assert!(!is(other, Some("text/plain")), "{other}");
+        }
+        assert!(!is("a.txt", Some("image/png")));
+        let odd = Attachment {
+            name: "a\u{202e}txt\u{61c}\n.exe".into(),
+            url: String::new(),
+            mime: None,
+            size: None,
+            expires: None,
+        };
+        assert_eq!(odd.shown_name(), "atxt.exe");
     }
 
     #[test]

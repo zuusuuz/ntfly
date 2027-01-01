@@ -868,6 +868,10 @@ QtObject {
         const path = pathOf(address)
         if (!backend.openFile(path)) Qt.openUrlExternally(Paths.address(path))
     }
+    /// Opens a text that the service has checked in the text editor.
+    function openText(address) {
+        if (!backend.openText(pathOf(address), address)) Qt.openUrlExternally(address)
+    }
     /// Shows a file of this computer in the browser, or the link where that does not work.
     function showInBrowser(address, link) {
         if (!backend.isSafeLink(link)) return

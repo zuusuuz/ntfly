@@ -97,6 +97,11 @@ pub mod qobject {
         #[cxx_name = "openFile"]
         fn open_file(self: &Self, path: &QString) -> bool;
 
+        /// Opens a file in the text editor, whatever its kind. Returns whether it could try.
+        #[qinvokable]
+        #[cxx_name = "openText"]
+        fn open_text(self: &Self, path: &QString, address: &QString) -> bool;
+
         /// Shows a file in the browser, or the link where that does not work. Returns whether it could try.
         #[qinvokable]
         #[cxx_name = "showInBrowser"]
@@ -319,6 +324,21 @@ impl qobject::Backend {
         let opener = opener.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
         // Some openers stay until the program ends, and all must be waited for.
         opener.map(|mut opener| std::thread::spawn(move || opener.wait())).is_ok()
+    }
+
+    /// The ending, which the service made sure of, leads Windows to the editor.
+    #[cfg(windows)]
+    fn open_text(&self, _path: &QString, _address: &QString) -> bool {
+        false
+    }
+
+    #[cfg(unix)]
+    fn open_text(&self, path: &QString, address: &QString) -> bool {
+        let is_free = !std::path::Path::new("/.flatpak-info").exists();
+        if is_free {
+            browser::edit(path.to_string(), address.to_string());
+        }
+        is_free
     }
 
     #[cfg(windows)]

@@ -66,7 +66,9 @@ Column {
     readonly property bool isVideo: file.media === "video"
     readonly property bool canSave: copy !== "" || !!file.url && !expired
     function open() {
-        if (copy !== "") App.openFile(copy)
+        // A server tells browsers to save its texts, so a copy is fetched.
+        if (file.text) load((place) => App.openText(place))
+        else if (copy !== "") App.openFile(copy)
         else App.openLink(file.url)
     }
     function saveAs() {
@@ -84,7 +86,7 @@ Column {
         return [
             ...(isPicture && copy !== "" || isVideo && !expired ? [{ name: "Show large", path: "M11 3.500h3.500V7M14.500 3.500L10.500 7.500M7 14.500H3.500V11M3.500 14.500L7.500 10.500", run: () => player.item ? player.item.enlarge() : enlarge() }] : []),
             // An ntfy server tells browsers to save its files instead of showing them.
-            ...(canSave ? [{ name: isLocal ? "Open in another program" : file.on_server ? "Download in the browser" : "Open in the browser", path: "M7.500 3.500h-4v11h11v-4M10.500 3h4.500v4.500M15 3L8.500 9.500", run: open }] : []),
+            ...(canSave ? [{ name: file.text ? "Open in the text editor" : isLocal ? "Open in another program" : file.on_server ? "Download in the browser" : "Open in the browser", path: "M7.500 3.500h-4v11h11v-4M10.500 3h4.500v4.500M15 3L8.500 9.500", run: open }] : []),
             ...(isLocal && link && !expired ? [{ name: "Open in the browser", path: "M9 2.500a6.500 6.500 0 1 0 0 13 6.500 6.500 0 0 0 0-13zM2.500 9h13M9 2.500c4 4 4 9 0 13M9 2.500c-4 4-4 9 0 13", run: () => App.showInBrowser(copy, file.url) }] : []),
             ...(canSave ? [{ name: "Save as…", path: "M9 3v8M5.500 8L9 11.500 12.500 8M3.500 12v3h11v-3", run: saveAs }] : []),
             // Of a picture that moves, the clipboard would only keep a single one.
@@ -177,8 +179,8 @@ Column {
         }
         Btn {
             look: attachment.look
-            // A copy here still opens after the server has deleted the file.
-            enabled: attachment.copy !== "" || !!attachment.file.url && !attachment.expired
+            // A copy here still opens after the server has deleted the file, and the service may have one of a text.
+            enabled: !attachment.busy && (attachment.copy !== "" || !!attachment.file.url && !attachment.expired || attachment.file.text && attachment.problem === "")
             text: [attachment.file.name, attachment.sizeText(attachment.file.size), attachment.busy ? "loading…" : attachment.expired ? "expired" : ""]
                 .filter((t) => t !== "").join("   ")
             width: Math.min(implicitWidth, attachment.width)
@@ -197,7 +199,7 @@ Column {
     Text {
         visible: attachment.problem !== "" && !(attachment.expired && attachment.isPicture)
         width: parent.width
-        text: `The file cannot be shown: ${attachment.problem}`
+        text: `The file cannot be ${attachment.file.text ? "opened" : "shown"}: ${attachment.problem}`
         color: look.card.muted
         font.family: look.font
         font.pixelSize: look.smallSize

@@ -1,4 +1,4 @@
-//! Copies of pictures, videos and sounds that came with messages. Servers delete attachments
+//! Copies of pictures, videos, sounds and texts that came with messages. Servers delete attachments
 //! after a few hours, and the window should show them for as long as it shows the message.
 
 use std::{
@@ -28,6 +28,8 @@ pub const MAX_UNASKED: u64 = 15 * 1024 * 1024;
 const MAX_SIZE: u64 = 500 * 1024 * 1024;
 /// A picture is unpacked as a whole, unlike a video.
 const MAX_PICTURE: u64 = 50 * 1024 * 1024;
+/// Editors become slow with larger texts.
+const MAX_TEXT: u64 = 20 * 1024 * 1024;
 /// Even what the user saves must not fill the disk without an end.
 const MAX_SAVED: u64 = 20 * 1024 * 1024 * 1024;
 
@@ -82,7 +84,12 @@ impl Files {
     /// The local copy of a file, fetched if there is none yet. `anywhere` also allows other
     /// computers than the ntfy server. They learn that the message was read, so the user decides.
     pub async fn get(&self, server: &Server, file: &Attachment, anywhere: bool, most: u64) -> Result<Copy> {
-        let media = file.media().context("it cannot be shown here")?;
+        let media = file.media();
+        if media.is_none() && !file.is_text() {
+            bail!("it cannot be shown here");
+        }
+        // A text from elsewhere opens in the browser, which shows it if that server lets it.
+        let anywhere = anywhere && media.is_some();
         let folder = self.folder(&server.url, &file.url);
         while self.coming.borrow().contains(&folder) {
             self.came.notified().await;
@@ -90,7 +97,11 @@ impl Files {
         let path = if let Some(path) = self.find(&server.url, file)? {
             path
         } else {
-            let most = if media == Media::Image { most.min(MAX_PICTURE) } else { most.min(MAX_SIZE) };
+            let most = most.min(match media {
+                Some(Media::Image) => MAX_PICTURE,
+                Some(_) => MAX_SIZE,
+                None => MAX_TEXT,
+            });
             if file.size.is_some_and(|size| size > most) {
                 bail!("it is too large to show here");
             }
@@ -98,8 +109,8 @@ impl Files {
             let _coming = Coming(self, folder.clone());
             let part = self.part(&server.url, &file.url)?;
             let result = async {
-                write(fetch(server, file, anywhere).await?, &part, Some(media), most).await?;
-                put(&part, &folder, file)
+                write(fetch(server, file, anywhere).await?, &part, media, most).await?;
+                if media.is_some() { put(&part, &folder, file) } else { put_text(&part, &folder, file) }
             };
             let result = result.await;
             if result.is_err() {
@@ -109,7 +120,7 @@ impl Files {
         };
         let mut start = [0; 21];
         let length = fs::File::open(&path)?.read(&mut start)?;
-        Ok(Copy { moves: moves(&start[..length]), path })
+        Ok(Copy { moves: media.is_some() && moves(&start[..length]), path })
     }
 
     /// Starts a copy of a file whose content comes from somewhere else, in pieces.
@@ -132,14 +143,13 @@ impl Files {
                 }
             };
             // Only now, so that nothing is lost there if the download fails.
-            tokio::fs::copy(from, &to).await.context("cannot write the file")?;
-            // Windows then asks before it runs a program from there, as it does for a browser's downloads.
-            #[cfg(windows)]
-            {
-                let mut mark = to.into_os_string();
-                mark.push(":Zone.Identifier");
-                let _ = fs::write(mark, "[ZoneTransfer]\r\nZoneId=3\r\n");
-            }
+            // Only the content: our copies of texts cannot be written to, but the user's can.
+            let mut from = tokio::fs::File::open(from).await.context("cannot read the file")?;
+            let mut new = tokio::fs::File::create(&to).await.context("cannot write the file")?;
+            tokio::io::copy(&mut from, &mut new).await.context("cannot write the file")?;
+            new.flush().await.context("cannot write the file")?;
+            drop(new);
+            mark(&to);
             anyhow::Ok(())
         };
         let result = result.await;
@@ -224,6 +234,62 @@ fn put(file: &Path, folder: &Path, about: &Attachment) -> Result<PathBuf> {
     fs::rename(file, &path)?;
     Ok(path)
 }
+
+/// Gives a complete text its name, if it is one. The name keeps its ending, which [`Attachment::is_text`] has
+/// checked. Where the system chooses the program by that ending, it becomes one that only text editors take.
+fn put_text(file: &Path, folder: &Path, about: &Attachment) -> Result<PathBuf> {
+    if !is_text(fs::File::open(file)?)? {
+        bail!("its content is not plain text");
+    }
+    let mut name = about.file_name();
+    let by_ending = cfg!(windows) || Path::new("/.flatpak-info").exists();
+    let plain = [".txt", ".log"].iter().any(|end| name.to_ascii_lowercase().ends_with(end));
+    if by_ending && !plain {
+        name.push_str(".txt");
+    }
+    mark(file);
+    // Editors then say that it must be saved elsewhere. This copy goes away with its message.
+    let mut rights = fs::metadata(file)?.permissions();
+    rights.set_readonly(true);
+    fs::set_permissions(file, rights)?;
+    fs::create_dir_all(folder)?;
+    let path = folder.join(name);
+    fs::rename(file, &path)?;
+    Ok(path)
+}
+
+/// Whether there is nothing in it that only programs and other binary files have.
+fn is_text(mut file: impl Read) -> Result<bool> {
+    let mut piece = [0; 16 * 1024];
+    let mut is_first = true;
+    loop {
+        let length = match file.read(&mut piece)? {
+            0 => return Ok(true),
+            length => length,
+        };
+        let piece = &piece[..length];
+        // Windows' other way to write text, in which every second byte is often 0.
+        if is_first && (piece.starts_with(b"\xff\xfe") || piece.starts_with(b"\xfe\xff")) {
+            return Ok(true);
+        }
+        is_first = false;
+        // Tabs, line breaks and the like, and the colours of terminals.
+        if piece.iter().any(|&byte| byte < 32 && !matches!(byte, 7..=13 | 27)) {
+            return Ok(false);
+        }
+    }
+}
+
+/// Windows then asks before it runs a program from there, as it does for a browser's downloads.
+#[cfg(windows)]
+fn mark(file: &Path) {
+    let mut mark = file.as_os_str().to_owned();
+    mark.push(":Zone.Identifier");
+    let _ = fs::write(mark, "[ZoneTransfer]\r\nZoneId=3\r\n");
+}
+
+#[cfg(unix)]
+fn mark(_file: &Path) {}
 
 async fn fetch(server: &Server, file: &Attachment, anywhere: bool) -> Result<Response> {
     match file.on_server(&server.url) {
@@ -342,6 +408,34 @@ mod tests {
         assert_eq!(named("cat.html", b"GIF89a......"), "cat.html.gif");
         assert_eq!(named("../../.bashrc", b"\xff\xd8\xff........."), "bashrc.jpg");
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn keeps_texts() {
+        let dir = std::env::temp_dir().join(format!("ntfly-texts-{:08x}", fastrand::u32(..)));
+        let keep = |name: &str, content: &[u8]| {
+            fs::create_dir_all(&dir).unwrap();
+            let file = dir.join("new.part");
+            fs::write(&file, content).unwrap();
+            let about = serde_json::from_value(serde_json::json!({ "name": name, "url": "https://s/file/a" })).unwrap();
+            let kept = put_text(&file, &dir.join("folder"), &about).ok();
+            let kept = kept.map(|path| {
+                assert!(fs::metadata(&path).unwrap().permissions().readonly());
+                path.file_name().unwrap().to_str().unwrap().to_owned()
+            });
+            fs::remove_dir_all(&dir).unwrap();
+            kept
+        };
+        assert_eq!(keep("My notes.txt", b"a\tb\r\n").as_deref(), Some("My notes.txt"));
+        assert_eq!(keep("old.LOG", b"\x1b[31mGr\xfc\xdfe").as_deref(), Some("old.LOG"));
+        assert_eq!(keep("empty.txt", b"").as_deref(), Some("empty.txt"));
+        assert_eq!(keep("other.txt", b"\xff\xfea\0b\0").as_deref(), Some("other.txt"));
+        let named = keep("a.json", b"{}");
+        assert_eq!(named.as_deref(), Some(if cfg!(windows) { "a.json.txt" } else { "a.json" }));
+        // Programs for Windows and Linux, also behind a long piece of text.
+        assert_eq!(keep("a.txt", b"MZ\x90\0\x03\0"), None);
+        assert_eq!(keep("a.txt", b"\x7fELF\x02\x01\x01\0"), None);
+        assert_eq!(keep("a.txt", &[&[b'a'; 40_000][..], b"\0"].concat()), None);
     }
 
     #[test]
