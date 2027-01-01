@@ -90,11 +90,16 @@ try {
     foreach ($switch in 0x20, 0x0D, 0) {
         foreach ($name in $pictures.Keys) {
             Invoke-RestMethod "$url/pictures?message=$([uri]::EscapeDataString("Here is $name"))" -Method Put -InFile "$dir\$name" -Headers @{ Filename = $name } | Out-Null
-            Start-Sleep 3
-            $width, $height, $count = Look $name $pictures[$name]
-            if ($count -gt 1000) { $seen += $name } # Icons may have the same colour.
-            '{0,-24} {1,5:N0} KB   shown {2} x {3}, {4} pixels' -f $name, ((Get-Item "$dir\$name").Length / 1KB), $width, $height, $count
-            Start-Sleep 6
+            # Windows shows one popup after the other, so it can take a while for this one to come.
+            $waited = 0
+            do {
+                Start-Sleep 3
+                $waited += 3
+                $width, $height, $count = Look $name $pictures[$name]
+            } while ($count -lt 1000 -and $waited -lt 9) # Icons may have the same colour.
+            if ($count -ge 1000) { $seen += $name }
+            '{0,-24} {1,5:N0} KB   shown {2} x {3}, {4} pixels after {5} seconds' -f $name, ((Get-Item "$dir\$name").Length / 1KB), $width, $height, $count, $waited
+            Start-Sleep (9 - $waited)
         }
         if ($seen -or $switch -eq 0) { break }
         'nothing was seen, now with "Do not disturb" the other way'
