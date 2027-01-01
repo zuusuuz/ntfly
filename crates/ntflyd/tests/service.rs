@@ -415,10 +415,22 @@ async fn shows_updates_and_survives_a_restart() {
     setup.publish(json!({"topic": "home", "message": "wake up", "priority": 5})).await;
     let popup = setup.popup(base + 1).await;
     assert_eq!((popup.body.as_str(), popup.image), ("wake up", None));
+    // A week without hours holds back the same, and one that is always on nothing.
+    let week = |on| {
+        let day = json!({"on": on, "from": "00:00", "to": "00:00"});
+        json!({"do": "save_quiet", "quiet": {"on": true, "priority": 5, "weekly": true, "week": vec![day; 7]}})
+    };
+    ask(week(false)).await.unwrap();
+    setup.publish(json!({"topic": "home", "message": "not today"})).await;
+    setup.publish(json!({"topic": "home", "message": "still urgent", "priority": 5})).await;
+    assert_eq!(setup.popup(base + 2).await.body, "still urgent");
+    ask(week(true)).await.unwrap();
+    setup.publish(json!({"topic": "home", "message": "at work"})).await;
+    assert_eq!(setup.popup(base + 3).await.body, "at work");
     ask(quiet(false)).await.unwrap();
     // A highlighted message has the rule's colour in its popup too.
     setup.publish(json!({"topic": "home", "message": "A dull day"})).await;
-    let image = setup.popup(base + 2).await.image.unwrap();
+    let image = setup.popup(base + 4).await.image.unwrap();
     assert!(image.ends_with("/highlights/123456.png"), "{image}");
     let picture = fs::read(image).unwrap();
     assert!(picture.starts_with(b"\x89PNG") && picture.windows(3).any(|color| color == [0x12, 0x34, 0x56]));
