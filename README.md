@@ -21,7 +21,8 @@ Ntfly (pronounced "notifly") brings the messages of your [ntfy](https://ntfy.sh)
 - Any number of servers and topics, with passwords, access tokens, private certificate authorities and client certificates
 - Popups with emoji tags, priorities, buttons and pictures, and with formatted text where the desktop can show it
 - Messages you missed while offline are fetched, and summed up when there are many
-- Quiet hours that let urgent messages through, muting for a while, and a minimum priority
+- Quiet hours, or a weekly schedule with hours for each day. Urgent messages still come through.
+- Muting for a while, and a minimum priority
 - Rules that highlight, mute or always show messages with certain words
 - Urgent popups stay on screen until you close them; choose from which priority on, also for single topics
 - Snooze: a popup comes back in 15 minutes, in an hour or in the morning
