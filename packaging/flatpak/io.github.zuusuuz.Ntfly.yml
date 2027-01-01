@@ -1,5 +1,5 @@
 # From the repository's folder:
-#   flatpak install flathub org.kde.Sdk//6.12 org.kde.Platform//6.12 org.freedesktop.Sdk.Extension.rust-stable//25.08
+#   flatpak install flathub org.kde.Sdk//6.12 org.kde.Platform//6.12 org.freedesktop.Sdk.Extension.rust-stable//26.08
 #   flatpak run org.flatpak.Builder --user --install --force-clean build-flatpak packaging/flatpak/io.github.zuusuuz.Ntfly.yml
 id: io.github.zuusuuz.Ntfly
 runtime: org.kde.Platform

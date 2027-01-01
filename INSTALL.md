@@ -227,7 +227,7 @@ cargo build --release
 cargo generate-rpm -p crates/ntfly
 
 # Flatpak: installs it, and downloads about 2 GB of tools
-flatpak install --user flathub org.flatpak.Builder org.kde.Sdk//6.12 org.kde.Platform//6.12 org.freedesktop.Sdk.Extension.rust-stable//25.08
+flatpak install --user flathub org.flatpak.Builder org.kde.Sdk//6.12 org.kde.Platform//6.12 org.freedesktop.Sdk.Extension.rust-stable//26.08
 flatpak run org.flatpak.Builder --user --install --force-clean build-flatpak packaging/flatpak/io.github.zuusuuz.Ntfly.yml
 ```
 

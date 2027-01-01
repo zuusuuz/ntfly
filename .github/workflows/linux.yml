@@ -157,7 +157,7 @@ jobs:
           apt-get install -y -qq flatpak flatpak-builder appstream git curl dbus dbus-bin xvfb procps > /dev/null
           flatpak remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
           flatpak install -y --noninteractive flathub org.kde.Sdk//6.12 org.kde.Platform//6.12 \
-            org.freedesktop.Sdk.Extension.rust-stable//25.08 > /dev/null
+            org.freedesktop.Sdk.Extension.rust-stable//26.08 > /dev/null
       - uses: actions/checkout@v7
       - name: Build
         run: |
