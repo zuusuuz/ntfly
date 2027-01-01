@@ -17,6 +17,10 @@ Item {
     property real space
     /// It stays at the newest message until the user goes elsewhere.
     property bool atNewest: true
+    /// The key of a message that it stays at instead, which was asked for.
+    property string target
+    /// The same one, until it was pointed out.
+    property string pointing
 
     height: roomFor(length)
     function roomFor(length) { return Math.min(space, Math.max(112, length)) }
@@ -103,13 +107,26 @@ Item {
     function toNewest() {
         list.cancelFlick()
         rest = 0
+        target = ""
         atNewest = true
+        before = NaN
+        hurry = false
+        later()
+    }
+    /// Shows a message in the middle, or from its beginning if it is too high for that.
+    function goTo(key) {
+        list.cancelFlick()
+        rest = 0
+        target = key
+        pointing = key
+        atNewest = false
         before = NaN
         hurry = false
         later()
     }
     function scrollBy(way) {
         list.cancelFlick()
+        target = ""
         atNewest = false
         list.contentY += way
         later()
@@ -117,6 +134,7 @@ Item {
     function glide(way) {
         if (length <= height) return
         list.cancelFlick()
+        target = ""
         rest = Math.sign(rest) === Math.sign(way) ? rest + way : way
     }
     FrameAnimation {
@@ -273,8 +291,10 @@ Item {
         for (let again = 0; count > 0 && again < 4; again++) {
             view = roomFor(length)
             const held = bar.pressed && hold ? index.get(hold.key) : undefined
+            const wished = target !== "" ? index.get(target) : undefined
             if (again > 0) aim = anchor(at, view)
             else if (held !== undefined) aim = { v: held, part: hold.part, y: hold.t * view }
+            else if (wished !== undefined) aim = { v: wished, part: 0.5, y: view / 2 }
             else if (atNewest && !moving && !bar.pressed) aim = down ? { v: 0, part: 0, y: upper } : { v: count - 1, part: 1, y: view - lower }
             else if (!aim) aim = anchor(Math.max(0, Math.min(length - view, at)), view)
             // From that message on, up and down until the edges. One more is made in advance with each frame.
@@ -282,7 +302,8 @@ Item {
             const from = tops[aim.v] - aim.y - ahead, to = from + view + 2 * ahead
             changed = false
             let spare = 1
-            const own = heightOf(aim.v, from, to), top = aim.y - aim.part * own
+            const own = heightOf(aim.v, from, to), start = aim.y - aim.part * own
+            const top = again === 0 && aim.v === wished ? Math.max(upper, start) : start
             const isFree = (v, seen) => {
                 if (seen || slots.has(shown[v].key)) return true
                 if (spare-- > 0) return true
@@ -321,12 +342,17 @@ Item {
             bar.size = length <= view ? 1 : view / length
             bar.position = length <= view ? 0 : at / length
             if (!moving && !atNewest) atNewest = down ? at < 0.5 : at > most - 0.5
+            if (atNewest) target = ""
         }
         if (Math.abs(at - before) > 120) {
             hurry = true
             calm.restart()
         }
         before = at
+        if (pointing !== "") {
+            slots.get(pointing)?.card.point()
+            pointing = ""
+        }
         placing = false
         idle.restart()
         if (count > 0 && (down ? most - at : at) < 1.5 * view) App.loadOlder()
@@ -339,6 +365,7 @@ Item {
         const at = list.contentY, bottom = tops[v] + highs[v] - height
         const wanted = tops[v] < at ? tops[v] : bottom > at ? Math.min(tops[v], bottom) : at
         if (wanted === at) return
+        target = ""
         atNewest = false
         list.contentY = wanted
         place()
@@ -447,6 +474,7 @@ Item {
         onContentYChanged: if (!rows.placing) rows.later()
         onMovementStarted: {
             rows.rest = 0
+            rows.target = ""
             rows.atNewest = false
         }
         onMovementEnded: rows.later()
@@ -463,7 +491,10 @@ Item {
             rows.rest = 0
             rows.hold = null
             rows.frozen = pressed ? { shown: rows.shown, tops: rows.tops, highs: rows.highs, length: rows.length } : null
-            if (pressed) rows.atNewest = false
+            if (pressed) {
+                rows.target = ""
+                rows.atNewest = false
+            }
             rows.later()
         }
         // The point of the list that is as far down as the bar is, from the very top to the very bottom.
