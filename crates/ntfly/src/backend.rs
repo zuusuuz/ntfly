@@ -25,6 +25,11 @@ pub mod qobject {
         fn make_icon(from: &QString, to: &QString) -> bool;
         fn copy_picture(file: &QString) -> bool;
 
+        include!("cxx-qt-lib/qqmlapplicationengine.h");
+        type QQmlApplicationEngine = cxx_qt_lib::QQmlApplicationEngine;
+        include!("gifs.h");
+        fn let_gifs_loop(engine: Pin<&mut QQmlApplicationEngine>);
+
         include!("idle.h");
         fn idle_seconds() -> i32;
 
