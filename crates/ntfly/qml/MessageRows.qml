@@ -137,7 +137,7 @@ Item {
         for (let v = 0; v < count; v++) {
             const m = messages[down ? v : count - 1 - v], key = App.keyOf(m), row = was[old.get(key)]
             places.set(key, v)
-            now.push({ m: m, key: key, id: `${key} ${m.html.length} ${m.title.length} ${m.actions.length}`,
+            now.push({ m: m, key: key, id: `${key} ${htmlOf(m).length} ${m.title.length} ${m.actions.length}`,
                 day: row && row.m.time === m.time ? row.day : App.keyOfDay(new Date(m.time * 1000)) })
         }
         shown = now
@@ -148,12 +148,13 @@ Item {
     function leadOf(v) {
         return !grouped || v > 0 && shown[v].day === shown[v - 1].day ? 0 : v === 0 ? 30 : 44
     }
+    function htmlOf(m) { return m.parts ? m.parts.map((part) => part.html ?? "<hr></p>").join("") : m.html ?? "" }
     function guess(row) {
         let height = guesses.get(row.id)
         if (height !== undefined) return height
         const m = row.m, perLine = Math.max(20, (cardWidth - 48) / 7.5)
         let lines = 0
-        for (const line of m.html.split(/<br[^>]*>|<\/(?:p|li|tr|h\d|pre)>|\n/)) lines += Math.ceil(line.replace(/<[^>]*>/g, "").length / perLine)
+        for (const line of htmlOf(m).split(/<br[^>]*>|<\/(?:p|li|tr|h\d|pre)>|\n/)) lines += Math.ceil(line.replace(/<[^>]*>/g, "").length / perLine)
         height = 28 + (m.title !== "" ? 26 : 0) + lines * 20 + (m.file ? pictureOf(row) + 6 : 0) + (m.actions.length > 0 ? 42 : 0)
         guesses.set(row.id, height)
         return height

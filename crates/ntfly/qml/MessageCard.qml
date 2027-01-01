@@ -1,5 +1,4 @@
 import QtQuick
-import QtQuick.Templates as T
 import io.github.zuusuuz.ntfly
 import "qrc:/ntfly/themes.js" as Themes
 
@@ -30,7 +29,7 @@ Item {
     /// The day stands above the message already.
     property bool underDay: false
     /// What the time takes from the first line. The buttons for the menu and to delete the message are beside it.
-    readonly property int timeRoom: width - 20 - (deleted ? day.x - 10 : more.x - 4)
+    readonly property int timeRoom: width - 20 - (deleted ? day.x - 10 : (source.visible ? source.x : more.x) - 4)
     /// The colour of a rule that marks the message.
     readonly property string mark: message.highlight ?? ""
 
@@ -42,13 +41,13 @@ Item {
     property real spare: 0
     readonly property real pictureHeight: holder.item?.pictureHeight ?? 0
     /// The user is doing something with it.
-    readonly property bool inUse: menuOpen || busy || body.selectedText !== ""
+    readonly property bool inUse: menuOpen || busy || body.marked
     /// Shows another message.
     function renew(to, room) {
         files = false
         note = ""
         body.deselect()
-        scroll.contentX = 0
+        body.raw = false
         spare = room
         message = to
     }
@@ -62,6 +61,7 @@ Item {
     /// Puts everything in its place now, instead of with the next frame.
     function settle() {
         holder.item?.settle()
+        body.settle()
         actions.forceLayout()
         content.forceLayout()
     }
@@ -79,13 +79,15 @@ Item {
     }
 
     property bool menuOpen: false
+    readonly property string rawIcon: "M6.500 5L2.500 9l4 4M11.500 5l4 4-4 4"
     /// The menu is only made when it is asked for. With `file`, it also has what can be done with that.
     function showMenu(on, x, y, file) {
-        const m = message, files = file ? holder.item.entries() : [], selected = body.selectedText
+        const m = message, files = file ? holder.item.entries() : [], selected = body.text(true)
         const own = deleted ? [] : [
             ...(selected !== "" ? [{ name: "Copy selection", path: "M6.500 6.500h8v8h-8zM11.500 6.500v-3h-8v8h3", run: () => App.copyText(selected) }] : []),
             ...(m.code ? [{ name: `Copy ${m.code}`, path: "M6.500 6.500h8v8h-8zM11.500 6.500v-3h-8v8h3", run: () => App.copyText(m.code) }] : []),
-            ...(m.html !== "" || m.title !== "" ? [{ name: "Copy text", path: "M6.500 6.500h8v8h-8zM11.500 6.500v-3h-8v8h3", run: () => App.copyText(wholeText()) }] : []),
+            ...(body.pieces.length > 0 || m.title !== "" ? [{ name: "Copy text", path: "M6.500 6.500h8v8h-8zM11.500 6.500v-3h-8v8h3", run: () => App.copyText(wholeText()) }] : []),
+            ...(m.raw ? [{ name: body.raw ? "Show formatted message" : "Show raw message", path: rawIcon, run: () => body.raw = !body.raw }] : []),
             { name: m.pinned ? "Unpin" : "Pin to the top", path: "M6.500 2.500h5l-.7 5 2.700 2.500h-9L7.200 7.500zM9 10v5.500", run: () => App.pin(m, !m.pinned) },
             null,
             ...(m.snoozed ? [{ name: "Cancel the snooze", path: "M9 2.500a6.500 6.500 0 1 0 0 13 6.500 6.500 0 0 0 0-13zM9 5.500V9l2.500 1.500", run: () => App.snooze(m, null) }] : [
@@ -105,7 +107,7 @@ Item {
         menu.popup(on, x, y)
     }
     function wholeText() {
-        return [message.title, body.getText(0, body.length)].filter((t) => t !== "").join("\n").replace(/[\u2028\u2029]/g, "\n").trim()
+        return [message.title, body.text(false)].filter((t) => t !== "").join("\n").trim()
     }
     Component {
         id: menuOf
@@ -116,7 +118,7 @@ Item {
             // Its entries still have to do their work.
             onClosed: {
                 // Back to the marked text, which is unmarked once the user goes elsewhere.
-                if (body.selectedText !== "" && !asks) body.forceActiveFocus()
+                if (body.marked && !asks) body.focusMarked()
                 item.menuOpen = false
                 destroy(500)
             }
@@ -192,6 +194,23 @@ Item {
                 ink: look.card.muted
                 Accessible.name: "More"
                 onClicked: item.showMenu(more, 0, height + 2, holder.item !== null)
+            }
+            // The text looks very different from what was sent.
+            Btn {
+                id: source
+                look: item.look
+                x: more.x - width - 2
+                y: remove.y
+                z: 1
+                implicitHeight: 26
+                visible: !!item.message.raw && !item.deleted
+                opacity: hover.hovered || visualFocus ? 1 : 0
+                plain: true
+                path: item.rawIcon
+                stroke: 1.5
+                ink: body.raw ? look.accent : look.card.muted
+                tip: body.raw ? "Show formatted message" : "Show raw message"
+                onClicked: body.raw = !body.raw
             }
             Text {
                 id: day
@@ -301,56 +320,13 @@ Item {
             }
         }
 
-        // Wide code and tables scroll sideways inside the message.
-        Flickable {
-            id: scroll
-            visible: item.message.html !== ""
+        MessageText {
+            id: body
+            look: item.look
+            message: item.message
+            hold: item.menuOpen
             // Without a title, the text begins beside the time.
             width: parent.width - (heading.visible ? 0 : item.timeRoom)
-            // The last paragraph ends with a space that only belongs between paragraphs.
-            height: body.implicitHeight - 6 + (interactive ? 14 : 0)
-            contentWidth: Math.max(width, body.contentWidth)
-            contentHeight: height
-            interactive: body.contentWidth > width + 1
-            flickableDirection: Flickable.HorizontalFlick
-            boundsBehavior: Flickable.StopAtBounds
-            clip: interactive
-            T.ScrollBar.horizontal: ScrollBar { look: item.look; on: look.card }
-
-            TextEdit {
-                id: body
-                width: scroll.width
-                text: `<style>
-                    p, pre, ul, ol, table, blockquote { margin-top: 0; margin-bottom: 6px }
-                    p, li { line-height: 122% }
-                    ul, ol { margin-left: -20px }
-                    h1, h2, h3, h4, h5, h6 { font-size: 17px; font-weight: 600; margin-top: 0; margin-bottom: 6px }
-                    h6 { font-size: 12px; font-weight: 400; color: ${look.card.muted} }
-                    a { color: ${look.colors.link} }
-                    code { font-family: monospace; background-color: ${look.card.line} }
-                    pre { background-color: ${look.page.bg} }
-                    blockquote { color: ${look.card.muted}; font-style: italic; margin-left: 12px; margin-right: 0 }
-                    td, th { padding: 4px 10px }
-                    </style>` + item.message.html.replace(/<pre><code[^>]*>/g, "<pre>").replace(/\n?<\/code><\/pre>/g, "</pre>")
-                textFormat: TextEdit.RichText
-                readOnly: true
-                selectByMouse: true
-                activeFocusOnPress: true
-                color: look.card.text
-                selectionColor: look.accent
-                selectedTextColor: look.colors.onAccent
-                font.family: look.font
-                font.pixelSize: look.textSize
-                wrapMode: TextEdit.Wrap
-                onLinkActivated: (link) => App.openLink(link)
-                // The menu takes the focus, but what it is about to copy stays marked.
-                persistentSelection: true
-                onActiveFocusChanged: if (!activeFocus && !item.menuOpen) deselect()
-                HoverHandler {
-                    enabled: body.hoveredLink !== ""
-                    cursorShape: Qt.PointingHandCursor
-                }
-            }
         }
 
         Item {

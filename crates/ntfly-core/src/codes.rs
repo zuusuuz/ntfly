@@ -1,5 +1,7 @@
 //! Finds login codes in messages, such as "123 456 is your verification code".
 
+use crate::render::words;
+
 /// Words that name a code by themselves.
 const CERTAIN: &[&str] = &[
     "otp",
@@ -48,7 +50,7 @@ struct Word<'a> {
 
 /// The code in a message that somebody has to type to log in, without spaces or dashes between its digits.
 pub fn find(title: &str, message: &str) -> Option<String> {
-    let text: String = format!("{title}\n{message}").chars().filter(|c| !"*_`~".contains(*c)).collect();
+    let text: String = format!("{title}\n{}", words(message)).chars().filter(|c| !"*_`~".contains(*c)).collect();
     let mut words: Vec<Word> = Vec::new();
     for (start, c) in text.char_indices().filter(|(_, c)| c.is_alphanumeric()) {
         let end = start + c.len_utf8();

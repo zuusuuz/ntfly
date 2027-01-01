@@ -13,6 +13,7 @@ use crate::{
     emoji,
     message::Message,
     message::{Action, Media, is_safe_link},
+    page::{Page, Part},
     render::{self, Target},
     store::Stored,
 };
@@ -405,7 +406,10 @@ pub struct MessageView {
     /// Tags that have no icon.
     pub tags: Vec<String>,
     pub priority: u8,
-    pub html: String,
+    /// The text, in pieces that are drawn one below the other.
+    pub parts: Vec<Part>,
+    /// The text as it was sent, if it looks very different in `parts`.
+    pub raw: Option<String>,
     /// All of it in a line.
     pub brief: String,
     pub sent: bool,
@@ -467,13 +471,16 @@ impl MessageView {
         let Stored { server, message: m, unread, sent, pinned, snoozed, expires } = stored;
         let highlight = highlight(rules, &server, &m).map(str::to_owned);
         let (icons, tags) = emoji::split(&m.tags);
+        // The file itself says as much.
+        let Page { parts, raw } =
+            if m.only_names_file() { Page::default() } else { Page::new(&m.message, m.is_markdown()) };
         Self {
             icons: icons.join(" "),
             tags: tags.into_iter().map(str::to_owned).collect(),
             priority: m.priority(),
             brief: brief(&m),
-            // The file itself says as much.
-            html: if m.only_names_file() { String::new() } else { render::page(&m.message, m.is_markdown()) },
+            parts,
+            raw,
             sent,
             unread,
             pinned,

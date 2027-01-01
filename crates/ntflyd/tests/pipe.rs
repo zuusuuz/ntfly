@@ -125,7 +125,7 @@ async fn serves_the_window() {
     let list = json!({"do": "messages", "server": url, "topic": topic, "limit": 9});
     let messages = window.wait_for("the message", list.clone(), |m| !m[0].is_null()).await;
     assert_eq!((&messages[0]["title"], &messages[0]["unread"]), (&json!("Größe"), &json!(true)));
-    assert!(messages[0]["html"].as_str().unwrap().contains("<strong>b</strong> &lt;c&gt;"));
+    assert!(messages[0]["parts"][0]["html"].as_str().unwrap().contains("<strong>b</strong> &lt;c&gt;"));
     // It is told right after, and heard with the next answers.
     for _ in 0..50 {
         if window.changes > seen {
