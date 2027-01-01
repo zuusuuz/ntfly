@@ -178,10 +178,7 @@ QtObject {
 
     /// The topic whose options are open: { server, topic }.
     property var optionsOf: null
-    /// Whether to start in the field with the topic's name.
-    property bool optionsAtName: false
-    function showOptions(server, topic, atName) {
-        optionsAtName = atName === true
+    function showOptions(server, topic) {
         optionsOf = { server: server, topic: topic }
         view = "options"
     }
@@ -813,7 +810,6 @@ QtObject {
                 const look = topicLook(server, topic.name)
                 setTopicLook(server, topic.name, null)
                 setTopicLook(server, name, look)
-                optionsAtName = false
                 if (optionsOf?.topic === topic.name) optionsOf = { server: server, topic: name }
                 if (current?.server === server && current.topic === topic.name) {
                     current = { server: server, topic: name }

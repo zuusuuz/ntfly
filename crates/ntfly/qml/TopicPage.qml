@@ -19,16 +19,10 @@ Page {
         // Just after a rename, the list of topics does not have the new name yet.
         if (topic.name !== "") label.text = topic.display_name ?? ""
     }
-    Component.onCompleted: start()
-    function start() {
-        fill()
-        if (!App.optionsAtName) return
-        name.forceActiveFocus()
-        name.selectAll()
-    }
+    Component.onCompleted: fill()
     Connections {
         target: App
-        function onOptionsOfChanged() { page.start() }
+        function onOptionsOfChanged() { page.fill() }
     }
 
     Section {
