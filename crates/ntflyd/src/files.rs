@@ -550,6 +550,28 @@ mod tests {
         assert!(has_program("txt") && !has_program("ntfly-knows-none"));
     }
 
+    /// Windows refuses to delete files that cannot be written to, unless it is asked in the right way.
+    #[test]
+    fn forgets_documents() {
+        let files = Files::new(std::env::temp_dir().join(format!("ntfly-forget-{:08x}", fastrand::u32(..))));
+        let (server, url) = ("https://s", "https://s/file/a");
+        let about: Attachment = serde_json::from_value(serde_json::json!({ "name": "a.txt", "url": url })).unwrap();
+        let part = files.part(server, url).unwrap();
+        fs::write(&part, "private").unwrap();
+        let copy = put_document(&part, &files.folder(server, url), &about, Document::Text).unwrap();
+        assert_eq!(files.find(server, &about).unwrap(), Some(copy));
+        files.forget(&[(server.into(), url.into())]);
+        assert_eq!(fs::read_dir(&files.dir).unwrap().count(), 0, "the copy is still there");
+
+        // Nor does one stay that was about to get its name.
+        fs::write(&part, "private").unwrap();
+        let mut rights = fs::metadata(&part).unwrap().permissions();
+        rights.set_readonly(true);
+        fs::set_permissions(&part, rights).unwrap();
+        fs::remove_file(&part).unwrap();
+        fs::remove_dir_all(&files.dir).unwrap();
+    }
+
     #[test]
     fn finds_formulas() {
         for plain in [
