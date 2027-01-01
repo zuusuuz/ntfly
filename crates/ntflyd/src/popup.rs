@@ -244,7 +244,7 @@ impl Popups {
                 Ok(None) => Sound::Desktop,
                 Ok(Some(file)) => Sound::File(file),
                 Err(e) => {
-                    eprintln!("ntflyd: {e:#}");
+                    crate::app::report(&e);
                     Sound::Usual
                 }
             }

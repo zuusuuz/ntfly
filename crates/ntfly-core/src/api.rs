@@ -264,7 +264,28 @@ pub enum Request {
     },
     /// Asks GitHub for the newest version now. It is in [`State`] afterwards.
     CheckForUpdates,
+    SaveLog {
+        on: bool,
+    },
+    DeleteLog,
     Quit,
+}
+
+impl Request {
+    /// What kind of request it is, without anything that it is about.
+    pub fn name(&self) -> String {
+        struct Start(String);
+        impl std::fmt::Write for Start {
+            fn write_str(&mut self, part: &str) -> std::fmt::Result {
+                self.0 += part;
+                // The name comes first, and the rest need not be made.
+                Err(std::fmt::Error)
+            }
+        }
+        let mut start = Start(String::new());
+        let _ = std::fmt::Write::write_fmt(&mut start, format_args!("{self:?}"));
+        start.0
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
@@ -351,6 +372,7 @@ pub struct State {
     pub rules: Vec<Rule>,
     pub lock: LockState,
     pub updates: UpdateState,
+    pub log: LogState,
     pub starts_at_login: bool,
     /// Whether the file managers offer to send files.
     pub send_from_files: bool,
@@ -368,6 +390,13 @@ pub struct UpdateState {
     pub latest: String,
     /// When that was found out, or 0.
     pub checked: i64,
+}
+
+#[derive(Debug, Serialize)]
+pub struct LogState {
+    pub on: bool,
+    /// Where the log is. There is none before it was first turned on.
+    pub file: Option<PathBuf>,
 }
 
 #[derive(Debug, Serialize)]

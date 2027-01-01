@@ -50,6 +50,9 @@ after = 5                      # minutes without use after which locked topics c
 [updates]
 check = true                   # ask GitHub once a day for a newer version of Ntfly
 
+[log]
+on = false                     # true: write a log file, ntfly.log, beside the history
+
 [history]
 days = 90                      # 0 keeps everything
 deleted_days = 30              # how long deleted messages can be brought back

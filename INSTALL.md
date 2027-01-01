@@ -271,6 +271,8 @@ To move to another computer, use "Export and import" under Settings, "Servers an
 
 ## Troubleshooting
 
+**Something does not work, and nothing here fits.** Turn on "Write a log file" under Settings, "About", let the problem happen again, and choose "Open log". The log says, for example, why a message showed no popup. It has no message texts, logins, server addresses or topic names in it, and is never larger than 5 MB. It is off until you turn it on. Have a look at it before you share it, all the same.
+
 **Messages come late or in bursts.** ntfy is probably behind a proxy without WebSocket support. In Nginx Proxy Manager, turn on "Websockets Support" on the proxy host.
 
 **There is no tray icon in GNOME.** GNOME shows none by itself. Install the extension [AppIndicator and KStatusNotifierItem Support](https://extensions.gnome.org/extension/615/appindicator-support/). Without the icon, Ntfly still shows popups.

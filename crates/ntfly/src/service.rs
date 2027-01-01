@@ -24,6 +24,7 @@ use tokio::{
 use zbus::{Connection, OwnedVariant, Variant, fdo, interface, proxy};
 
 use crate::prefs;
+use crate::talk::told;
 pub use crate::talk::{Answer, Ask, News};
 
 type Tell = Arc<dyn Fn(News) + Send + Sync>;
@@ -203,14 +204,14 @@ async fn run(
                             "" => keyring::remove(&server).await,
                             secret => keyring::store(&server, secret).await,
                         };
-                        tell(News::Reply(id, done.map(|()| "null".into()).map_err(|e| format!("{e:#}"))));
+                        tell(News::Reply(id, done.map(|()| "null".into()).map_err(told)));
                     });
                 }
                 Ask::LoadLogin(id, server) => {
                     let tell = tell.clone();
                     pending.spawn(async move {
                         let secret = keyring::load(&server).await.map(|secret| serde_json::json!(secret).to_string());
-                        tell(News::Reply(id, secret.map_err(|e| format!("{e:#}"))));
+                        tell(News::Reply(id, secret.map_err(told)));
                     });
                 }
                 // Neither is among the pending ones, which the window waits for when it closes.

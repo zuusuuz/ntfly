@@ -33,6 +33,7 @@ use windows::{
     core::w,
 };
 
+use crate::talk::told;
 pub use crate::talk::{Answer, Ask, News};
 
 type Tell = Arc<dyn Fn(News) + Send + Sync>;
@@ -243,11 +244,11 @@ async fn talk(mut line: Line, asks: &mut UnboundedReceiver<Ask>, tell: &Tell) ->
                             "" => keyring::remove(&server).await,
                             secret => keyring::store(&server, secret).await,
                         };
-                        tell(News::Reply(id, stored.map(|()| "null".into()).map_err(|e| format!("{e:#}"))));
+                        tell(News::Reply(id, stored.map(|()| "null".into()).map_err(told)));
                     }
                     Ask::LoadLogin(id, server) => {
                         let secret = keyring::load(&server).await.map(|secret| json!(secret).to_string());
-                        tell(News::Reply(id, secret.map_err(|e| format!("{e:#}"))));
+                        tell(News::Reply(id, secret.map_err(told)));
                     }
                     // Qt shows the dialogs of Windows itself, once it hears that nobody else does.
                     Ask::PickFile(id, ..) | Ask::PickPlace(id, ..) => {

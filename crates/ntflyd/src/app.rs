@@ -11,13 +11,14 @@ use std::{
 use anyhow::{Context, Result, bail};
 use ntfly_core::{
     api::{
-        self, Found, LockState, MessageView, Publish, Request, ServerState, State, TopicState, UpdateState,
+        self, Found, LockState, LogState, MessageView, Publish, Request, ServerState, State, TopicState, UpdateState,
         pending_login,
     },
     codes,
     config::{Auth, Config, Effect, Rule, Server, Topic, minutes},
     keyring,
     lock::Lock,
+    log,
     message::{Action, Event, Media, Message, is_safe_link},
     store::{Change, Filter, Plan, Store},
     transfer::Export,
@@ -114,6 +115,9 @@ pub struct App {
 
 pub async fn run(config_path: PathBuf, data: &Path) -> Result<()> {
     let config = Config::load(&config_path)?;
+    let desktop = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
+    log::prepare("service", data, format!("Ntfly {} on {} {desktop}", ntfly_core::VERSION, std::env::consts::OS));
+    log::follow(&config);
     let (requests, mut asked) = mpsc::unbounded_channel();
     let bus = bus::start(requests).await?;
 
@@ -122,7 +126,7 @@ pub async fn run(config_path: PathBuf, data: &Path) -> Result<()> {
     let pin = data.join("pin.json");
     let lock = Lock::load(&pin).or_else(|e| {
         // Messages must still come. Locked topics stay locked until there is a new PIN.
-        eprintln!("ntflyd: {e:#}");
+        report(&e);
         std::fs::rename(&pin, pin.with_extension("damaged"))?;
         Lock::load(&pin)
     })?;
@@ -130,7 +134,7 @@ pub async fn run(config_path: PathBuf, data: &Path) -> Result<()> {
     let tray = match Tray::start(&bus, commands).await {
         Ok(tray) => Some(tray),
         Err(e) => {
-            eprintln!("ntflyd: running without a tray icon: {e:#}");
+            report(&e.context("running without a tray icon"));
             None
         }
     };
@@ -206,13 +210,14 @@ pub async fn run(config_path: PathBuf, data: &Path) -> Result<()> {
     if let Some(tray) = &app.tray {
         tray.shutdown().await;
     }
+    log::note("stopped");
     Ok(())
 }
 
 impl App {
     fn log<T>(&self, result: Result<T>) {
         if let Err(e) = result {
-            eprintln!("ntflyd: {e:#}");
+            report(&e);
         }
     }
 
@@ -292,6 +297,8 @@ impl App {
             | Request::PreviewImport { .. }
             | Request::SaveUpdates { .. }
             | Request::CheckForUpdates
+            | Request::SaveLog { .. }
+            | Request::DeleteLog
             | Request::Quit => false,
             // These check the PIN themselves, or need none.
             Request::SetPin { .. }
@@ -318,6 +325,16 @@ impl App {
     }
 
     async fn handle(self: Rc<Self>, request: Request) -> Result<String> {
+        // Many servers tell no limits, and the window asks again and again.
+        let name = (!matches!(request, Request::Limits { .. })).then(|| request.name());
+        let result = self.follow(request).await;
+        if let (Err(e), Some(name)) = (&result, name) {
+            log::problem(&format!("the window asked for {name}"), format!("{e:#}"));
+        }
+        result
+    }
+
+    async fn follow(self: Rc<Self>, request: Request) -> Result<String> {
         self.busy.notify_one();
         self.guard(&request)?;
         match request {
@@ -605,6 +622,8 @@ impl App {
                     self.updates.set_announced(&version)?;
                 }
             }
+            Request::SaveLog { on } => self.change_config(|config| config.log.on = on)?,
+            Request::DeleteLog => log::delete().context("cannot delete the log")?,
             Request::Quit => {}
         }
         self.update_connections();
@@ -654,6 +673,7 @@ impl App {
                 latest: self.updates.latest(),
                 checked: self.updates.checked(),
             },
+            log: LogState { on: config.log.on, file: log::file() },
             send_from_files: desktop::sends_from_files(),
             starts_at_login: desktop::starts_at_login(),
             deleted: store.count_deleted(&self.closed_topics()).unwrap_or(0),
@@ -714,6 +734,7 @@ impl App {
         let mut config = self.config.borrow().clone();
         change(&mut config);
         config.save(&self.config_path)?;
+        log::follow(&config);
         self.config.replace(config);
         Ok(())
     }
@@ -893,7 +914,23 @@ impl App {
                     Some(_) => false,
                     None => !topic.is_muted(now()) && m.priority() >= least && !held,
                 };
-                Ok(wanted && !quiet && !self.is_paused() || origin == Origin::Test)
+                let show = wanted && !quiet && !self.is_paused() || origin == Origin::Test;
+                let why = match ruling {
+                    _ if show => "showing a popup",
+                    _ if first_fetch => "no popup: it is older than the topic here",
+                    _ if origin == Origin::Here => "no popup: it was sent from here",
+                    _ if quiet => "no popup: its topic is on screen",
+                    Some(Effect::Always) => "no popup: popups are paused",
+                    Some(_) => "no popup: a rule says so",
+                    None if topic.is_muted(now()) => "no popup: its topic is muted",
+                    None if m.priority() < least => "no popup: its priority is too low",
+                    None if held => "no popup: it is a quiet hour",
+                    None => "no popup: popups are paused",
+                };
+                let place = log::place(server, &m.topic);
+                let file = if m.attachment.is_some() { " with a file" } else { "" };
+                log::note(format!("message in {place}, priority {}{file}, {why}", m.priority()));
+                Ok(show)
             }
         }
     }
@@ -984,7 +1021,7 @@ impl App {
         match picture {
             Some(Ok(picture)) => topic.icon_image = Some(picture),
             // The popup matters more than its colour.
-            Some(Err(e)) => eprintln!("ntflyd: {e:#}"),
+            Some(Err(e)) => report(&e),
             None => {}
         }
         topic
@@ -1273,6 +1310,7 @@ impl App {
     async fn watch_sleep(self: Rc<Self>) {
         // Where the system does not tell, a lost connection is still noticed by its silence.
         desktop::watch_sleep(|| {
+            log::note("the computer woke up");
             self.lock.close();
             self.resumed.notify_waiters();
             let app = self.clone();
@@ -1335,6 +1373,7 @@ impl App {
             Err(e) => {
                 let label = action.map_or(if key == COPY { "Copy" } else { "Open" }, |a| a.label.as_str());
                 eprintln!("ntflyd: action failed: {e:#}");
+                log::problem("action failed", format!("{e:#}"));
                 self.log(self.popups.show_problem(&shown.topic, &format!("\"{label}\" did not work: {e}")).await);
             }
         }
@@ -1370,6 +1409,12 @@ impl App {
         self.refresh().await;
         Ok(())
     }
+}
+
+/// Says what went wrong, in the terminal and in the log.
+pub fn report(e: &anyhow::Error) {
+    eprintln!("ntflyd: {e:#}");
+    log::problem("problem", format!("{e:#}"));
 }
 
 fn same_message(a: &Publish, b: &Publish) -> bool {

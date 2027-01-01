@@ -10,6 +10,8 @@ Column {
     readonly property string screen: Qt.platform.pluginName === "xcb" ? "X11" : Qt.platform.pluginName.startsWith("wayland") ? "Wayland" : ""
     property bool checking: false
     property string updateProblem
+    readonly property bool hasLog: (App.log?.file ?? null) !== null
+    property string logProblem
     readonly property var facts: [
         { name: "Window", value: App.about.version + (App.about.package ? ` (${App.about.package})` : "") },
         { name: "Background service", value: App.restarting ? "Restarting…" : !App.backend.connected || !App.ready ? "Not connected"
@@ -80,9 +82,37 @@ Column {
                 }
             }
         }
-        Btn {
-            text: "Copy details"
-            onClicked: App.copyText(page.facts.map((fact) => `${fact.name}: ${fact.value}`).join("\n"))
+        Flow {
+            width: parent.width
+            spacing: 8
+            Btn {
+                text: "Copy details"
+                onClicked: App.copyText(page.facts.map((fact) => `${fact.name}: ${fact.value}`).join("\n"))
+            }
+            Btn {
+                enabled: page.hasLog
+                text: "Open log"
+                onClicked: App.openFile(App.log.file)
+            }
+            Btn {
+                enabled: page.hasLog
+                text: "Delete log"
+                onClicked: App.ask({ do: "delete_log" }, (ok, why) => page.logProblem = ok ? "" : why)
+            }
+        }
+        Toggle {
+            width: parent.width
+            enabled: App.ready && App.log !== undefined
+            text: "Write a log file"
+            help: "Notes what Ntfly does and what goes wrong, for finding the cause of a problem. The file never gets larger than 5 MB: the oldest lines go first. It leaves out message texts, logins, server addresses and topic names, which get numbers instead."
+            value: App.log?.on ?? false
+            onFlipped: (on) => App.ask({ do: "save_log", on: on }, (ok, why) => page.logProblem = ok ? "" : why)
+        }
+        Words {
+            visible: text !== ""
+            width: parent.width
+            text: page.logProblem
+            color: Theme.colors.hot
         }
     }
 
@@ -147,7 +177,7 @@ Column {
         }
         Setting {
             name: "Report a problem"
-            help: "Needs a GitHub account. Please add the details from “Copy details” above."
+            help: "Needs a GitHub account. Please add the details from “Copy details” above, and the log if you have one."
             Btn { text: "Open issues"; onClicked: App.openLink(`${page.home}/issues`) }
         }
         Setting {

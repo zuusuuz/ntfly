@@ -53,6 +53,11 @@ QtObject {
     property var lock: ({ pin: false, salt: "", open: false, after: 5 })
     readonly property string lockPath: "M4 8h10v7.500H4zM6 8V5.500a3 3 0 0 1 6 0V8M9 11v1.500"
     readonly property string openLockPath: "M4 8h10v7.500H4zM6 8V5a3 3 0 0 1 5.800-1.100M9 11v1.500"
+    /// The log file: whether it is on, and where it is, if there is one. An older service has none.
+    property var log: ({ on: false, file: null })
+    /// The log leaves these out, and the window writes into it as well.
+    readonly property string logged: [log?.on].concat(servers.map((s) => [s.server.url, s.server.username, ...s.topics.map((t) => [t.name, t.display_name])])).join("\n")
+    onLoggedChanged: backend.followLog()
     property bool startsAtLogin: false
     /// Newer versions of Ntfly: whether to look for them every day, the newest one, and when that was
     /// found out. An older service knows nothing of it.
@@ -312,7 +317,7 @@ QtObject {
         ask({ do: "state" }, (ok, state) => {
             if (!ok) return
             // Only what is different, so that nothing on screen is made anew without a reason.
-            for (const part of ["servers", "popups", "history", "quiet", "codes", "rules", "lock", "updates"]) {
+            for (const part of ["servers", "popups", "history", "quiet", "codes", "rules", "lock", "log", "updates"]) {
                 if (JSON.stringify(app[part]) !== JSON.stringify(state[part])) app[part] = state[part]
             }
             serviceVersion = state.version ?? ""
