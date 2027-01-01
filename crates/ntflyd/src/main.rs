@@ -93,7 +93,7 @@ async fn run() -> Result<()> {
         }
         ["logout", url] => keyring::remove(url.trim_end_matches('/')).await,
         ["--version" | "-V"] => {
-            println!("ntflyd {}", env!("CARGO_PKG_VERSION"));
+            println!("ntflyd {}", ntfly_core::VERSION);
             Ok(())
         }
         ["--help" | "-h"] => {
