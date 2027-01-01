@@ -23,6 +23,7 @@ name = "example-topic"
 # min_priority = 1             # 1 to 5; lower messages show no popup
 # sound = "chime"              # instead of the sound below
 # stay_priority = 1            # instead of the one below
+# always_pictures = true       # load all its pictures without asking, even from your home network
 # silence_after = 1440         # warn when nothing came for this many minutes
 # silence_by = "08:00"         # or: warn at this time when nothing came since the day before
 # locked = true                # its messages need the PIN, which is chosen in the window

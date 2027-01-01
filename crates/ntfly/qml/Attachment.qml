@@ -20,7 +20,10 @@ Column {
     readonly property bool isTimed: file.media === "video" || file.media === "audio"
 
     spacing: 6
-    Component.onCompleted: if (App.showsPicture(message)) load(undefined, false)
+    Component.onCompleted: if (shows) load(undefined, false)
+    /// The user can also allow it while the message is there already.
+    readonly property bool shows: App.showsPicture(message)
+    onShowsChanged: if (shows && copy === "" && !busy) load(undefined, false)
     readonly property bool isGiphy: App.isGiphy(file)
 
     /// The height that is kept free for a picture until it is there.
@@ -36,7 +39,7 @@ Column {
 
     readonly property string key: message.server + message.topic + message.sequence
 
-    /// Without being asked to, the service fetches nothing from the home network.
+    /// Without being asked to, the service fetches nothing from the home network, unless the topic allows it.
     function load(then, asked) {
         if (isGiphy) {
             moves = true

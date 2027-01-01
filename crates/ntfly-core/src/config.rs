@@ -287,6 +287,10 @@ pub struct Topic {
     /// Like [`Popups::stay_priority`], for this topic alone.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stay_priority: Option<u8>,
+    /// Load its pictures without being asked, wherever they are, even in the home network. Only for topics
+    /// whose senders the user trusts.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub always_pictures: bool,
     /// Which icon the window draws for it: the name of one of ours, `text:` and up to two characters,
     /// or `image` for `icon_image` itself. Empty means the usual one.
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -321,6 +325,7 @@ impl Topic {
             min_priority: lowest(),
             sound: String::new(),
             stay_priority: None,
+            always_pictures: false,
             icon: String::new(),
             icon_color: String::new(),
             icon_image: None,

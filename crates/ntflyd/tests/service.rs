@@ -559,6 +559,27 @@ async fn shows_updates_and_survives_a_restart() {
     setup.publish(link("not wanted")).await;
     assert_eq!(setup.popup(base + 2).await.body, "not wanted\nAttachment: a.gif");
     assert!(start.elapsed() < Duration::from_secs(2));
+    // A topic can allow it for itself.
+    let allow = |on| json!({"do": "save_topic", "server": setup.url, "topic": {"name": "home", "always_pictures": on}});
+    ask(allow(true)).await.unwrap();
+    let poster = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let at = poster.local_addr().unwrap();
+    std::thread::spawn(move || {
+        use std::io::{Read, Write};
+        for visitor in poster.incoming() {
+            let mut visitor = visitor.unwrap();
+            let _ = visitor.read(&mut [0; 2000]).unwrap();
+            let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", PICTURE.len());
+            visitor.write_all(&[head.as_bytes(), PICTURE].concat()).unwrap();
+        }
+    });
+    let poster = format!("http://{at}/poster.png");
+    setup.publish(json!({"topic": "home", "message": "a film", "attach": poster})).await;
+    let popup = setup.popup(base + 3).await;
+    assert_eq!(popup.body, "a film");
+    assert!(popup.image.is_some() || !popup.files.is_empty(), "{popup:?}");
+    ask(allow(false)).await.unwrap();
+    let base = base + 1;
     ask(json!({"do": "save_popups", "popups": {"elsewhere": true}})).await.unwrap();
     let gone = setup.publish(link("gone")).await;
     setup.http.delete(format!("{}/home/{gone}", setup.url)).send().await.unwrap();

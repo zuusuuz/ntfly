@@ -178,15 +178,12 @@ QtObject {
 
     /// The topic whose options are open: { server, topic }.
     property var optionsOf: null
-    /// The field there to start in: "label", "name" or empty.
-    property string optionsAt: ""
-    function showOptions(server, topic, at) {
-        optionsAt = at ?? ""
+    function showOptions(server, topic) {
         optionsOf = { server: server, topic: topic }
         view = "options"
     }
 
-    /// Asks the user first: { title, text, yes, run }.
+    /// Asks the user first: { title, text, yes, run }, and `harmless` if it is easy to take back.
     signal confirm(var question)
     /// Shows a dialog to pick a file with, where the desktop offers none.
     signal pickHere(string title, string saves, var done)
@@ -566,9 +563,9 @@ QtObject {
     property var usedSamples: []
 
     /// Only pictures that the ntfy server keeps are shown at once. Others would tell a stranger that the message
-    /// was read, unless the user has said that this is fine. A GIF that was sent from here has been seen already.
+    /// was read, unless the user has said that this is fine, for all topics or for this one. A GIF that was sent from here has been seen already.
     function showsPicture(m) {
-        return m.file?.media === "image" && (m.file.on_server || popups.elsewhere || isGiphy(m.file) && m.sent)
+        return m.file?.media === "image" && (m.file.on_server || popups.elsewhere || findTopic(m.server, m.topic)?.always_pictures === true || isGiphy(m.file) && m.sent)
     }
     /// Giphy does not allow copies, so its GIFs always come from there.
     function isGiphy(file) {
@@ -705,6 +702,7 @@ QtObject {
         return Object.assign({
             name: topic.name, display_name: topic.display_name ?? "", muted: topic.muted, muted_until: topic.muted_until ?? 0,
             min_priority: topic.min_priority, sound: topic.sound ?? "", stay_priority: topic.stay_priority ?? null,
+            always_pictures: topic.always_pictures === true,
             locked: topic.locked === true, locked_popup_text: topic.locked_popup_text === true,
             silence_after: topic.silence_after ?? 0, silence_by: topic.silence_by ?? "",
             icon: topic.icon ?? "", icon_color: topic.icon_color ?? "", icon_image: topic.icon_image ?? null
@@ -767,6 +765,15 @@ QtObject {
         if (lock.pin) run()
         else askPin("choose", run)
     }
+    function askToLock(server, name) {
+        confirm({
+            title: `Lock ${labelOf(server, name)} with a PIN?`, yes: "Lock topic", harmless: true,
+            text: (lock.pin ? "The messages of this topic are hidden until you enter your PIN. "
+                : "You choose a PIN next. The messages of this topic are then hidden until you enter the PIN. ")
+                + "You can turn the lock off again in Topic Settings.",
+            run: () => lockTopic(server, name)
+        })
+    }
     function saveLock(change) {
         const next = Object.assign({ after: lock.after }, change)
         ask({ do: "save_lock", lock: next }, (ok, why) => { if (!ok) say(why) })
@@ -804,7 +811,6 @@ QtObject {
                 const look = topicLook(server, topic.name)
                 setTopicLook(server, topic.name, null)
                 setTopicLook(server, name, look)
-                optionsAt = ""
                 if (optionsOf?.topic === topic.name) optionsOf = { server: server, topic: name }
                 if (current?.server === server && current.topic === topic.name) {
                     current = { server: server, topic: name }

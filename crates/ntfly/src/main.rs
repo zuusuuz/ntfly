@@ -76,6 +76,7 @@ fn main() -> ExitCode {
     if let Some(mut engine) = engine.as_mut() {
         // Qt looks here by itself only since 6.5.
         engine.as_mut().add_import_path(&QString::from("qrc:/qt/qml"));
+        backend::qobject::let_gifs_loop(engine.as_mut());
         engine.load(&QUrl::from("qrc:/qt/qml/io/github/zuusuuz/ntfly/qml/Main.qml"));
     }
     if !service::is_started() {

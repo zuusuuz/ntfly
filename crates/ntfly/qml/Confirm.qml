@@ -10,12 +10,14 @@ T.Popup {
     property string text
     property string yes
     property var run: null
+    property bool harmless: false
 
     function ask(question) {
         title = question.title
         text = question.text
         yes = question.yes
         run = question.run
+        harmless = question.harmless === true
         open()
     }
 
@@ -78,7 +80,7 @@ T.Popup {
                     text: confirm.yes
                     pad: 18
                     weight: Font.DemiBold
-                    ink: Theme.colors.hot
+                    ink: confirm.harmless ? Theme.card.text : Theme.colors.hot
                     onClicked: { confirm.close(); confirm.run() }
                     Keys.onReturnPressed: clicked()
                 }

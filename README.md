@@ -120,7 +120,7 @@ makepkg -si
 3. Turn on "Start when you log in" under Settings, "General", if you want Ntfly to be there from the start.
 4. Close the window. Popups keep coming, and a click on the tray icon opens the window again. To stop Ntfly altogether, choose "Quit" in the tray icon's menu.
 
-The three dots beside a topic open its menu: friendly name, mute, test notification, options, and the PIN lock.
+The three dots beside a topic open its menu: test notification, mute, the PIN lock, and "Topic Settings" with everything else, such as the friendly name and the icon.
 
 Is ntfy behind a proxy? Turn on the proxy's WebSocket support (in Nginx Proxy Manager: "Websockets Support" on the proxy host). Without it, many proxies hold messages back.
 
@@ -144,7 +144,7 @@ The PIN is for people who look at your screen or use your session. It does not e
 ## Security and privacy
 
 - Logins are kept in the desktop's keyring or Windows' Credential Manager, never in a file.
-- Pictures from servers other than your ntfy server load only when you ask, because loading them tells their server that you read the message.
+- Pictures from servers other than your ntfy server load only when you ask, because loading them tells their server that you read the message. You can allow them for all topics, or for a single topic that you trust.
 - Messages cannot start programs, and can only open `http`, `https` and `mailto` links.
 - Messages in the history are not encrypted on the disk.
 
