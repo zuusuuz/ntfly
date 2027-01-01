@@ -513,6 +513,42 @@ async fn shows_updates_and_survives_a_restart() {
     }
     let base = base + 2;
 
+    // A GIF without a text says nothing of its own, neither here nor in other apps. One from before that,
+    // which ntfy gave a word, does not show it, and the same word by the user stays.
+    let gif = json!({"url": "https://media1.giphy.com/media/a/giphy.gif", "name": "Happy “Café” GIF by A & B "});
+    let old = json!({"topic": "home", "attach": gif["url"], "filename": gif["name"], "markdown": true});
+    let base = base + 2;
+    for (i, (text, body, shown)) in [
+        (Some(""), "GIF", 0),
+        (None, "GIF", 0),
+        (Some("triggered"), "triggered\nGIF", 1),
+        (Some("**Hi**"), "<b>Hi</b>\nGIF", 1),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        match text {
+            Some(text) => {
+                let request = json!({"do": "publish", "server": setup.url, "topic": "home", "message": text, "attach": gif, "test": true});
+                ask(request).await.unwrap();
+            }
+            None => drop(setup.publish(old.clone()).await),
+        }
+        assert_eq!(setup.popup(base + i).await.body, body, "{text:?}");
+        let newest = list("home", "").await[0].clone();
+        assert_eq!(newest["parts"].as_array().unwrap().len(), shown, "{newest}");
+        assert!(text.is_some() || newest["brief"] == "A file", "{newest}");
+        let sent = setup.http.get(format!("{}/home/json?poll=1&since=latest", setup.url)).send().await.unwrap();
+        let sent: serde_json::Value = serde_json::from_slice(&sent.bytes().await.unwrap()).unwrap();
+        let name = sent["attachment"]["name"].as_str().unwrap();
+        let for_others = match text {
+            Some("") => format!("You received a file: {name}"),
+            text => text.unwrap_or("triggered").to_owned(),
+        };
+        assert_eq!(sent["message"], for_others);
+    }
+    let base = base + 2;
+
     // One from another server only if the user wants that, and a popup does not wait long for it.
     let slow = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let address = format!("http://{}/a.gif", slow.local_addr().unwrap());
