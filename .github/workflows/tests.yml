@@ -25,6 +25,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       NTFY: v2.41.0
+      NTFY_SUM: 6ae74a3d33d939d02c771c13804b4dbced9120803c48663f0c2c3b0f837a53c6
     steps:
       - uses: actions/checkout@v7
       - uses: actions/cache@v6
@@ -36,6 +37,8 @@ jobs:
       - name: Get ntfy
         run: |
           mkdir ../ntfy
-          curl -fsSL "https://github.com/binwiederhier/ntfy/releases/download/$NTFY/ntfy_${NTFY#v}_linux_amd64.tar.gz" | tar xz -C ../ntfy --strip-components=1
+          curl -fsSL "https://github.com/binwiederhier/ntfy/releases/download/$NTFY/ntfy_${NTFY#v}_linux_amd64.tar.gz" -o ../ntfy.tar.gz
+          echo "$NTFY_SUM  ../ntfy.tar.gz" | sha256sum -c
+          tar xzf ../ntfy.tar.gz -C ../ntfy --strip-components=1
       - name: Test
         run: NTFY_BIN="$PWD/../ntfy/ntfy" dbus-run-session -- cargo test --locked -p ntfly-core -p ntflyd --features ntfly-core/desktop -- --include-ignored

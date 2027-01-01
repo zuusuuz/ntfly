@@ -28,6 +28,10 @@ T.AbstractButton {
     property string tail
     /// What an icon button does, shown while the mouse rests on it.
     property string tip
+    /// The address that it opens, shown at the edge of the window.
+    property string link
+    readonly property bool pointed: link !== "" && enabled && (hovered || visualFocus)
+    onPointedChanged: App.pointAt(control, pointed ? link : "")
 
     implicitHeight: look.control
     implicitWidth: path !== "" ? implicitHeight : (emoji !== "" ? parts.implicitWidth : label.implicitWidth) + 2 * pad

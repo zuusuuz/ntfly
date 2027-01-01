@@ -1,4 +1,4 @@
-//! Where things are kept on Windows.
+//! Where things are kept on Windows, and where its libraries come from.
 
 use std::{env, fs, path::PathBuf};
 
@@ -19,4 +19,10 @@ pub fn data() -> Result<PathBuf> {
 fn folder(variable: &str) -> Result<PathBuf> {
     let dir = env::var_os(variable).map(PathBuf::from).filter(|dir| dir.is_absolute());
     Ok(dir.with_context(|| format!("{variable} is not set"))?.join("ntfly"))
+}
+
+/// Keeps Windows from loading libraries out of the folder that the program was started in, which may hold anything.
+pub fn ignore_planted_libraries() {
+    // SAFETY: the text is a constant. Without success, all is as before.
+    let _ = unsafe { windows::Win32::System::LibraryLoader::SetDllDirectoryW(windows::core::w!("")) };
 }

@@ -212,18 +212,22 @@ fn has_tag(text: &str, tag: &str) -> bool {
     text.as_bytes().windows(tag.len()).any(|part| part.eq_ignore_ascii_case(tag.as_bytes()))
 }
 
+fn last_tag(text: &str, tag: &str) -> Option<usize> {
+    text.as_bytes().windows(tag.len()).rposition(|part| part.eq_ignore_ascii_case(tag.as_bytes()))
+}
+
 /// Where a whole HTML document begins. It may follow some text, but not inside a line or a code box.
 fn document(text: &str) -> Option<usize> {
     let mut at = 0;
+    // Looked for once, because there can be many lines that seem to begin a document.
+    let last = ["<body", "<head", "</html"].iter().filter_map(|tag| last_tag(text, tag)).max();
     for line in text.split_inclusive('\n') {
         let inner = line.trim_start_matches(|c: char| c.is_whitespace() || c == '\u{feff}');
         let begins = |tag: &str| inner.get(..tag.len()).is_some_and(|part| part.eq_ignore_ascii_case(tag));
         if inner.starts_with("```") || inner.starts_with("~~~") {
             return None;
         }
-        if begins("<!doctype html")
-            || begins("<html") && ["<body", "<head", "</html"].iter().any(|tag| has_tag(&text[at..], tag))
-        {
+        if begins("<!doctype html") || begins("<html") && last.is_some_and(|last| last >= at) {
             return Some(at + line.len() - inner.len());
         }
         at += line.len();

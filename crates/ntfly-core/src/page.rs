@@ -175,9 +175,9 @@ impl<'a> Parts<'a> {
                         Some((Event::SoftBreak | Event::HardBreak, _)) => Some(false),
                         _ => None,
                     };
-                    let in_paragraph = self.in_paragraph();
-                    let (Some(count), Some(begins), Some(ends), true) = (line_of(text), begins, ends, in_paragraph)
-                    else {
+                    // Only lines are worth looking back for. Long messages have thousands of pieces.
+                    let count = line_of(text).filter(|_| self.in_paragraph());
+                    let (Some(count), Some(begins), Some(ends)) = (count, begins, ends) else {
                         self.events.push(event);
                         continue;
                     };

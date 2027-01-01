@@ -20,6 +20,7 @@ pub mod parts;
 pub mod pipe;
 #[cfg(all(unix, feature = "desktop"))]
 pub mod portal;
+pub mod private;
 #[cfg(unix)]
 pub mod programs;
 pub mod render;

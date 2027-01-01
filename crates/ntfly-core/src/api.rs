@@ -21,6 +21,9 @@ use crate::{
 /// The app's id, and the bus name of the background service.
 pub const APP_ID: &str = "io.github.zuusuuz.Ntfly";
 pub const SERVICE_PATH: &str = "/io/github/zuusuuz/Ntfly";
+/// What the window should open at is in this variable, as JSON with the server, the topic and the search. Unlike
+/// arguments, other users of the computer cannot read it.
+pub const OPEN_VARIABLE: &str = "NTFLY_OPEN";
 /// The bus name of the window, while it is open.
 pub const WINDOW_NAME: &str = "io.github.zuusuuz.Ntfly.Window";
 pub const WINDOW_PATH: &str = "/io/github/zuusuuz/Ntfly/Window";
@@ -119,6 +122,9 @@ pub enum Request {
         /// Fetch it even if it is not on the ntfy server.
         #[serde(default)]
         anywhere: bool,
+        /// The user asked for this very file. Otherwise, it is not fetched from computers in the home network.
+        #[serde(default)]
+        asked: bool,
     },
     /// Saves the file that came with a message, of whatever kind.
     SaveFile {
@@ -517,6 +523,8 @@ pub struct ActionView {
     pub label: String,
     /// The link to open or the text to copy.
     pub value: Option<String>,
+    /// Where an `http` button sends its request. The sender chose its label, which may say anything.
+    pub address: Option<String>,
 }
 
 /// A message in a single line.
@@ -576,15 +584,16 @@ impl MessageView {
 }
 
 fn action_view(index: usize, a: Action) -> Option<ActionView> {
+    let mut address = None;
     let value = match a.action.as_str() {
         "view" => Some(a.url.filter(|url| is_safe_link(url))?),
         "http" => {
-            a.url.filter(|url| is_safe_link(url))?;
+            address = Some(a.url.filter(|url| is_safe_link(url))?);
             None
         }
-        "copy" => Some(a.value?),
+        "copy" => Some(a.text_to_copy()?),
         // `broadcast` exists only on Android.
         _ => return None,
     };
-    Some(ActionView { index, kind: a.action, label: a.label, value })
+    Some(ActionView { index, kind: a.action, label: a.label, value, address })
 }

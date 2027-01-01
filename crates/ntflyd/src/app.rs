@@ -37,6 +37,7 @@ use crate::{
     files::{Files, MAX_UNASKED},
     mark,
     notifier::Notifier,
+    outside::Reach,
     popup::{self, COPY, MISSED, OFFLINE, OPEN_KEY, PIN, Popups, REFUSED, SILENCE, SNOOZE, Shown, UPDATE},
     server,
     tray::{Command, Overview, TopicLine, Tray},
@@ -428,10 +429,15 @@ impl App {
                     &self.closed_topics(),
                 )?);
             }
-            Request::File { server, topic, sequence, anywhere } => {
+            Request::File { server, topic, sequence, anywhere, asked } => {
                 let message = self.store.borrow().find(&server, &topic, &sequence)?.context("the message is gone")?;
                 let file = message.attachment.context("the message has no file")?;
-                let copy = self.files.get(&self.server(&server)?, &file, anywhere, u64::MAX).await?;
+                let reach = match anywhere {
+                    false => Reach::Server,
+                    true if asked => Reach::Anywhere,
+                    true => Reach::Internet,
+                };
+                let copy = self.files.get(&self.server(&server)?, &file, reach, u64::MAX).await?;
                 return Ok(serde_json::to_string(&copy)?);
             }
             Request::Find { search, limit } => {
@@ -1004,7 +1010,7 @@ impl App {
         if file.on_server(&server.url).is_some() {
             let app = self.clone();
             // Without it, the window tries again and shows the reason.
-            spawn_local(async move { app.files.get(&server, &file, false, MAX_UNASKED).await.ok() });
+            spawn_local(async move { app.files.get(&server, &file, Reach::Server, MAX_UNASKED).await.ok() });
         }
     }
 
@@ -1048,17 +1054,16 @@ impl App {
     fn picture(self: &Rc<Self>, server: &str, m: &Message) -> Option<JoinHandle<Option<PathBuf>>> {
         let file = m.attachment.clone().filter(|file| file.media() == Some(Media::Image) && !file.is_from_giphy())?;
         let (server, topic) = (self.server(server).ok()?, self.topic(server, &m.topic)?);
-        let anywhere = {
+        let reach = {
             let options = &self.config.borrow().popups;
             if !options.shows_picture(&topic) || !options.elsewhere && file.on_server(&server.url).is_none() {
                 return None;
             }
-            options.elsewhere
+            if options.elsewhere { Reach::Internet } else { Reach::Server }
         };
         let app = self.clone();
         // Without the picture, the popup names the file.
-        let fetch =
-            async move { app.files.get(&server, &file, anywhere, MAX_UNASKED).await.ok().map(|copy| copy.path) };
+        let fetch = async move { app.files.get(&server, &file, reach, MAX_UNASKED).await.ok().map(|copy| copy.path) };
         Some(spawn_local(fetch))
     }
 
@@ -1585,7 +1590,7 @@ impl App {
                 None => bus::open_window(&self.bus, Some((&shown.server, &shown.topic)), "", token).await,
             },
             Some(a) if a.action == "http" => send_request(a).await,
-            Some(a) if a.action == "copy" => clipboard::copy(&self.bus, a.value.as_deref().unwrap_or_default()).await,
+            Some(a) if a.action == "copy" => clipboard::copy(&self.bus, &a.text_to_copy().unwrap_or_default()).await,
             Some(a) => open_link(a.url.as_deref().unwrap_or_default(), token).await,
         };
         match result {

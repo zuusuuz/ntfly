@@ -17,6 +17,7 @@ mod files;
 mod mark;
 #[cfg_attr(windows, path = "windows/notifier.rs")]
 mod notifier;
+mod outside;
 mod popup;
 #[cfg(windows)]
 #[path = "windows/registry.rs"]
@@ -52,6 +53,8 @@ Usage:
 The configuration file is ";
 
 fn main() -> ExitCode {
+    #[cfg(windows)]
+    ntfly_core::folders::ignore_planted_libraries();
     desktop::prepare();
     // What the user types in a terminal tells by itself when it fails.
     let crashes = if env::args_os().len() < 2 { again::prepare() } else { 0 };

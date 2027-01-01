@@ -585,6 +585,32 @@ Window {
         y: parent.height - height - (window.inTopic && !App.all && !App.closed ? replyBar.height + 34 : 20)
     }
 
+    // Where a link leads, as browsers show it.
+    Rectangle {
+        z: 4
+        visible: App.pointer !== null
+        x: 8
+        y: parent.height - height - 8
+        width: Math.min(address.implicitWidth + 16, parent.width * 0.7)
+        height: address.implicitHeight + 8
+        radius: Theme.square ? 0 : 6
+        color: Theme.colors.tip.bg
+        border.color: Theme.colors.tip.line
+        Text {
+            id: address
+            x: 8
+            y: 4
+            width: parent.width - 16
+            text: App.pointed
+            elide: Text.ElideRight
+            maximumLineCount: 1
+            color: Theme.colors.tip.text
+            font.family: Theme.font
+            font.pixelSize: 12
+            textFormat: Text.PlainText
+        }
+    }
+
     // The sidebar slides over the messages in a narrow window.
     Item {
         anchors.fill: parent

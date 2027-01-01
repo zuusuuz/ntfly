@@ -6,6 +6,8 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
+use ntfly_core::private;
+
 /// Where programs keep their settings.
 #[cfg(unix)]
 pub fn config_dir() -> Option<PathBuf> {
@@ -33,7 +35,7 @@ pub fn data_dir() -> Option<PathBuf> {
 /// A file that does not exist yet, in the folder where the service looks for topic icons.
 pub fn new_icon() -> Option<PathBuf> {
     let folder = data_dir()?.join("icons");
-    fs::create_dir_all(&folder).ok()?;
+    private::make_folder(&folder).ok()?;
     let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?;
     Some(folder.join(format!("{}.png", now.as_micros())))
 }
@@ -44,15 +46,12 @@ fn path() -> Option<PathBuf> {
 
 /// Empty if there are none yet.
 pub fn load() -> String {
-    path().and_then(|path| fs::read_to_string(path).ok()).unwrap_or_default()
+    let Some(path) = path() else { return String::new() };
+    private::close(&path);
+    fs::read_to_string(path).unwrap_or_default()
 }
 
 pub fn save(json: &str) -> io::Result<()> {
     let path = path().ok_or(io::ErrorKind::NotFound)?;
-    if let Some(dir) = path.parent() {
-        fs::create_dir_all(dir)?;
-    }
-    let new = path.with_extension("json.new");
-    fs::write(&new, json)?;
-    fs::rename(new, path)
+    private::write(&path, json.as_bytes())
 }

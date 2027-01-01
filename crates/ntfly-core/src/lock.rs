@@ -6,13 +6,15 @@
 use std::{
     cell::{Cell, RefCell},
     fs,
-    io::{ErrorKind, Write},
+    io::ErrorKind,
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
 
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
+
+use crate::private;
 
 /// How long topics stay open after the window last said that it is still in use. If it crashes, or the
 /// computer sleeps, they are locked again by themselves.
@@ -95,7 +97,7 @@ impl Lock {
         if wait > 0 {
             bail!("Too many wrong PINs. Try again in {}.", span(wait));
         }
-        let right = pin.proof == proof;
+        let right = is_same(&pin.proof, proof);
         if right && pin.wrong == 0 {
             return Ok(());
         }
@@ -137,21 +139,16 @@ impl Lock {
     }
 
     fn save(&self, pin: Pin) -> Result<()> {
-        let new = self.path.with_extension("new");
-        // One that is there already would keep its own permissions.
-        let _ = fs::remove_file(&new);
-        let mut options = fs::OpenOptions::new();
-        options.write(true).create_new(true);
-        #[cfg(unix)]
-        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-        options
-            .open(&new)
-            .and_then(|mut file| file.write_all(&serde_json::to_vec(&pin)?))
-            .and_then(|()| fs::rename(&new, &self.path))
+        private::write(&self.path, &serde_json::to_vec(&pin)?)
             .with_context(|| format!("cannot write {}", self.path.display()))?;
         self.pin.replace(Some(pin));
         Ok(())
     }
+}
+
+/// Compares to the end, so that the time it takes does not tell where the first difference is.
+fn is_same(a: &str, b: &str) -> bool {
+    a.len() == b.len() && std::hint::black_box(a.bytes().zip(b.bytes()).fold(0, |all, (a, b)| all | (a ^ b))) == 0
 }
 
 fn span(seconds: i64) -> String {

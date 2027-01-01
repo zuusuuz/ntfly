@@ -156,6 +156,8 @@ impl Setup {
     fn service(&self) -> Command {
         let mut command = Command::new(env!("CARGO_BIN_EXE_ntflyd"));
         command.env("XDG_CONFIG_HOME", &self.dir).env("XDG_DATA_HOME", &self.dir);
+        // Files "from elsewhere" come from this computer here, which is out of bounds otherwise.
+        command.env("NTFLY_TEST_HOME", "1");
         command
     }
 

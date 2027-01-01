@@ -1,6 +1,6 @@
 //! Message history, in one SQLite file.
 
-use std::path::Path;
+use std::{cell::Cell, path::Path};
 
 use anyhow::Result;
 use rusqlite::{Connection, OptionalExtension, params};
@@ -8,8 +8,13 @@ use serde::{Deserialize, Serialize};
 
 use crate::message::{Event, Message};
 
+/// The number in files that have been cleaned once.
+const CLEAN: i64 = 1;
+
 pub struct Store {
     db: Connection,
+    /// Something was removed, and may still be in the file that SQLite keeps beside the history.
+    erased: Cell<bool>,
 }
 
 #[derive(Debug)]
@@ -153,6 +158,8 @@ impl Store {
             "PRAGMA journal_mode = WAL;
              PRAGMA synchronous = NORMAL;
              PRAGMA cache_size = -256;
+             -- What is removed for good, such as a login code, must not stay readable in the file.
+             PRAGMA secure_delete = ON;
              CREATE TABLE IF NOT EXISTS message (
                  server TEXT NOT NULL, topic TEXT NOT NULL, sequence TEXT NOT NULL,
                  time INTEGER NOT NULL, unread INTEGER NOT NULL, json TEXT NOT NULL,
@@ -202,11 +209,20 @@ impl Store {
         if db.prepare("SELECT pinned FROM message").is_err() {
             db.execute_batch("ALTER TABLE message ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0")?;
         }
-        Ok(Self { db })
+        // Older versions left removed messages in the free parts of the file.
+        if db.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))? < CLEAN {
+            // It works without, for example on a full disk, and is tried again the next time.
+            let _ = db.execute_batch(&format!("VACUUM; PRAGMA user_version = {CLEAN};"));
+        }
+        Ok(Self { db, erased: Cell::new(true) })
     }
 
     /// Frees the memory that is only there to make the next questions faster.
     pub fn rest(&self) -> Result<()> {
+        if self.erased.replace(false) {
+            // It answers with a row, which does not matter: if somebody still reads, the next time will do.
+            self.db.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))?;
+        }
         self.db.flush_prepared_statement_cache();
         Ok(self.db.release_memory()?)
     }
@@ -370,6 +386,9 @@ impl Store {
     pub fn apply(&mut self, server: &str, m: &Message, unread: bool) -> Result<Change> {
         if !matches!(m.event, Event::Message | Event::MessageClear | Event::MessageDelete) {
             return Ok(Change::Nothing);
+        }
+        if m.event == Event::MessageDelete {
+            self.erased.set(true);
         }
         let tx = self.db.transaction()?;
         let fresh =
@@ -575,6 +594,7 @@ impl Store {
 
     /// Removes messages, and returns the server and the address of the files they came with.
     fn remove(&self, which: &str, params: impl rusqlite::Params) -> Result<Vec<(String, String)>> {
+        self.erased.set(true);
         let mut query = self
             .db
             .prepare(&format!("DELETE FROM message WHERE {which} RETURNING server, json ->> '$.attachment.url'"))?;

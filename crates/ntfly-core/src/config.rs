@@ -2,7 +2,7 @@
 
 use std::{
     fs,
-    io::{ErrorKind, Write},
+    io::ErrorKind,
     path::{Path, PathBuf},
 };
 
@@ -10,7 +10,7 @@ use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use toml::{Table, Value};
 
-use crate::message::Message;
+use crate::{message::Message, private};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields, default)]
@@ -491,6 +491,7 @@ impl Default for History {
 
 impl Config {
     pub fn load(path: &Path) -> Result<Self> {
+        private::close(path);
         let text = match fs::read_to_string(path) {
             Err(e) if e.kind() == ErrorKind::NotFound => String::new(),
             text => text.with_context(|| format!("cannot read {}", path.display()))?,
@@ -502,19 +503,17 @@ impl Config {
     pub fn save(&mut self, path: &Path) -> Result<()> {
         let text = toml::to_string(self)?;
         *self = Self::parse(&text)?;
-        if let Some(dir) = path.parent() {
-            fs::create_dir_all(dir).with_context(|| format!("cannot create {}", dir.display()))?;
-        }
         let text = format!("# Ntfly rewrites this file when you change something in its window.\n\n{text}");
-        replace(path, &text).with_context(|| format!("cannot write {}", path.display()))?;
+        private::write(path, text.as_bytes()).with_context(|| format!("cannot write {}", path.display()))?;
         // It can do without this one.
-        let _ = replace(&backup(path), &text);
+        let _ = private::write(&backup(path), text.as_bytes());
         Ok(())
     }
 
     /// Like [`Config::load`], but always comes up with something, because alerts must still come. Also returns
     /// what to tell the user if that was not simply what the file says.
     pub fn rescue(path: &Path, now: i64) -> (Self, Option<String>) {
+        private::close(path);
         let before = fs::read_to_string(backup(path)).unwrap_or_default();
         let saved = || Self::parse(&before).ok().filter(|config| *config != Self::default());
         let text = match fs::read(path) {
@@ -534,7 +533,7 @@ impl Config {
         let is_lost = text.trim_matches(['\0', ' ', '\n', '\r', '\t']).is_empty() && saved().is_some();
         if !is_lost && let Ok(config) = Self::parse(&text) {
             if text != before {
-                let _ = replace(&backup(path), &text);
+                let _ = private::write(&backup(path), text.as_bytes());
             }
             return (config, None);
         }
@@ -693,16 +692,6 @@ fn pick(
 /// Where the last settings are that worked.
 fn backup(path: &Path) -> PathBuf {
     path.with_extension("toml.backup")
-}
-
-/// Writes a file so that there is always either the old one or the whole new one, also after a power failure.
-fn replace(path: &Path, text: &str) -> std::io::Result<()> {
-    let mut new = path.as_os_str().to_owned();
-    new.push(".new");
-    let mut file = fs::File::create(&new)?;
-    file.write_all(text.as_bytes())?;
-    file.sync_all()?;
-    fs::rename(new, path)
 }
 
 impl Server {

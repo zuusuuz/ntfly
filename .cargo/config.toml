@@ -6,3 +6,7 @@ LIBSQLITE3_FLAGS = """
 -DSQLITE_OMIT_LOAD_EXTENSION -DSQLITE_OMIT_DEPRECATED -DSQLITE_OMIT_SHARED_CACHE -DSQLITE_OMIT_PROGRESS_CALLBACK
 -DSQLITE_DEFAULT_MEMSTATUS=0 -DSQLITE_DEFAULT_LOOKASIDE=512,40
 """
+
+# Windows then checks every call through a pointer.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "control-flow-guard"]

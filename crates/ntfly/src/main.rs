@@ -17,11 +17,18 @@ use std::{env, process::ExitCode};
 
 use cli::Command;
 use cxx_qt_lib::{QGuiApplication, QQmlApplicationEngine, QString, QUrl};
-use ntfly_core::api::APP_ID;
+use ntfly_core::api::{APP_ID, OPEN_VARIABLE};
 
 fn main() -> ExitCode {
     #[cfg(windows)]
-    prepare();
+    {
+        ntfly_core::folders::ignore_planted_libraries();
+        prepare();
+    }
+    // Programs that are started from here have no use for it.
+    let place = env::var(OPEN_VARIABLE).ok();
+    // SAFETY: there is no other thread yet.
+    unsafe { env::remove_var(OPEN_VARIABLE) };
     let fail = |e: anyhow::Error| {
         eprintln!("ntfly: {e:#}");
         ExitCode::FAILURE
@@ -47,6 +54,11 @@ fn main() -> ExitCode {
             Ok(file) => [String::new(), String::new(), file.to_string_lossy().into_owned(), String::new()],
             Err(e) => return fail(e.into()),
         },
+        Ok(Command::Open { server, topic, search }) if server.is_empty() => {
+            let [server, topic, search] =
+                place.and_then(|place| serde_json::from_str(&place).ok()).unwrap_or([server, topic, search]);
+            [server, topic, String::new(), search]
+        }
         Ok(Command::Open { server, topic, search }) => [server, topic, String::new(), search],
     };
     backend::prepare_log();

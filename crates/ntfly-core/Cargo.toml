@@ -21,9 +21,9 @@ toml = { version = "1.2.3", default-features = false, features = ["display", "pa
 
 [target.'cfg(unix)'.dependencies]
 futures-util = { version = "0.3.34", default-features = false, optional = true }
-oo7 = { version = "0.5.0", default-features = false, features = ["tokio", "native_crypto"], optional = true }
+oo7 = { version = "0.7.3", default-features = false, features = ["tokio", "native_crypto"], optional = true }
 zbus = { version = "6.9.0", default-features = false, features = ["proxy", "service", "tokio"], optional = true }
 
 [target.'cfg(windows)'.dependencies]
 tokio = { version = "1.55.0", default-features = false, features = ["net"], optional = true }
-windows = { version = "0.101.0", features = ["Win32_Security_Authorization", "Win32_Security_Credentials", "Win32_System_Threading"], optional = true }
+windows = { version = "0.101.0", features = ["Win32_Security_Authorization", "Win32_Security_Credentials", "Win32_System_LibraryLoader", "Win32_System_Threading"], optional = true }
