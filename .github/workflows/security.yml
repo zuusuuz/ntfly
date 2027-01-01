@@ -1,0 +1,45 @@
+# Looks every week whether a flaw became known in something that Ntfly is made of, and opens an issue if so.
+# GitHub stops it after 60 days without a change in the repository, and sends a mail before. It can be turned
+# on again under Actions.
+name: Security
+
+on:
+  schedule:
+    - cron: "23 5 * * 1"
+  pull_request:
+    paths: [Cargo.lock, .github/workflows/security.yml, .github/security.sh]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: security-${{ github.ref }}
+
+jobs:
+  flaws:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v7
+      - name: Get the tool
+        run: cargo install --locked --quiet cargo-audit@0.23.0
+      - name: Look for known flaws
+        id: look
+        run: .github/security.sh report.md
+      - name: Open an issue
+        if: failure() && steps.look.outcome == 'failure' && github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          title="Known flaws in what Ntfly is made of"
+          number=$(gh issue list --state open --limit 200 --json number,title --jq ".[] | select(.title == \"$title\") | .number" | head -1)
+          if [ -n "$number" ]; then
+            gh issue edit "$number" --body-file report.md
+          else
+            gh issue create --title "$title" --body-file report.md --assignee "$GITHUB_REPOSITORY_OWNER"
+          fi

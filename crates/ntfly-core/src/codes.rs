@@ -42,6 +42,9 @@ const OTHER: &[&str] = &[
 /// How far apart a code and the word for it may be, in bytes.
 const NEAR: usize = 80;
 
+/// Messages with codes are short. Looking through long ones would take ever longer.
+const MOST: usize = 5000;
+
 struct Word<'a> {
     text: &'a str,
     start: usize,
@@ -50,7 +53,8 @@ struct Word<'a> {
 
 /// The code in a message that somebody has to type to log in, without spaces or dashes between its digits.
 pub fn find(title: &str, message: &str) -> Option<String> {
-    let text: String = format!("{title}\n{}", words(message)).chars().filter(|c| !"*_`~".contains(*c)).collect();
+    let text = format!("{title}\n{}", words(message));
+    let text: String = text.chars().filter(|c| !"*_`~".contains(*c)).take(MOST).collect();
     let mut words: Vec<Word> = Vec::new();
     for (start, c) in text.char_indices().filter(|(_, c)| c.is_alphanumeric()) {
         let end = start + c.len_utf8();

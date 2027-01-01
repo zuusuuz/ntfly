@@ -20,7 +20,7 @@ Column {
     readonly property bool isTimed: file.media === "video" || file.media === "audio"
 
     spacing: 6
-    Component.onCompleted: if (App.showsPicture(message)) load()
+    Component.onCompleted: if (App.showsPicture(message)) load(undefined, false)
     readonly property bool isGiphy: App.isGiphy(file)
 
     /// The height that is kept free for a picture until it is there.
@@ -36,7 +36,8 @@ Column {
 
     readonly property string key: message.server + message.topic + message.sequence
 
-    function load(then) {
+    /// Without being asked to, the service fetches nothing from the home network.
+    function load(then, asked) {
         if (isGiphy) {
             moves = true
             copy = file.url
@@ -44,7 +45,7 @@ Column {
         }
         busy = true
         problem = ""
-        App.ask({ do: "file", server: message.server, topic: message.topic, sequence: message.sequence, anywhere: true }, (ok, answer) => {
+        App.ask({ do: "file", server: message.server, topic: message.topic, sequence: message.sequence, anywhere: true, asked: asked ?? true }, (ok, answer) => {
             // The message may have left the list in the meantime.
             if (!attachment) return
             busy = false
@@ -182,6 +183,7 @@ Column {
             text: [attachment.file.name, attachment.sizeText(attachment.file.size), attachment.busy ? "loading…" : attachment.expired ? "expired" : ""]
                 .filter((t) => t !== "").join("   ")
             width: Math.min(implicitWidth, attachment.width)
+            link: attachment.copy === "" && attachment.file.url || ""
             line: look.card.line
             onClicked: attachment.isVideo && !attachment.expired ? attachment.enlarge() : attachment.open()
         }
@@ -190,6 +192,7 @@ Column {
             visible: attachment.isPicture && !attachment.file.on_server && attachment.copy === ""
             enabled: !attachment.busy
             text: "Show image"
+            link: attachment.file.url ?? ""
             line: look.card.line
             onClicked: attachment.load()
         }

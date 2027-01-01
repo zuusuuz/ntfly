@@ -33,6 +33,11 @@ foreach ($style in 'Material', 'Imagine', 'Universal', 'FluentWinUI3', 'designer
     Remove-Item -Force "$app\Qt6QuickControls2$style*.dll" -ErrorAction SilentlyContinue
 }
 
+# Formats of pictures that no message shows. Less code to read what others send.
+foreach ($format in 'tiff', 'tga', 'wbmp', 'mng', 'jp2', 'pdf') {
+    Remove-Item -Force "$app\imageformats\q$format.dll" -ErrorAction SilentlyContinue
+}
+
 $zip = "$out\Ntfly-$version-portable.zip"
 if (Test-Path $zip) { Remove-Item $zip }
 Compress-Archive $app $zip

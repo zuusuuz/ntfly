@@ -17,7 +17,7 @@ use ntfly_core::{
 use serde_json::{Value, json};
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines, ReadHalf, WriteHalf, split},
-    net::windows::named_pipe::{ClientOptions, NamedPipeClient, NamedPipeServer},
+    net::windows::named_pipe::{NamedPipeClient, NamedPipeServer},
     process::Command,
     runtime::Runtime,
     sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel},
@@ -56,7 +56,7 @@ pub fn first_window(server: &str, topic: &str, file: &str, search: &str) -> Resu
     let call = Call { server: server.into(), topic: topic.into(), file: file.into(), search: search.into() };
     let door = runtime.block_on(async {
         let name = pipe::window_name()?;
-        if let Ok(mut other) = ClientOptions::new().open(&name) {
+        if let Ok(mut other) = pipe::open(&name) {
             // The user has just started this program, so it may come to the front. This passes that on.
             // SAFETY: it takes a number.
             let _ = unsafe { AllowSetForegroundWindow(ASFW_ANY) };
@@ -147,7 +147,7 @@ struct Line {
 
 impl Line {
     fn open() -> Result<Self> {
-        let (input, output) = split(ClientOptions::new().open(pipe::name()?)?);
+        let (input, output) = split(pipe::open(&pipe::name()?)?);
         Ok(Self { input: BufReader::new(input).lines(), output })
     }
 

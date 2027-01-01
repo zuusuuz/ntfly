@@ -9,7 +9,7 @@ use std::{
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 
-use crate::message::Message;
+use crate::{message::Message, private};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields, default)]
@@ -470,6 +470,7 @@ impl Default for History {
 
 impl Config {
     pub fn load(path: &Path) -> Result<Self> {
+        private::close(path);
         let text = match fs::read_to_string(path) {
             Err(e) if e.kind() == ErrorKind::NotFound => String::new(),
             text => text.with_context(|| format!("cannot read {}", path.display()))?,
@@ -481,13 +482,8 @@ impl Config {
     pub fn save(&mut self, path: &Path) -> Result<()> {
         let text = toml::to_string(self)?;
         *self = Self::parse(&text)?;
-        if let Some(dir) = path.parent() {
-            fs::create_dir_all(dir).with_context(|| format!("cannot create {}", dir.display()))?;
-        }
-        let new = path.with_extension("toml.new");
-        fs::write(&new, format!("# Ntfly rewrites this file when you change something in its window.\n\n{text}"))
-            .and_then(|()| fs::rename(&new, path))
-            .with_context(|| format!("cannot write {}", path.display()))
+        let text = format!("# Ntfly rewrites this file when you change something in its window.\n\n{text}");
+        private::write(path, text.as_bytes()).with_context(|| format!("cannot write {}", path.display()))
     }
 
     /// With this server added, or changed if there is one with the same address. Its topics stay.

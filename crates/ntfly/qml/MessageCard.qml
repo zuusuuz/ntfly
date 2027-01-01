@@ -378,6 +378,7 @@ Item {
                     ink: look.colors.button
                     weight: Font.Medium
                     font.capitalization: look.shape.caps ? Font.AllUppercase : Font.MixedCase
+                    link: modelData.address ?? (modelData.kind === "view" ? modelData.value : "")
                     onClicked: item.press(modelData)
                 }
             }
@@ -385,6 +386,7 @@ Item {
                 look: item.look
                 visible: item.message.click !== null
                 text: "Open link"
+                link: item.message.click ?? ""
                 pad: 16
                 ink: look.colors.button
                 weight: Font.Medium

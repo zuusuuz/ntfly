@@ -5,7 +5,7 @@ members = ["crates/ntfly-core", "crates/ntfly", "crates/ntflyd"]
 [workspace.package]
 version = "0.2.0"
 edition = "2024"
-rust-version = "1.89"
+rust-version = "1.95"
 repository = "https://github.com/zuusuuz/ntfly"
 license = "GPL-3.0-only"
 publish = false

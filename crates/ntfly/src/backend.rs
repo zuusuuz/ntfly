@@ -4,7 +4,11 @@ use std::pin::Pin;
 
 use cxx_qt::Threading;
 use cxx_qt_lib::QString;
-use ntfly_core::{config::Config, emoji, log, message::is_safe_link};
+use ntfly_core::{
+    config::Config,
+    emoji, log,
+    message::{is_safe_link, shown_link},
+};
 
 use crate::{
     browser, kde, pin, prefs,
@@ -176,6 +180,10 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "isSafeLink"]
         fn is_safe_link(self: &Self, url: &QString) -> bool;
+        /// Where a link leads, for people to read.
+        #[qinvokable]
+        #[cxx_name = "shownLink"]
+        fn shown_link(self: &Self, url: &QString) -> QString;
 
         /// Shows markdown while it is typed into a text area.
         #[qinvokable]
@@ -411,6 +419,10 @@ impl qobject::Backend {
         if let Err(e) = prefs::save(&json.to_string()) {
             eprintln!("ntfly: cannot save the window's settings: {e}");
         }
+    }
+
+    fn shown_link(&self, url: &QString) -> QString {
+        QString::from(&shown_link(&url.to_string()))
     }
 
     fn is_safe_link(&self, url: &QString) -> bool {

@@ -77,6 +77,7 @@ Item {
             font.pixelSize: look.textSize
             wrapMode: part.boxed ? TextEdit.NoWrap : TextEdit.Wrap
             onLinkActivated: (link) => App.openLink(link)
+            onHoveredLinkChanged: App.pointAt(body, hoveredLink)
             // The menu takes the focus, but what it is about to copy stays marked.
             persistentSelection: true
             HoverHandler {

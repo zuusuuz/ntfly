@@ -887,6 +887,18 @@ QtObject {
         say("Copied")
     }
 
+    /// Where the link under the mouse leads. Its text comes from the sender, and may say anything.
+    property string pointed: ""
+    property QtObject pointer: null
+    function pointAt(who, link) {
+        if (link) {
+            pointed = backend.shownLink(link)
+            pointer = who
+        } else if (pointer === who) {
+            pointer = null
+        }
+    }
+
     function openLink(url) {
         if (backend.isSafeLink(url)) Qt.openUrlExternally(url)
     }

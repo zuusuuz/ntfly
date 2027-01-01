@@ -55,20 +55,24 @@ pub struct Call {
 }
 
 #[cfg(all(windows, feature = "desktop"))]
-pub use here::{name, serve, window_name};
+pub use here::{name, open, serve, window_name};
 
 #[cfg(all(windows, feature = "desktop"))]
 mod here {
     use anyhow::Result;
-    use tokio::net::windows::named_pipe::{NamedPipeServer, ServerOptions};
+    use std::os::windows::io::AsRawHandle;
+
+    use tokio::net::windows::named_pipe::{ClientOptions, NamedPipeClient, NamedPipeServer, ServerOptions};
     use windows::{
         Win32::{
             Foundation::{CloseHandle, HANDLE, HLOCAL, LocalFree},
             Security::{
                 Authorization::{
-                    ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
+                    ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, GetSecurityInfo,
+                    SDDL_REVISION_1, SE_KERNEL_OBJECT,
                 },
-                GetTokenInformation, PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES, TOKEN_QUERY, TOKEN_USER, TokenUser,
+                GetTokenInformation, OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, SECURITY_ATTRIBUTES,
+                TOKEN_QUERY, TOKEN_USER, TokenUser,
             },
             System::Threading::{GetCurrentProcess, OpenProcessToken},
         },
@@ -93,7 +97,7 @@ mod here {
         // SAFETY: Windows makes the description, which is freed once the pipe was created with it.
         unsafe {
             ConvertStringSecurityDescriptorToSecurityDescriptorW(
-                &HSTRING::from(format!("D:P(A;;GA;;;{user})")),
+                &HSTRING::from(format!("O:{user}D:P(A;;GA;;;{user})")),
                 SDDL_REVISION_1,
                 &mut rights,
                 None,
@@ -114,6 +118,40 @@ mod here {
         }
     }
 
+    /// The other end, if a program of the same user made it. Any user of the computer can make a pipe of this name
+    /// first, and would otherwise hear everything that is said here.
+    pub fn open(name: &str) -> std::io::Result<NamedPipeClient> {
+        let pipe = ClientOptions::new().open(name)?;
+        let (mut owner, mut about) = (PSID::default(), PSECURITY_DESCRIPTOR::default());
+        // SAFETY: the pipe is open. Windows makes the description, which holds the owner and is freed after it was
+        // copied.
+        let owner = unsafe {
+            let handle = HANDLE(pipe.as_raw_handle());
+            let what = OWNER_SECURITY_INFORMATION;
+            GetSecurityInfo(handle, SE_KERNEL_OBJECT, what, Some(&mut owner), None, None, None, Some(&mut about))
+                .ok()?;
+            let owner = text(owner);
+            LocalFree(Some(HLOCAL(about.0)));
+            owner
+        };
+        if owner.map_err(std::io::Error::other)? != user().map_err(std::io::Error::other)? {
+            return Err(std::io::Error::other("another user of this computer is in the way"));
+        }
+        Ok(pipe)
+    }
+
+    /// SAFETY: the identifier must be valid.
+    unsafe fn text(id: PSID) -> Result<String> {
+        let mut text = PWSTR::null();
+        // SAFETY: the text is freed after it was copied.
+        unsafe {
+            ConvertSidToStringSidW(id, &mut text)?;
+            let copy = text.to_string();
+            LocalFree(Some(HLOCAL(text.0.cast())));
+            Ok(copy?)
+        }
+    }
+
     /// The user's security identifier, as text.
     fn user() -> Result<String> {
         let mut token = HANDLE::default();
@@ -126,12 +164,7 @@ mod here {
             let result = GetTokenInformation(token, TokenUser, Some(buffer.as_mut_ptr().cast()), space, &mut used);
             let _ = CloseHandle(token);
             result?;
-            let user = &*buffer.as_ptr().cast::<TOKEN_USER>();
-            let mut text = PWSTR::null();
-            ConvertSidToStringSidW(user.User.Sid, &mut text)?;
-            let sid = text.to_string();
-            LocalFree(Some(HLOCAL(text.0.cast())));
-            Ok(sid?)
+            text((*buffer.as_ptr().cast::<TOKEN_USER>()).User.Sid)
         }
     }
 }

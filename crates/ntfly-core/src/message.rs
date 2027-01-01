@@ -192,19 +192,73 @@ pub struct Action {
     pub value: Option<String>,
 }
 
+impl Action {
+    /// What a `copy` button copies. Signs that control a terminal are left out, and so are line ends at the end:
+    /// pasted into a terminal, they would run what the sender wrote.
+    pub fn text_to_copy(&self) -> Option<String> {
+        let text: String =
+            self.value.as_ref()?.chars().filter(|&c| matches!(c, '\n' | '\t') || !c.is_control()).collect();
+        Some(text.trim_end_matches('\n').to_owned())
+    }
+}
+
 /// Whether a link from a message may be opened. Messages can come from anyone
 /// who knows a topic, so local files and program-launching schemes are refused.
 pub fn is_safe_link(url: &str) -> bool {
     let Some((scheme, rest)) = url.split_once(':') else {
         return false;
     };
-    !rest.is_empty()
-        && !url.chars().any(char::is_control)
-        && ["http", "https", "mailto"].iter().any(|ok| scheme.eq_ignore_ascii_case(ok))
+    if rest.is_empty() || url.chars().any(char::is_control) {
+        return false;
+    }
+    if scheme.eq_ignore_ascii_case("mailto") {
+        // Some mail programs attach a file of this computer if the link names one.
+        const FIELDS: [&str; 6] = ["to", "cc", "bcc", "subject", "body", "in-reply-to"];
+        let fields = rest.split_once('?').map_or("", |(_, fields)| fields).split('&').filter(|f| !f.is_empty());
+        return fields
+            .map(|field| field.split('=').next().unwrap_or_default())
+            .all(|name| FIELDS.iter().any(|ok| name.eq_ignore_ascii_case(ok)));
+    }
+    ["http", "https"].iter().any(|ok| scheme.eq_ignore_ascii_case(ok))
+}
+
+/// Where a link leads, for people to read. It begins with the name of the server, without the parts that can make
+/// it look like another one.
+pub fn shown_link(url: &str) -> String {
+    let url: String = url.chars().filter(|c| !c.is_control() && !is_invisible(*c)).collect();
+    let web = ["http://", "https://"].iter().find(|s| url.get(..s.len()).is_some_and(|u| u.eq_ignore_ascii_case(s)));
+    let Some(scheme) = web else { return url };
+    let rest = &url[scheme.len()..];
+    let (host, rest) = rest.split_at(rest.find(['/', '\\', '?', '#']).unwrap_or(rest.len()));
+    // A name in front of the server's, as in https://bank.example@other.example
+    let host = host.rsplit('@').next().unwrap_or_default();
+    // Some letters of other alphabets look the same as ours.
+    let note = if host.is_ascii() { "" } else { "(special letters) " };
+    format!("{note}{scheme}{host}{rest}")
+}
+
+/// Characters that have no shape of their own, or turn the order of others around.
+fn is_invisible(c: char) -> bool {
+    matches!(c, '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}')
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn shows_where_links_lead() {
+        for (link, shown) in [
+            ("https://a.example/b?c=d@e#f", "https://a.example/b?c=d@e#f"),
+            ("https://bank.example@b.example/x", "https://b.example/x"),
+            ("HTTPS://bank.example:a@b.example", "https://b.example"),
+            ("https://b.example\\@bank.example", "https://b.example\\@bank.example"),
+            ("https://a.example/\u{202e}gpj", "https://a.example/gpj"),
+            ("http://b\u{430}nk.example/", "(special letters) http://b\u{430}nk.example/"),
+            ("mailto:a@b.example", "mailto:a@b.example"),
+        ] {
+            assert_eq!(super::shown_link(link), shown);
+        }
+    }
+
     use super::*;
 
     #[test]
@@ -275,13 +329,33 @@ mod tests {
     }
 
     #[test]
+    fn copies_only_text() {
+        let copy = |value: &str| {
+            let action: Action =
+                serde_json::from_value(serde_json::json!({ "action": "copy", "value": value })).unwrap();
+            action.text_to_copy().unwrap()
+        };
+        assert_eq!(copy("rm -rf x\u{1b}[201~\r\n\n"), "rm -rf x[201~");
+        assert_eq!(copy("a\n\tb"), "a\n\tb");
+    }
+
+    #[test]
     fn refuses_dangerous_links() {
-        for ok in ["https://a.b", "HTTP://a.b", "mailto:a@b.c"] {
+        for ok in ["https://a.b", "HTTP://a.b", "mailto:a@b.c", "mailto:a@b.c?Subject=Hi%20you&body=x&cc=d@e.f"] {
             assert!(is_safe_link(ok), "{ok}");
         }
-        for bad in
-            ["file:///etc/passwd", "javascript:alert(1)", "/bin/sh", "--help", "https:", "https://a\nb", "smb://x"]
-        {
+        for bad in [
+            "file:///etc/passwd",
+            "javascript:alert(1)",
+            "/bin/sh",
+            "--help",
+            "https:",
+            "https://a\nb",
+            "smb://x",
+            "mailto:a@b.c?attach=/etc/passwd",
+            "mailto:a@b.c?subject=x&Attachment=/etc/passwd",
+            "mailto:?%61ttach=/etc/passwd",
+        ] {
             assert!(!is_safe_link(bad), "{bad}");
         }
     }

@@ -4,9 +4,10 @@ use std::process::Stdio;
 
 use anyhow::{Context, Result, bail};
 use ntfly_core::{
-    api::{APP_ID, Request, SERVICE_PATH, WINDOW_NAME, WINDOW_PATH},
+    api::{APP_ID, OPEN_VARIABLE, Request, SERVICE_PATH, WINDOW_NAME, WINDOW_PATH},
     programs,
 };
+use serde_json::json;
 use tokio::sync::{mpsc::UnboundedSender, oneshot};
 use zbus::{fdo, interface};
 
@@ -78,7 +79,7 @@ pub async fn open_window(bus: &Bus, at: Option<(&str, &str)>, search: &str, toke
     }
     let program = programs::command("ntfly");
     let mut command = tokio::process::Command::new(&program[0]);
-    command.args(&program[1..]).args([server, topic, search]).stdin(Stdio::null());
+    command.args(&program[1..]).env(OPEN_VARIABLE, json!([server, topic, search]).to_string()).stdin(Stdio::null());
     if let Some(token) = token {
         command.env("XDG_ACTIVATION_TOKEN", token);
     }

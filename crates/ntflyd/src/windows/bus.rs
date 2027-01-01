@@ -14,12 +14,13 @@ use std::{
 
 use anyhow::{Context, Result, bail};
 use ntfly_core::{
-    api::Request,
+    api::{OPEN_VARIABLE, Request},
     pipe::{self, Ask, Tell},
 };
+use serde_json::json;
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
-    net::windows::named_pipe::{ClientOptions, NamedPipeServer},
+    net::windows::named_pipe::NamedPipeServer,
     sync::{
         mpsc::{UnboundedSender, unbounded_channel},
         oneshot,
@@ -49,7 +50,7 @@ pub struct Bus(Arc<Mutex<Vec<Window>>>);
 pub async fn start(requests: UnboundedSender<(Request, Answer)>) -> Result<Bus> {
     let name = pipe::name()?;
     // Wine lets a second copy make the pipe as well, so see if anyone answers there.
-    if ClientOptions::new().open(&name).is_ok() {
+    if pipe::open(&name).is_ok() {
         bail!("Ntfly is already running");
     }
     let first = match pipe::serve(&name, true) {
@@ -167,7 +168,7 @@ pub async fn open_window(bus: &Bus, at: Option<(&str, &str)>, search: &str, _tok
     // Next to this program.
     let beside = env::current_exe().ok().map(|exe| exe.with_file_name("ntfly.exe")).filter(|p| p.exists());
     let mut command = std::process::Command::new(beside.unwrap_or_else(|| PathBuf::from("ntfly.exe")));
-    command.args([server, topic, search]).stdin(Stdio::null());
+    command.env(OPEN_VARIABLE, json!([server, topic, search]).to_string()).stdin(Stdio::null());
     command.spawn().context("cannot start the window")?;
     Ok(())
 }

@@ -5,7 +5,7 @@ use std::{
     cell::RefCell,
     fs,
     hash::{DefaultHasher, Hash, Hasher},
-    io::{Read, Write},
+    io::{Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
     time::{Duration, SystemTime},
 };
@@ -20,7 +20,10 @@ use ntfly_core::{
 use reqwest::Response;
 use tokio::{io::AsyncWriteExt, sync::Notify};
 
-use crate::server;
+use crate::{
+    outside::{self, Reach},
+    server,
+};
 
 /// Larger ones wait for the user's click. By default, ntfy takes none that are larger.
 pub const MAX_UNASKED: u64 = 15 * 1024 * 1024;
@@ -29,6 +32,7 @@ const MAX_SIZE: u64 = 500 * 1024 * 1024;
 /// A picture is unpacked as a whole, unlike a video.
 const MAX_PICTURE: u64 = 50 * 1024 * 1024;
 /// Even what the user saves must not fill the disk without an end.
+const MOST_GAP: u64 = 64 * 1024;
 const MAX_SAVED: u64 = 20 * 1024 * 1024 * 1024;
 
 pub struct Files {
@@ -79,9 +83,9 @@ impl Files {
         Ok(self.folder(server, url).with_extension(format!("{:08x}", fastrand::u32(..))))
     }
 
-    /// The local copy of a file, fetched if there is none yet. `anywhere` also allows other
-    /// computers than the ntfy server. They learn that the message was read, so the user decides.
-    pub async fn get(&self, server: &Server, file: &Attachment, anywhere: bool, most: u64) -> Result<Copy> {
+    /// The local copy of a file, fetched if there is none yet. `reach` can allow other computers
+    /// than the ntfy server. They learn that the message was read, so the user decides.
+    pub async fn get(&self, server: &Server, file: &Attachment, reach: Reach, most: u64) -> Result<Copy> {
         let media = file.media().context("it cannot be shown here")?;
         let folder = self.folder(&server.url, &file.url);
         while self.coming.borrow().contains(&folder) {
@@ -98,7 +102,7 @@ impl Files {
             let _coming = Coming(self, folder.clone());
             let part = self.part(&server.url, &file.url)?;
             let result = async {
-                write(fetch(server, file, anywhere).await?, &part, Some(media), most).await?;
+                write(fetch(server, file, reach).await?, &part, Some(media), most).await?;
                 put(&part, &folder, file)
             };
             let result = result.await;
@@ -127,7 +131,7 @@ impl Files {
             let from = match &copy {
                 Some(copy) => copy.clone(),
                 None => {
-                    write(fetch(server, file, true).await?, &part, None, MAX_SAVED).await?;
+                    write(fetch(server, file, Reach::Anywhere).await?, &part, None, MAX_SAVED).await?;
                     part.clone()
                 }
             };
@@ -194,7 +198,10 @@ impl Arriving {
     pub fn finish(self) -> Result<()> {
         let mut start = [0; 12];
         let is_whole = fs::File::open(&self.part)?.read_exact(&mut start).is_ok() && self.size <= self.most();
-        if is_whole && self.about.media().is_some_and(|media| is_what_it_says(&start, media)) {
+        if is_whole
+            && !hides_something(&self.part)?
+            && self.about.media().is_some_and(|media| is_what_it_says(&start, media))
+        {
             put(&self.part, &self.folder, &self.about)?;
         }
         Ok(())
@@ -225,25 +232,12 @@ fn put(file: &Path, folder: &Path, about: &Attachment) -> Result<PathBuf> {
     Ok(path)
 }
 
-async fn fetch(server: &Server, file: &Attachment, anywhere: bool) -> Result<Response> {
+async fn fetch(server: &Server, file: &Attachment, reach: Reach) -> Result<Response> {
     match file.on_server(&server.url) {
         Some(place) => server::download(server, place).await,
-        None if anywhere && is_safe_link(&file.url) => fetch_elsewhere(&file.url).await,
+        None if reach != Reach::Server && is_safe_link(&file.url) => outside::fetch(&file.url, reach).await,
         None => bail!("it is on another server"),
     }
-}
-
-/// Without the login or the certificate of any server.
-async fn fetch_elsewhere(url: &str) -> Result<Response> {
-    let client = reqwest::Client::builder()
-        .connect_timeout(Duration::from_secs(20))
-        .read_timeout(Duration::from_secs(60))
-        .build()?;
-    let response = client.get(url).send().await.map_err(reqwest::Error::without_url)?;
-    if !response.status().is_success() {
-        bail!("the server answered {}", response.status());
-    }
-    Ok(response)
 }
 
 /// Writes down what a server sends. If it should be something to show, its content is checked.
@@ -270,6 +264,9 @@ async fn write(response: Response, path: &Path, media: Option<Media>, most: u64)
         bail!("its content is of another kind");
     }
     file.flush().await?;
+    if media.is_some() && hides_something(path)? {
+        bail!("its content is of another kind");
+    }
     Ok(())
 }
 
@@ -289,11 +286,48 @@ fn endings(start: &[u8]) -> &'static [&'static str] {
         _ if start.starts_with(b"\x1a\x45\xdf\xa3") => &["mkv", "webm"],
         _ if start.starts_with(b"OggS") => &["ogg", "oga", "ogv", "opus"],
         _ if start.starts_with(b"fLaC") => &["flac"],
-        _ if start.starts_with(b"ID3") || start[0] == 0xff && start[1] & 0xe0 == 0xe0 => &["mp3", "aac"],
+        _ if start.starts_with(b"ID3") || is_sound(start) => &["mp3", "aac"],
         _ if riff(b"WAVE") => &["wav"],
         _ if riff(b"AVI ") => &["avi"],
         _ => &[],
     }
+}
+
+/// Whether a piece of an MP3 or AAC file starts here.
+fn is_sound(start: &[u8]) -> bool {
+    let [0xff, second, third, ..] = *start else { return false };
+    let is_mp3 = second & 0xe0 == 0xe0
+        && second & 0x18 != 0x08
+        && second & 0x06 != 0
+        && third >> 4 != 15
+        && third & 0x0c != 0x0c;
+    is_mp3 || second & 0xf6 == 0xf0
+}
+
+/// Whether something else than sound follows the description that MP3 files begin with. Players skip it and go by
+/// what comes then, which can be a playlist: a list of other files and addresses for the player to open.
+fn hides_something(path: &Path) -> Result<bool> {
+    let mut file = fs::File::open(path)?;
+    let mut at = 0;
+    loop {
+        let mut head = Vec::new();
+        file.seek(SeekFrom::Start(at))?;
+        (&file).take(10).read_to_end(&mut head)?;
+        if head.len() < 10 || !head.starts_with(b"ID3") {
+            break;
+        }
+        let size = head[6..].iter().fold(0, |size, byte| size << 7 | u64::from(byte & 0x7f));
+        at += 10 + size + if head[5] & 0x10 == 0 { 0 } else { 10 };
+    }
+    if at == 0 {
+        return Ok(false);
+    }
+    // Some programs leave a gap, which is empty.
+    let mut next = Vec::new();
+    file.seek(SeekFrom::Start(at))?;
+    file.take(MOST_GAP).read_to_end(&mut next)?;
+    let next = next.iter().position(|&b| b != 0).map_or(&[][..], |at| &next[at..]);
+    Ok(!(is_sound(next) || next.starts_with(b"fLaC")))
 }
 
 fn is_what_it_says(start: &[u8], media: Media) -> bool {
@@ -363,6 +397,26 @@ mod tests {
         drop(files.receive("https://s", &about("d.gif")).unwrap());
         assert_eq!(fs::read_dir(&files.dir).unwrap().count(), 1, "something was left behind");
         fs::remove_dir_all(files.dir).unwrap();
+    }
+
+    #[test]
+    fn finds_hidden_playlists() {
+        let path = std::env::temp_dir().join(format!("ntfly-sound-{:08x}", fastrand::u32(..)));
+        let tag = |size: u8| [b"ID3\x04\0\0\0\0\0", &[size][..], &vec![b'x'; size.into()]].concat();
+        let hides = |parts: &[&[u8]]| {
+            fs::write(&path, parts.concat()).unwrap();
+            hides_something(&path).unwrap()
+        };
+        let sound = b"\xff\xfb\x90\x64\0\0\0\0";
+        assert!(!hides(&[sound]) && !hides(&[&tag(40), sound]) && !hides(&[&tag(4), &tag(5), &[0; 900], sound]));
+        assert!(!hides(&[&tag(40), b"fLaC...."]));
+        for list in [&b"#EXTM3U\nhttp://x/"[..], b"<?xml version='1.0'?><MPD>", b"ffconcat version 1.0", b""] {
+            assert!(hides(&[&tag(40), list]) && hides(&[&tag(4), &tag(5), &[0; 900], list]));
+        }
+        // A tag that claims to be longer than the file.
+        assert!(hides(&[b"ID3\x04\0\0\x7f\x7f\x7f\x7f", sound]));
+        assert!(!is_what_it_says(b"\xff\xff\xff\xff12345678", Media::Audio));
+        fs::remove_file(path).unwrap();
     }
 
     #[test]

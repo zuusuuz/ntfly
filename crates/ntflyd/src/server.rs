@@ -32,6 +32,10 @@ const FIRST_RETRY: Duration = Duration::from_secs(1);
 const LAST_RETRY: Duration = Duration::from_secs(300);
 /// Far above any real message, and low enough to protect our memory.
 const MAX_LINE: usize = 1024 * 1024;
+/// Accounts with many topics have the longest answers.
+const MAX_ANSWER: usize = 4 * 1024 * 1024;
+/// So much of what was missed is held in memory at once.
+const MAX_MISSED: usize = 8 * 1024 * 1024;
 /// What access tokens made by this app are called in the list on the server.
 const TOKEN_LABEL: &str = "Ntfly";
 
@@ -102,8 +106,13 @@ async fn catch_up(app: &Rc<App>, server: &Server, session: &Session<'_>, topic: 
     let since = cursor.filter(|&t| t > 0).map_or("all".to_owned(), |t| t.to_string());
     let mut lines = Lines::new(session.get(&format!("{topic}/json?poll=1&since={since}")).await?);
     let mut missed = Vec::new();
+    let mut size = 0;
     while let Some(message) = lines.next().await? {
         missed.push(message);
+        if lines.read - size > MAX_MISSED {
+            size = lines.read;
+            app.receive_missed(&server.url, topic, &std::mem::take(&mut missed), cursor.is_none()).await?;
+        }
     }
     app.receive_missed(&server.url, topic, &missed, cursor.is_none()).await
 }
@@ -156,7 +165,7 @@ pub async fn publish(server: &Server, p: &Publish) -> Result<Message> {
     .map_err(reqwest::Error::without_url)?;
 
     let status = response.status();
-    let answer = response.bytes().await.map_err(reqwest::Error::without_url)?;
+    let answer = read(response).await?;
     if !status.is_success() {
         // ntfy explains its refusals, for example a file that is too large.
         let reason = serde_json::from_slice::<serde_json::Value>(&answer).ok();
@@ -180,7 +189,7 @@ pub async fn sign_in(mut server: Server, secret: String) -> Result<(Server, Stri
     let made = request.body(serde_json::json!({ "label": TOKEN_LABEL, "expires": 0 }).to_string()).send().await;
     let token = match made {
         Ok(answer) if answer.status().is_success() => {
-            let answer: serde_json::Value = serde_json::from_slice(&answer.bytes().await?)?;
+            let answer: serde_json::Value = serde_json::from_slice(&read(answer).await?)?;
             answer["token"].as_str().map(str::to_owned)
         }
         _ => None,
@@ -244,6 +253,18 @@ pub async fn download(server: &Server, path: &str) -> Result<Response> {
     Ok(response)
 }
 
+/// The whole answer, if it has a reasonable size.
+async fn read(mut response: Response) -> Result<Vec<u8>> {
+    let mut answer = Vec::new();
+    while let Some(part) = response.chunk().await.map_err(reqwest::Error::without_url)? {
+        answer.extend_from_slice(&part);
+        if answer.len() > MAX_ANSWER {
+            bail!("the server sent too much");
+        }
+    }
+    Ok(answer)
+}
+
 pub fn file_name(path: &Path) -> &str {
     path.file_name().and_then(|name| name.to_str()).unwrap_or("file")
 }
@@ -302,7 +323,7 @@ impl<'a> Session<'a> {
             bail!("the server does not know this login");
         }
         check(response.status(), StatusCode::OK)?;
-        let answer = response.bytes().await.map_err(reqwest::Error::without_url)?;
+        let answer = read(response).await?;
         serde_json::from_slice(&answer).context("this does not look like an ntfy server")
     }
 
@@ -420,11 +441,13 @@ fn parse(json: &[u8]) -> Result<Message> {
 struct Lines {
     body: std::pin::Pin<Box<dyn futures_util::Stream<Item = reqwest::Result<bytes::Bytes>>>>,
     buffer: Vec<u8>,
+    /// How many bytes came so far.
+    read: usize,
 }
 
 impl Lines {
     fn new(response: Response) -> Self {
-        Self { body: Box::pin(response.bytes_stream()), buffer: Vec::new() }
+        Self { body: Box::pin(response.bytes_stream()), buffer: Vec::new(), read: 0 }
     }
 
     /// The next message, or None once the response has ended.
@@ -444,7 +467,11 @@ impl Lines {
                 bail!("the server sent an oversized message");
             }
             match self.body.next().await {
-                Some(chunk) => self.buffer.extend_from_slice(&chunk.map_err(reqwest::Error::without_url)?),
+                Some(chunk) => {
+                    let chunk = chunk.map_err(reqwest::Error::without_url)?;
+                    self.read += chunk.len();
+                    self.buffer.extend_from_slice(&chunk);
+                }
                 None => return Ok(None),
             }
         }

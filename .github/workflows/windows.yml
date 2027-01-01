@@ -23,6 +23,7 @@ jobs:
       AWS_LC_SYS_PREBUILT_NASM: 1
       CARGO_TERM_COLOR: never
       NTFY: v2.41.0
+      NTFY_SUM: 7e8a89c1845a32982411aaee426c19cae41c04ba3e558837ed0e7af40a641973
       NTFY_URL: http://127.0.0.1:2586
     steps:
       - uses: actions/checkout@v7
@@ -47,6 +48,7 @@ jobs:
         run: |
           $zip = "ntfy_$($env:NTFY.TrimStart('v'))_windows_amd64.zip"
           Invoke-WebRequest "https://github.com/binwiederhier/ntfy/releases/download/$env:NTFY/$zip" -OutFile $zip
+          if ((Get-FileHash $zip).Hash -ne $env:NTFY_SUM) { throw 'this is not the ntfy server that was expected' }
           Expand-Archive $zip ntfy
           $exe = (Get-ChildItem ntfy -Recurse -Filter ntfy.exe).FullName
           "NTFY_EXE=$exe" >> $env:GITHUB_ENV
@@ -81,11 +83,14 @@ jobs:
       AWS_LC_SYS_PREBUILT_NASM: 1
       CARGO_TERM_COLOR: never
       NTFY: v2.41.0
-      QT: 6.10.1
+      NTFY_SUM: 7e8a89c1845a32982411aaee426c19cae41c04ba3e558837ed0e7af40a641973
+      QT: 6.12.1
     steps:
       - uses: actions/checkout@v7
       - uses: actions/cache/restore@v6
         id: built
+        # What is released is built from nothing but the sources.
+        if: github.workflow != 'Release'
         with:
           path: |
             ~/.cargo/registry
@@ -100,7 +105,8 @@ jobs:
       - name: Get Qt
         if: steps.qt.outputs.cache-hit != 'true'
         run: |
-          pip install aqtinstall
+          # The last release does not find this Qt for Windows yet.
+          pip install git+https://github.com/miurahr/aqtinstall@4c759852b1108cc801d8e24979136b895b5155d4
           aqt install-qt windows desktop $env:QT win64_msvc2022_64 -O C:/Qt -m qtmultimedia qtimageformats qtshadertools
       - uses: actions/cache/save@v6
         if: steps.qt.outputs.cache-hit != 'true'
@@ -112,7 +118,7 @@ jobs:
           $env:PATH = "C:\Qt\$env:QT\msvc2022_64\bin;$env:PATH"
           packaging/windows/build.ps1
       - uses: actions/cache/save@v6
-        if: steps.built.outputs.cache-hit != 'true'
+        if: github.workflow != 'Release' && steps.built.outputs.cache-hit != 'true'
         with:
           path: |
             ~/.cargo/registry
@@ -129,6 +135,7 @@ jobs:
         run: |
           $zip = "ntfy_$($env:NTFY.TrimStart('v'))_windows_amd64.zip"
           Invoke-WebRequest "https://github.com/binwiederhier/ntfy/releases/download/$env:NTFY/$zip" -OutFile $zip
+          if ((Get-FileHash $zip).Hash -ne $env:NTFY_SUM) { throw 'this is not the ntfy server that was expected' }
           Expand-Archive $zip ntfy
           packaging/windows/try.ps1 (Get-ChildItem ntfy -Recurse -Filter ntfy.exe).FullName
       - uses: actions/upload-artifact@v7

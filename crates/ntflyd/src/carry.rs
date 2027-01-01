@@ -60,6 +60,9 @@ pub fn create(to: &Path, write: impl FnOnce(BufWriter<&fs::File>) -> Result<()>)
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
     let file = options.open(to).context("cannot write the file")?;
+    // Also where there was one. Some sticks and network folders know no permissions.
+    #[cfg(unix)]
+    let _ = file.set_permissions(std::os::unix::fs::PermissionsExt::from_mode(0o600));
     // The disk may turn out to be full only when everything has to be on it.
     let result = write(BufWriter::new(&file)).and_then(|()| Ok(file.sync_all()?)).context("cannot write the file");
     if result.is_err() {

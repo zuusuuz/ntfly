@@ -16,6 +16,7 @@ mod files;
 mod mark;
 #[cfg_attr(windows, path = "windows/notifier.rs")]
 mod notifier;
+mod outside;
 mod popup;
 #[cfg(windows)]
 #[path = "windows/registry.rs"]
@@ -51,6 +52,8 @@ Usage:
 The configuration file is ";
 
 fn main() -> ExitCode {
+    #[cfg(windows)]
+    ntfly_core::folders::ignore_planted_libraries();
     desktop::prepare();
     // One thread is plenty for a handful of idle connections, and uses the least memory.
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build();

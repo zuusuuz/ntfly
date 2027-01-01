@@ -36,7 +36,7 @@ jobs:
     runs-on: ubuntu-latest
     container: ubuntu:22.04
     env:
-      QT: 6.10.1
+      QT: 6.12.1
     steps:
       - name: Get the tools
         run: |
@@ -47,11 +47,13 @@ jobs:
             libpulse0 libva2 libva-drm2 libva-x11-2 libvdpau1 libssl3 libglib2.0-0 > /dev/null
           curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal > /dev/null
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
-          pip3 install -q aqtinstall
+          pip3 install -q aqtinstall==3.3.0
           aqt install-qt linux desktop $QT linux_gcc_64 -O /opt/Qt -m qtmultimedia qtimageformats
           echo "/opt/Qt/$QT/gcc_64/bin" >> "$GITHUB_PATH"
       - uses: actions/checkout@v7
       - uses: actions/cache@v6
+        # What is released is built from nothing but the sources.
+        if: github.workflow != 'Release'
         with:
           path: |
             ~/.cargo/registry
@@ -81,6 +83,8 @@ jobs:
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
       - uses: actions/checkout@v7
       - uses: actions/cache@v6
+        # What is released is built from nothing but the sources.
+        if: github.workflow != 'Release'
         with:
           path: |
             ~/.cargo/registry
@@ -88,7 +92,7 @@ jobs:
           key: deb-${{ hashFiles('Cargo.lock', '.cargo/config.toml') }}
       - name: Build
         run: |
-          cargo install --locked cargo-deb
+          cargo install --locked cargo-deb@3.8.0
           cargo build --release --locked
           cargo deb -p ntfly --no-build
           dpkg-deb -I target/debian/*.deb
@@ -105,6 +109,8 @@ jobs:
         run: dnf install -y -q git cargo rpm-build gcc-c++ lld cmake qt6-qtbase-devel qt6-qtdeclarative-devel > /dev/null
       - uses: actions/checkout@v7
       - uses: actions/cache@v6
+        # What is released is built from nothing but the sources.
+        if: github.workflow != 'Release'
         with:
           path: |
             ~/.cargo/registry
@@ -126,7 +132,7 @@ jobs:
           chmod +x qmlcachegen
       - name: Build
         run: |
-          cargo install --locked cargo-generate-rpm
+          cargo install --locked cargo-generate-rpm@0.21.1
           cargo build --release --locked
           ~/.cargo/bin/cargo-generate-rpm generate-rpm -p crates/ntfly
           rpm -qpR target/generate-rpm/*.rpm | tee needs
@@ -143,13 +149,14 @@ jobs:
       options: --privileged
     env:
       NTFY: v2.41.0
+      NTFY_SUM: 6ae74a3d33d939d02c771c13804b4dbced9120803c48663f0c2c3b0f837a53c6
     steps:
       - name: Get the tools
         run: |
           apt-get update -qq
           apt-get install -y -qq flatpak flatpak-builder appstream git curl dbus dbus-bin xvfb procps > /dev/null
           flatpak remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
-          flatpak install -y --noninteractive flathub org.kde.Sdk//6.11 org.kde.Platform//6.11 \
+          flatpak install -y --noninteractive flathub org.kde.Sdk//6.12 org.kde.Platform//6.12 \
             org.freedesktop.Sdk.Extension.rust-stable//25.08 > /dev/null
       - uses: actions/checkout@v7
       - name: Build
@@ -167,7 +174,9 @@ jobs:
         run: |
           mkdir -p /run/dbus && dbus-daemon --system --fork
           flatpak install -y --noninteractive out/*.flatpak > /dev/null
-          curl -fsSL "https://github.com/binwiederhier/ntfy/releases/download/$NTFY/ntfy_${NTFY#v}_linux_amd64.tar.gz" | tar xz -C /opt
+          curl -fsSL "https://github.com/binwiederhier/ntfy/releases/download/$NTFY/ntfy_${NTFY#v}_linux_amd64.tar.gz" -o ntfy.tar.gz
+          echo "$NTFY_SUM  ntfy.tar.gz" | sha256sum -c
+          tar xzf ntfy.tar.gz -C /opt
           NTFY=$(echo /opt/ntfy_*/ntfy) packaging/try.sh flatpak run io.github.zuusuuz.Ntfly
 
   try:
@@ -191,6 +200,7 @@ jobs:
     name: try on ${{ matrix.system }}
     env:
       NTFY: v2.41.0
+      NTFY_SUM: 6ae74a3d33d939d02c771c13804b4dbced9120803c48663f0c2c3b0f837a53c6
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
@@ -200,6 +210,8 @@ jobs:
       - name: Try
         run: |
           mkdir ntfy
-          curl -fsSL "https://github.com/binwiederhier/ntfy/releases/download/$NTFY/ntfy_${NTFY#v}_linux_amd64.tar.gz" | tar xz -C ntfy --strip-components=1
+          curl -fsSL "https://github.com/binwiederhier/ntfy/releases/download/$NTFY/ntfy_${NTFY#v}_linux_amd64.tar.gz" -o ntfy.tar.gz
+          echo "$NTFY_SUM  ntfy.tar.gz" | sha256sum -c
+          tar xzf ntfy.tar.gz -C ntfy --strip-components=1
           # An AppImage mounts itself.
           docker run --rm --init --privileged -v "$PWD:/src:ro" ${{ matrix.system }} sh /src/packaging/try-all.sh ${{ matrix.package }}
