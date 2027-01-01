@@ -47,6 +47,9 @@ delete_after = 0               # minutes after which messages with a login code 
 [lock]
 after = 5                      # minutes without use after which locked topics close again; 0 waits until the window closes
 
+[updates]
+check = true                   # ask GitHub once a day for a newer version of Ntfly
+
 [log]
 on = false                     # true: write a log file, ntfly.log, beside the history
 

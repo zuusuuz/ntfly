@@ -11,7 +11,8 @@ use std::{
 use anyhow::{Context, Result, bail};
 use ntfly_core::{
     api::{
-        self, Found, LockState, LogState, MessageView, Publish, Request, ServerState, State, TopicState, pending_login,
+        self, Found, LockState, LogState, MessageView, Publish, Request, ServerState, State, TopicState, UpdateState,
+        pending_login,
     },
     codes,
     config::{Auth, Config, Effect, Rule, Server, Topic, minutes},
@@ -35,9 +36,10 @@ use crate::{
     files::{Files, MAX_UNASKED},
     mark,
     notifier::Notifier,
-    popup::{self, COPY, OPEN_KEY, PIN, Popups, SILENCE, SNOOZE, Shown},
+    popup::{self, COPY, OPEN_KEY, PIN, Popups, SILENCE, SNOOZE, Shown, UPDATE},
     server,
     tray::{Command, Overview, TopicLine, Tray},
+    updates::{self, Updates},
 };
 
 const PAUSE: Duration = Duration::from_secs(60 * 60);
@@ -52,6 +54,11 @@ const CATCH_UP: i64 = 2 * 60;
 const PICTURE_WAIT: Duration = Duration::from_secs(4);
 /// More missed messages than this in one topic become a single popup.
 const MAX_MISSED_POPUPS: usize = 5;
+
+/// How often to look for a new version of Ntfly.
+const UPDATE_CHECK: i64 = 24 * 60 * 60;
+/// How long that waits after the start, when there is enough to do.
+const UPDATE_WAIT: Duration = Duration::from_secs(5 * 60);
 
 /// Where a message that arrives was sent from.
 #[derive(PartialEq, Eq)]
@@ -88,6 +95,7 @@ pub struct App {
     carrier: Carrier,
     /// The PIN of locked topics, and whether it was entered.
     lock: Lock,
+    updates: Updates,
     tray: Option<Tray>,
     /// The running connections by server address, with the settings they were made with.
     connections: RefCell<HashMap<String, (Server, AbortHandle)>>,
@@ -139,6 +147,7 @@ pub async fn run(config_path: PathBuf, data: &Path) -> Result<()> {
         config: RefCell::new(config),
         config_path,
         icons: data.join("icons"),
+        updates: Updates::load(data.join("updates.json")),
         sounds: data.join("sounds").join("imported"),
         marks: data.join("highlights"),
         store: RefCell::new(store),
@@ -170,6 +179,7 @@ pub async fn run(config_path: PathBuf, data: &Path) -> Result<()> {
             spawn_local(app.clone().listen_to_popups());
             spawn_local(app.clone().prune_hourly());
             spawn_local(app.clone().watch_sleep());
+            spawn_local(app.clone().look_for_updates());
             spawn_local(app.clone().keep_time());
             spawn_local(app.clone().rest());
             loop {
@@ -285,6 +295,8 @@ impl App {
             | Request::Export { .. }
             | Request::MeasureExport { .. }
             | Request::PreviewImport { .. }
+            | Request::SaveUpdates { .. }
+            | Request::CheckForUpdates
             | Request::SaveLog { .. }
             | Request::DeleteLog
             | Request::Quit => false,
@@ -602,6 +614,14 @@ impl App {
                 self.refresh().await;
                 return Ok(serde_json::to_string(&missing)?);
             }
+            Request::SaveUpdates { check } => self.change_config(|config| config.updates.check = check)?,
+            Request::CheckForUpdates => {
+                self.updates.check(now()).await?;
+                // The user sees the answer in the window.
+                if let Some(version) = self.updates.news() {
+                    self.updates.set_announced(&version)?;
+                }
+            }
             Request::SaveLog { on } => self.change_config(|config| config.log.on = on)?,
             Request::DeleteLog => log::delete().context("cannot delete the log")?,
             Request::Quit => {}
@@ -647,6 +667,11 @@ impl App {
                 pin: self.lock.has_pin(),
                 salt: self.lock.salt(),
                 open: self.lock.is_open(),
+            },
+            updates: UpdateState {
+                check: config.updates.check,
+                latest: self.updates.latest(),
+                checked: self.updates.checked(),
             },
             log: LogState { on: config.log.on, file: log::file() },
             send_from_files: desktop::sends_from_files(),
@@ -1242,6 +1267,31 @@ impl App {
         }
     }
 
+    /// Looks for a newer version once a day, and shows a popup once for each.
+    async fn look_for_updates(self: Rc<Self>) {
+        // A Flatpak is kept up to date by the program that installed it.
+        if Path::new("/.flatpak-info").exists() {
+            return;
+        }
+        tokio::time::sleep(UPDATE_WAIT).await;
+        loop {
+            if self.config.borrow().updates.check {
+                // The clock may have been wrong the last time.
+                if !(0..UPDATE_CHECK).contains(&(now() - self.updates.checked())) {
+                    self.log(self.updates.check(now()).await.context("cannot look for a new version"));
+                    self.refresh().await;
+                }
+                let news = self.updates.news().filter(|_| !self.is_paused() && !self.is_quiet_time(3));
+                if let Some(version) = news {
+                    self.log(self.popups.show_update(&version).await);
+                    self.log(self.updates.set_announced(&version));
+                }
+            }
+            // Without a connection or in quiet hours, it is tried again.
+            tokio::time::sleep(Duration::from_secs(60 * 60)).await;
+        }
+    }
+
     /// Shows that a topic is no longer muted once its time is over.
     fn unmute_later(self: Rc<Self>) {
         let ends: Vec<i64> = (self.config.borrow().servers.iter())
@@ -1279,6 +1329,13 @@ impl App {
             return self.log(self.snooze(when.trim(), shown).await);
         }
         let token = shown.token.as_deref();
+        if shown.server.is_empty() && shown.sequence.as_deref() == Some(UPDATE) {
+            if key == OPEN_KEY {
+                self.log(open_link(&updates::page(&self.updates.latest()), token).await);
+                self.popups.close("", "", UPDATE).await;
+            }
+            return;
+        }
         if self.topic(&shown.server, &shown.topic).is_some_and(|t| t.hides_text()) {
             // Its links and buttons would tell something of the message, so the window asks for the PIN first.
             if key == OPEN_KEY || key == PIN {
