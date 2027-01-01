@@ -152,7 +152,7 @@ The PIN is for people who look at your screen or use your session. It does not e
 <summary>All the details</summary>
 
 - Logins are stored in the desktop's keyring, or Windows' Credential Manager, never in a file, and are not sent over plain `http` to another computer unless the configuration allows it.
-- Messages cannot open anything but `http`, `https` and `mailto` links, and HTML in them is shown as text.
+- Messages cannot open anything but `http`, `https` and `mailto` links. Simple HTML in them only becomes formatted text: scripts, styles and forms are left out, and nothing in it is loaded.
 - The request of an `http` button never carries a server's login or client certificate.
 - Redirects from an ntfy server are refused.
 - Once a day, Ntfly asks GitHub for the newest version and shows a popup if there is one. Nothing is downloaded. You can turn this off under Settings, "About". The Flatpak does not do it, because it is updated another way.
