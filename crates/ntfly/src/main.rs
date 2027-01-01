@@ -33,7 +33,7 @@ fn main() -> ExitCode {
             return ExitCode::SUCCESS;
         }
         Ok(Command::Version) => {
-            println!("ntfly {}", env!("CARGO_PKG_VERSION"));
+            println!("ntfly {}", ntfly_core::VERSION);
             return ExitCode::SUCCESS;
         }
         Ok(Command::Send { to, publish }) => {

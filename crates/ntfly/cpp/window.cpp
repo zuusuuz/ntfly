@@ -1,6 +1,8 @@
 #include "window.h"
 
 #include <QtCore/QRandomGenerator>
+#include <QtCore/QSettings>
+#include <QtCore/QSysInfo>
 #include <QtGui/QGuiApplication>
 #include <QtQuick/QQuickWindow>
 
@@ -34,6 +36,22 @@ void give_back_memory()
     HeapCompact(GetProcessHeap(), 0);
 #elif defined(__GLIBC__)
     malloc_trim(0);
+#endif
+}
+
+QString qt_version()
+{
+    return QString::fromLatin1(qVersion());
+}
+
+QString system_name()
+{
+#if defined(Q_OS_WIN)
+    return QSysInfo::prettyProductName();
+#else
+    // In a Flatpak, Qt would name the runtime.
+    const QSettings host(QStringLiteral("/run/host/os-release"), QSettings::IniFormat);
+    return host.value(QStringLiteral("PRETTY_NAME"), QSysInfo::prettyProductName()).toString();
 #endif
 }
 

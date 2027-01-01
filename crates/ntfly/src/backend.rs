@@ -29,6 +29,8 @@ pub mod qobject {
         fn use_little_memory();
         fn give_back_memory();
         fn random_name() -> QString;
+        fn qt_version() -> QString;
+        fn system_name() -> QString;
 
         include!("highlighter.h");
         unsafe fn highlight_markdown(document: *mut QObject, quiet: &QString, link: &QString, code: &QString);
@@ -132,6 +134,11 @@ pub mod qobject {
         /// Every tag that has an icon, as JSON: [[name, icon, group], ...].
         #[qinvokable]
         fn tags(self: &Self) -> QString;
+
+        /// What the About page shows, as JSON: the window's `version`, `package` (how it was installed, if that is
+        /// known), `qt`, `system` and `desktop`.
+        #[qinvokable]
+        fn about(self: &Self) -> QString;
 
         /// The desktop's name: kde, gnome, windows or other.
         #[qinvokable]
@@ -348,6 +355,29 @@ impl qobject::Backend {
     fn tags(&self) -> QString {
         let all: Vec<_> = emoji::all().collect();
         QString::from(&serde_json::to_string(&all).unwrap_or_default())
+    }
+
+    fn about(&self) -> QString {
+        #[cfg(unix)]
+        let (package, desktop) = {
+            let package = if std::path::Path::new("/.flatpak-info").exists() {
+                "Flatpak"
+            } else if ntfly_core::programs::image().is_some() {
+                "AppImage"
+            } else {
+                ""
+            };
+            // Such as "ubuntu:GNOME", where the last one is the best known.
+            let names = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
+            (package, names.rsplit(':').next().unwrap_or_default().to_owned())
+        };
+        #[cfg(windows)]
+        let (package, desktop) = ("", "");
+        let about = serde_json::json!({
+            "version": ntfly_core::VERSION, "package": package, "desktop": desktop,
+            "qt": qobject::qt_version().to_string(), "system": qobject::system_name().to_string(),
+        });
+        QString::from(&about.to_string())
     }
 
     fn desktop(&self) -> QString {
