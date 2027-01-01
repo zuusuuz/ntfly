@@ -19,10 +19,25 @@ pub struct Config {
     pub quiet: Quiet,
     pub codes: Codes,
     pub lock: Lock,
+    #[serde(skip_serializing_if = "Logging::is_off")]
+    pub log: Logging,
     #[serde(rename = "rule", skip_serializing_if = "Vec::is_empty")]
     pub rules: Vec<Rule>,
     #[serde(rename = "server")]
     pub servers: Vec<Server>,
+}
+
+/// The file that tells what Ntfly does, see [`crate::log`].
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct Logging {
+    pub on: bool,
+}
+
+impl Logging {
+    fn is_off(&self) -> bool {
+        !self.on
+    }
 }
 
 /// When topics that were opened with the PIN are locked again.

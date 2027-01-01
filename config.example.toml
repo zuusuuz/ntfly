@@ -47,6 +47,9 @@ delete_after = 0               # minutes after which messages with a login code 
 [lock]
 after = 5                      # minutes without use after which locked topics close again; 0 waits until the window closes
 
+[log]
+on = false                     # true: write a log file, ntfly.log, beside the history
+
 [history]
 days = 90                      # 0 keeps everything
 deleted_days = 30              # how long deleted messages can be brought back

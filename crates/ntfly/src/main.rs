@@ -49,6 +49,7 @@ fn main() -> ExitCode {
         },
         Ok(Command::Open { server, topic, search }) => [server, topic, String::new(), search],
     };
+    backend::prepare_log();
     match service::first_window(&server, &topic, &file, &search) {
         Ok(true) => {}
         Ok(false) => return ExitCode::SUCCESS,

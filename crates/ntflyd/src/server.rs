@@ -7,7 +7,7 @@ use futures_util::StreamExt;
 use ntfly_core::{
     api::{Account, AccountTopic, Limits, Publish},
     config::{Auth, Server},
-    keyring,
+    keyring, log,
     message::{Event, Message, is_safe_link},
 };
 use reqwest::{
@@ -48,6 +48,7 @@ pub async fn run(app: Rc<App>, server: Rc<Server>) {
             Err(e) => format!("{e:#}"),
         };
         eprintln!("ntflyd: {}: {error}", server.url);
+        log::problem(&format!("{} is not connected", log::place(&server.url, "")), &error);
         app.set_status(&server.url, Status::Offline(error)).await;
         if connected {
             wait = FIRST_RETRY;
@@ -86,6 +87,7 @@ async fn connect(app: &Rc<App>, server: &Server, connected: &mut bool) -> Result
                 }
             }
             *connected = true;
+            log::note(format!("{} is connected, topics: {}", log::place(&server.url, ""), names.len()));
             app.set_status(&server.url, Status::Online).await;
         } else {
             app.receive(&server.url, &message).await?;

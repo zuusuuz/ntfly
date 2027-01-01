@@ -39,3 +39,10 @@ pub enum News {
 
 /// What the service answers to a request.
 pub type Answer = Pin<Box<dyn Future<Output = Result<String>>>>;
+
+/// Why something with the keyring did not work, which is also worth a line in the log.
+pub fn told(e: anyhow::Error) -> String {
+    let why = format!("{e:#}");
+    ntfly_core::log::problem("keyring", &why);
+    why
+}
