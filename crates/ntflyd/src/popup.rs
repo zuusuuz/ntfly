@@ -28,6 +28,8 @@ pub const SNOOZE: &str = "snooze";
 /// In minutes, except for the last one.
 pub const SNOOZES: [(&str, &str); 3] =
     [("snooze 15", "In 15 minutes"), ("snooze 60", "In 1 hour"), ("snooze morning", "In the morning")];
+/// The same in the popup about a new version, which belongs to no topic.
+pub const UPDATE: &str = "(update)";
 /// Stands for the sequence of a message in the popup about a silent topic.
 pub const SILENCE: &str = "(silence)";
 
@@ -274,6 +276,13 @@ impl Popups {
         let title = format!("No news from {label}");
         let notice = Notice { sign: Sign::Warning, lasting: true, ..Notice::new(label, &title, text) };
         self.notifier.show(Shown::new(server, topic, Some(SILENCE)), &notice).await
+    }
+
+    /// Tells that there is a newer version. A click opens its page.
+    pub async fn show_update(&self, version: &str) -> Result<()> {
+        let title = format!("Ntfly {version} is available");
+        let notice = Notice::new("Ntfly", &title, "Open its page for what is new and the files to install.");
+        self.notifier.show(Shown::new("", "", Some(UPDATE)), &notice).await
     }
 
     /// Tells the user about a problem with something they clicked.
