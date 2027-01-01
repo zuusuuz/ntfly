@@ -57,7 +57,7 @@ fn main() -> ExitCode {
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("ntflyd: {e:#}");
+            app::report(&e);
             ExitCode::FAILURE
         }
     }

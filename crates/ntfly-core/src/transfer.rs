@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::{
-    config::{Auth, Config, History, Rule, Server, Topic},
+    config::{Auth, Config, History, Logging, Rule, Server, Topic},
     parts::{self, Part, Writer},
 };
 
@@ -123,7 +123,8 @@ impl Export {
             ntfly_settings: VERSION,
             made,
             system: env::consts::OS.into(),
-            config: config.clone(),
+            // The log is for this computer. Older versions would not read a file that mentions it.
+            config: Config { log: Logging::default(), ..config.clone() },
             certificates: Vec::new(),
             window,
             files: BTreeMap::new(),

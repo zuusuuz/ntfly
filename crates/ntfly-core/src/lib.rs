@@ -13,6 +13,7 @@ mod html;
 #[cfg_attr(windows, path = "keyring_windows.rs")]
 pub mod keyring;
 pub mod lock;
+pub mod log;
 pub mod message;
 pub mod page;
 pub mod parts;

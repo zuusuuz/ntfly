@@ -270,6 +270,9 @@ async fn shows_updates_and_survives_a_restart() {
         let reply = bus.call_method(Some(name), path, Some("io.github.zuusuuz.Ntfly1"), "Call", &request).await?;
         Ok(serde_json::from_str(&reply.body().deserialize::<String>()?).unwrap())
     };
+    let log = json!({"do": "state"});
+    assert_eq!(ask(log.clone()).await.unwrap()["log"], json!({"on": false, "file": null}));
+    ask(json!({"do": "save_log", "on": true})).await.unwrap();
     let list = async |topic: &str, search: &str| {
         ask(json!({"do": "messages", "server": setup.url, "topic": topic, "search": search, "limit": 50}))
             .await
@@ -692,6 +695,30 @@ async fn shows_updates_and_survives_a_restart() {
     assert_eq!(setup.popup(base).await.body, "while away");
     tokio::time::sleep(Duration::from_secs(3)).await;
     assert_eq!(setup.popup_count(), base + 1);
+
+    // The log tells what happened, but nothing that is private.
+    let log = ask(log).await.unwrap()["log"].clone();
+    assert_eq!(log["on"], true);
+    let log = PathBuf::from(log["file"].as_str().unwrap());
+    let text = fs::read_to_string(&log).unwrap();
+    let parts = [
+        "log turned on",
+        "message in server 1 topic 1, priority 3, showing a popup",
+        "was sent from here",
+        "server 1 is not connected",
+        "server 1 is connected",
+        "the window asked for Publish: the server refused it",
+    ];
+    for part in parts {
+        assert!(text.contains(part), "{part}\n{text}");
+    }
+    let host = setup.url.split_once("://").unwrap().1;
+    for part in [host, "home", "picky", "later", "Later on", "while away", "Grüße", "gibberish", &pin] {
+        assert!(!text.contains(part), "{part}\n{text}");
+    }
+    ask(json!({"do": "save_log", "on": false})).await.unwrap();
+    ask(json!({"do": "delete_log"})).await.unwrap();
+    assert!(!log.exists());
 
     drop(service);
     fs::remove_dir_all(&setup.dir).unwrap();

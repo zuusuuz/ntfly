@@ -17,5 +17,8 @@ QString qt_version();
 /// The name of the system, such as "Arch Linux".
 QString system_name();
 
+/// Passes on to the log what Qt reports. It still gets to the terminal as well.
+void log_qt_messages();
+
 /// Letters and digits that nobody can guess, for a topic.
 QString random_name();

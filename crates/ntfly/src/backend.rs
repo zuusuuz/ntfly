@@ -4,7 +4,7 @@ use std::pin::Pin;
 
 use cxx_qt::Threading;
 use cxx_qt_lib::QString;
-use ntfly_core::{emoji, message::is_safe_link};
+use ntfly_core::{config::Config, emoji, log, message::is_safe_link};
 
 use crate::{
     browser, kde, pin, prefs,
@@ -31,6 +31,7 @@ pub mod qobject {
         fn random_name() -> QString;
         fn qt_version() -> QString;
         fn system_name() -> QString;
+        fn log_qt_messages();
 
         include!("highlighter.h");
         unsafe fn highlight_markdown(document: *mut QObject, quiet: &QString, link: &QString, code: &QString);
@@ -140,6 +141,11 @@ pub mod qobject {
         #[qinvokable]
         fn about(self: &Self) -> QString;
 
+        /// Turns the window's part of the log on or off, and learns new names to leave out.
+        #[qinvokable]
+        #[cxx_name = "followLog"]
+        fn follow_log(self: &Self);
+
         /// The desktop's name: kde, gnome, windows or other.
         #[qinvokable]
         fn desktop(self: &Self) -> QString;
@@ -221,6 +227,10 @@ impl qobject::Backend {
         use cxx_qt::CxxQtType;
         match news {
             News::Connected(now, problem) => {
+                match now {
+                    true => log::note("reached the service"),
+                    false => log::problem("cannot reach the service", &problem),
+                }
                 {
                     let mut rust = self.as_mut().rust_mut();
                     rust.connected = now;
@@ -358,26 +368,11 @@ impl qobject::Backend {
     }
 
     fn about(&self) -> QString {
-        #[cfg(unix)]
-        let (package, desktop) = {
-            let package = if std::path::Path::new("/.flatpak-info").exists() {
-                "Flatpak"
-            } else if ntfly_core::programs::image().is_some() {
-                "AppImage"
-            } else {
-                ""
-            };
-            // Such as "ubuntu:GNOME", where the last one is the best known.
-            let names = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
-            (package, names.rsplit(':').next().unwrap_or_default().to_owned())
-        };
-        #[cfg(windows)]
-        let (package, desktop) = ("", "");
-        let about = serde_json::json!({
-            "version": ntfly_core::VERSION, "package": package, "desktop": desktop,
-            "qt": qobject::qt_version().to_string(), "system": qobject::system_name().to_string(),
-        });
-        QString::from(&about.to_string())
+        QString::from(&about().to_string())
+    }
+
+    fn follow_log(&self) {
+        follow_log();
     }
 
     fn desktop(&self) -> QString {
@@ -425,5 +420,62 @@ impl qobject::Backend {
     unsafe fn highlight(&self, document: *mut qobject::QObject, quiet: &QString, link: &QString, code: &QString) {
         // SAFETY: QML passes a live object or null, and the C++ side checks its type.
         unsafe { qobject::highlight_markdown(document, quiet, link, code) }
+    }
+}
+
+fn about() -> serde_json::Value {
+    #[cfg(unix)]
+    let (package, desktop) = {
+        let package = if std::path::Path::new("/.flatpak-info").exists() {
+            "Flatpak"
+        } else if ntfly_core::programs::image().is_some() {
+            "AppImage"
+        } else {
+            ""
+        };
+        // Such as "ubuntu:GNOME", where the last one is the best known.
+        let names = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
+        (package, names.rsplit(':').next().unwrap_or_default().to_owned())
+    };
+    #[cfg(windows)]
+    let (package, desktop) = ("", "");
+    serde_json::json!({
+        "version": ntfly_core::VERSION, "package": package, "desktop": desktop,
+        "qt": qobject::qt_version().to_string(), "system": qobject::system_name().to_string(),
+    })
+}
+
+/// Must come before the window, so that the log tells why it does not open.
+pub fn prepare_log() {
+    let Some(folder) = prefs::data_dir() else { return };
+    let about = about();
+    let part = |name: &str| about[name].as_str().unwrap_or_default().to_owned();
+    let (version, qt, system) = (part("version"), part("qt"), part("system"));
+    let package = Some(part("package")).filter(|package| !package.is_empty()).map(|package| format!(" ({package})"));
+    let about = format!("Ntfly {version}{}, Qt {qt}, {system} {}", package.unwrap_or_default(), part("desktop"));
+    log::prepare("window", &folder, about);
+    follow_log();
+    qobject::log_qt_messages();
+}
+
+/// The service keeps the settings, but the window needs these also when there is no service.
+fn follow_log() {
+    let path = prefs::config_dir().map(|dir| dir.join("ntfly/config.toml"));
+    if let Some(Ok(config)) = path.map(|path| Config::load(&path)) {
+        log::follow(&config);
+    }
+}
+
+/// Takes what Qt reports, as UTF-8, or what our QML prints if it is `ours`.
+///
+/// # Safety
+/// `text` has `length` bytes.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn ntfly_log_qt(text: *const u8, length: usize, ours: bool) {
+    // SAFETY: the C++ side keeps the text until this returns.
+    let text = String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(text, length) });
+    match ours {
+        true => log::problem("problem", text),
+        false => log::qt(&text),
     }
 }
