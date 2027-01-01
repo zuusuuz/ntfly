@@ -566,9 +566,9 @@ QtObject {
     property var usedSamples: []
 
     /// Only pictures that the ntfy server keeps are shown at once. Others would tell a stranger that the message
-    /// was read, unless the user has said that this is fine. A GIF that was sent from here has been seen already.
+    /// was read, unless the user has said that this is fine, for all topics or for this one. A GIF that was sent from here has been seen already.
     function showsPicture(m) {
-        return m.file?.media === "image" && (m.file.on_server || popups.elsewhere || isGiphy(m.file) && m.sent)
+        return m.file?.media === "image" && (m.file.on_server || popups.elsewhere || findTopic(m.server, m.topic)?.always_pictures === true || isGiphy(m.file) && m.sent)
     }
     /// Giphy does not allow copies, so its GIFs always come from there.
     function isGiphy(file) {
@@ -705,6 +705,7 @@ QtObject {
         return Object.assign({
             name: topic.name, display_name: topic.display_name ?? "", muted: topic.muted, muted_until: topic.muted_until ?? 0,
             min_priority: topic.min_priority, sound: topic.sound ?? "", stay_priority: topic.stay_priority ?? null,
+            always_pictures: topic.always_pictures === true,
             locked: topic.locked === true, locked_popup_text: topic.locked_popup_text === true,
             silence_after: topic.silence_after ?? 0, silence_by: topic.silence_by ?? "",
             icon: topic.icon ?? "", icon_color: topic.icon_color ?? "", icon_image: topic.icon_image ?? null

@@ -122,7 +122,8 @@ pub enum Request {
         /// Fetch it even if it is not on the ntfy server.
         #[serde(default)]
         anywhere: bool,
-        /// The user asked for this very file. Otherwise, it is not fetched from computers in the home network.
+        /// The user asked for this very file. Otherwise, it is not fetched from computers in the home network,
+        /// unless its topic has [`Topic::always_pictures`].
         #[serde(default)]
         asked: bool,
     },
