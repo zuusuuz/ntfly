@@ -22,7 +22,7 @@ function pack(prefs, places) {
 function pick(given, known) {
     const out = {}
     if (!isObject(given)) return out
-    for (const key of ["theme", "mode", "square", "outlines", "tray", "kde", "date", "time", "enter", "order", "days", "dates", "seconds", "scrolling"]) {
+    for (const key of ["theme", "mode", "square", "outlines", "frameButtons", "tray", "kde", "date", "time", "enter", "order", "days", "dates", "seconds", "scrolling"]) {
         const value = given[key]
         const fine = CHOICES[key] ? CHOICES[key].includes(value)
             : typeof value === typeof known[key] && (typeof value !== "string" || value.length <= 40)

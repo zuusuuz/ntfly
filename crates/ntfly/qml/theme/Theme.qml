@@ -26,4 +26,6 @@ Look {
     square: prefs.square === true
     outlines: prefs.outlines !== false
     desktopColors: prefs.kde ? kde : ({})
+    /// The header is the title bar as well. Windows has its own way to place windows side by side, which needs its frame.
+    readonly property bool bare: shape.bar !== undefined && Qt.platform.os !== "windows"
 }

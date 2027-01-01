@@ -74,7 +74,7 @@ T.Popup {
     onClosed: what = null
 
     T.Overlay.modal: Item {}
-    background: Rectangle { color: "#eb0d0e12" }
+    background: Rectangle { color: "#eb0d0e12"; radius: App.round }
 
     contentItem: Item {
         id: stage
