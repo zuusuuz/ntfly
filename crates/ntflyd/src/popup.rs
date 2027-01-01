@@ -33,6 +33,11 @@ pub const UPDATE: &str = "(update)";
 /// Stands for the sequence of a message in the popup about a silent topic.
 pub const SILENCE: &str = "(silence)";
 
+/// The same for popups about a server, which have no topic, and about one that refuses a topic.
+pub const OFFLINE: &str = "(offline)";
+pub const MISSED: &str = "(missed)";
+pub const REFUSED: &str = "(refused)";
+
 /// A popup that is on screen, or in the desktop's notification list. What its buttons do is looked up
 /// in the history when one is pressed, so that waiting popups cost next to nothing.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -276,6 +281,14 @@ impl Popups {
         let title = format!("No news from {label}");
         let notice = Notice { sign: Sign::Warning, lasting: true, ..Notice::new(label, &title, text) };
         self.notifier.show(Shown::new(server, topic, Some(SILENCE)), &notice).await
+    }
+
+    /// Warns of something that keeps messages from coming, in place of an earlier warning of the same kind.
+    pub async fn warn(&self, server: &str, topic: &str, kind: &str, title: &str, text: &str) -> Result<()> {
+        let can = self.notifier.abilities().await?;
+        let text = if can.markup { render::escape(text) } else { text.to_owned() };
+        let notice = Notice { sign: Sign::Warning, lasting: true, ..Notice::new("Ntfly", title, &text) };
+        self.notifier.show(Shown::new(server, topic, Some(kind)), &notice).await
     }
 
     /// Tells that there is a newer version. A click opens its page.

@@ -27,6 +27,8 @@ pub struct Overview {
     /// One line per server that is not connected.
     pub problems: Vec<String>,
     pub paused: bool,
+    /// Whether a server could not be reached for a while.
+    pub offline: bool,
 }
 
 pub struct Tray(ksni::Handle<Icon>);
@@ -59,6 +61,9 @@ impl Overview {
     }
 
     fn summary(&self) -> String {
+        if self.offline {
+            return "Not connected, alerts may be late".into();
+        }
         match (self.unread(), self.paused) {
             (_, true) => "Popups paused".into(),
             (0, _) => "No new messages".into(),
@@ -81,7 +86,16 @@ impl ksni::Tray for Icon {
         // The paused one is the desktop's own, which people know.
         let ours = "io.github.zuusuuz.Ntfly-symbolic";
         let usual = || if desktop::own_icons().is_some() { ours } else { desktop::icon(ours, "notifications") };
-        if self.now.paused { "notifications-disabled" } else { usual() }.into()
+        let offline = || {
+            let ours = "io.github.zuusuuz.Ntfly-offline-symbolic";
+            if desktop::own_icons().is_some() { ours } else { desktop::icon(ours, "network-disconnect") }
+        };
+        match &self.now {
+            Overview { offline: true, .. } => offline(),
+            Overview { paused: true, .. } => "notifications-disabled",
+            _ => usual(),
+        }
+        .into()
     }
 
     fn icon_theme_path(&self) -> String {

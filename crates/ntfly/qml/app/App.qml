@@ -283,6 +283,9 @@ QtObject {
     /// What each server says about messages sent today, by its address: { sent, total, left, resets }.
     /// Servers that tell no limit are not in it.
     property var sentToday: ({})
+    /// For how many minutes each server keeps messages, by its address. Servers that do not tell are not in it.
+    property var keeps: ({})
+    readonly property string keepingGuide: "https://github.com/zuusuuz/ntfly/blob/main/docs/keeping-messages.md"
     property real countedAt: 0
     /// Again when a server was added or a login changed, as both can mean another limit.
     readonly property string logins: servers.map((s) => `${s.server.url} ${s.server.auth} ${s.server.username ?? ""}`).join("\n")
@@ -308,6 +311,7 @@ QtObject {
                     left: Math.max(0, limits.messages_total - limits.messages) }
             }
             sentToday = next
+            if (ok) keeps = Object.assign({}, keeps, { [url]: limits.message_expiry === null ? undefined : Math.round(limits.message_expiry / 60) })
         })
     }
     /// Whether few enough are left to say so: 50 of the 250 on ntfy.sh, and never more than a fifth.

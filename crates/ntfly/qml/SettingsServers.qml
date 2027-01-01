@@ -148,7 +148,7 @@ Column {
                             anchors.verticalCenter: parent.verticalCenter
                             width: parent.width - options.width - 12
                             text: (topic.modelData.display_name ? `${topic.modelData.display_name} (${topic.modelData.name})` : topic.modelData.name)
-                                + (topic.modelData.quiet ? "  ·  Muted" : "")
+                                + (topic.modelData.refused ? "  ·  No access" : "") + (topic.modelData.quiet ? "  ·  Muted" : "")
                             elide: Text.ElideRight
                             wrapMode: Text.NoWrap
                         }
@@ -175,6 +175,51 @@ Column {
         Btn {
             text: "Add topic or server"
             onClicked: App.view = "add"
+        }
+    }
+
+    Section {
+        name: "While your computer is off"
+        visible: App.servers.length > 0
+        Words {
+            width: parent.width
+            text: "When your computer is on again, Ntfly fetches the messages it missed from the server. "
+                + "A server keeps messages only for a limited time, usually 12 hours. Older messages are deleted there, and Ntfly cannot get them any more."
+        }
+        Column {
+            width: parent.width
+            spacing: 4
+            Repeater {
+                model: App.servers
+                Item {
+                    id: kept
+                    required property var modelData
+                    readonly property var minutes: App.keeps[modelData.server.url]
+                    width: parent.width
+                    height: 24
+                    Words {
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: parent.width - time.width - 16
+                        text: kept.modelData.server.url
+                        elide: Text.ElideRight
+                        wrapMode: Text.NoWrap
+                    }
+                    Words {
+                        id: time
+                        anchors { right: parent.right; verticalCenter: parent.verticalCenter }
+                        text: kept.minutes === undefined ? "Not known" : kept.minutes === 0 ? "Keeps no messages" : `Keeps messages for ${App.spanText(kept.minutes)}`
+                        color: Theme.card.muted
+                    }
+                }
+            }
+        }
+        Setting {
+            name: "Keep messages longer"
+            help: "On your own server, this is the setting “cache-duration”. The guide shows how to change it with Docker, Linux, Windows and others, and what you can do on ntfy.sh."
+            Btn {
+                text: "Open the guide"
+                onClicked: Qt.openUrlExternally(App.keepingGuide)
+            }
         }
     }
 

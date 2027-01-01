@@ -71,7 +71,7 @@ Column {
                     font.pixelSize: Theme.smallSize
                     text: "How to change this"
                     Accessible.name: `${text}: ${group.modelData.name}`
-                    onClicked: Qt.openUrlExternally(`https://docs.ntfy.sh/config/#${group.modelData.help}`)
+                    onClicked: Qt.openUrlExternally(group.modelData.help === "message-cache" ? App.keepingGuide : `https://docs.ntfy.sh/config/#${group.modelData.help}`)
                 }
             }
             Repeater {

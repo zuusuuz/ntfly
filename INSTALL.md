@@ -207,7 +207,7 @@ To remove that again:
 cd /usr/local
 sudo rm bin/ntfly bin/ntflyd
 sudo rm share/applications/io.github.zuusuuz.Ntfly.desktop share/metainfo/io.github.zuusuuz.Ntfly.metainfo.xml
-sudo rm share/icons/hicolor/scalable/apps/io.github.zuusuuz.Ntfly.svg share/icons/hicolor/symbolic/apps/io.github.zuusuuz.Ntfly-symbolic.svg
+sudo rm share/icons/hicolor/scalable/apps/io.github.zuusuuz.Ntfly.svg share/icons/hicolor/symbolic/apps/io.github.zuusuuz.Ntfly-symbolic.svg share/icons/hicolor/symbolic/apps/io.github.zuusuuz.Ntfly-offline-symbolic.svg
 sudo rm -r share/krunner/dbusplugins/ntfly.desktop share/licenses/ntfly
 ```
 

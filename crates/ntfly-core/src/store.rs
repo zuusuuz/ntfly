@@ -12,6 +12,17 @@ pub struct Store {
     db: Connection,
 }
 
+#[derive(Debug)]
+struct Damaged(String);
+
+impl std::fmt::Display for Damaged {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Damaged {}
+
 /// A message from the history.
 pub struct Stored {
     pub server: String,
@@ -95,6 +106,44 @@ impl Store {
         Self::setup(Connection::open(path)?)
     }
 
+    /// Like [`Store::open`], but always comes up with something, because alerts must still come. Also returns what
+    /// to tell the user if that is not the history from before.
+    pub fn rescue(path: &Path, now: i64) -> Result<(Self, Option<String>)> {
+        let opened = Self::open(path).and_then(|store| {
+            // SQLite itself only notices damage once it comes across it.
+            let state: String = store.db.query_row("PRAGMA quick_check(1)", [], |r| r.get(0))?;
+            if state == "ok" { Ok(store) } else { Err(Damaged(state).into()) }
+        });
+        let error = match opened {
+            Ok(store) => return Ok((store, None)),
+            Err(e) => e,
+        };
+        let is_damaged = error.is::<Damaged>()
+            || error.downcast_ref::<rusqlite::Error>().and_then(|e| e.sqlite_error_code()).is_some_and(|code| {
+                matches!(code, rusqlite::ErrorCode::NotADatabase | rusqlite::ErrorCode::DatabaseCorrupt)
+            });
+        let aside = format!("history.damaged-{now}.db");
+        if is_damaged && std::fs::rename(path, path.with_file_name(&aside)).is_ok() {
+            // What was not yet in the file itself belongs to the old one.
+            for end in ["-wal", "-shm"] {
+                let with = |path: &Path| {
+                    let mut name = path.as_os_str().to_owned();
+                    name.push(end);
+                    name
+                };
+                let _ = std::fs::rename(with(path), with(&path.with_file_name(&aside)));
+            }
+            let told = format!(
+                "The file with your messages was damaged, so Ntfly started a new one. It fetches what the servers still \
+                 have. The old file is kept as {aside}."
+            );
+            return Ok((Self::open(path)?, Some(told)));
+        }
+        let told =
+            format!("The file with your messages cannot be opened: {error:#}. New messages are lost when Ntfly ends.");
+        Ok((Self::in_memory()?, Some(told)))
+    }
+
     pub fn in_memory() -> Result<Self> {
         Self::setup(Connection::open_in_memory()?)
     }
@@ -136,6 +185,10 @@ impl Store {
              CREATE TABLE IF NOT EXISTS heard (
                  server TEXT NOT NULL, topic TEXT NOT NULL, time INTEGER NOT NULL, warned INTEGER NOT NULL,
                  PRIMARY KEY (server, topic)
+             ) WITHOUT ROWID;
+             -- When there was last a connection to each server.
+             CREATE TABLE IF NOT EXISTS contact (
+                 server TEXT NOT NULL PRIMARY KEY, time INTEGER NOT NULL
              ) WITHOUT ROWID;",
         )?;
         // Added later: the order in which messages of the same second arrived.
@@ -282,6 +335,21 @@ impl Store {
             .prepare_cached("SELECT time, warned FROM heard WHERE server = ? AND topic = ?")?
             .query_row(params![server, topic], |r| Ok((r.get(0)?, r.get(1)?)))
             .optional()?)
+    }
+
+    pub fn set_contact(&self, server: &str, time: i64) -> Result<()> {
+        self.db.execute("INSERT OR REPLACE INTO contact VALUES (?, ?)", params![server, time])?;
+        Ok(())
+    }
+
+    pub fn forget_contact(&self, server: &str) -> Result<()> {
+        self.db.execute("DELETE FROM contact WHERE server = ?", [server])?;
+        Ok(())
+    }
+
+    /// When there was last a connection to a server.
+    pub fn contact(&self, server: &str) -> Result<Option<i64>> {
+        Ok(self.db.query_row("SELECT time FROM contact WHERE server = ?", [server], |r| r.get(0)).optional()?)
     }
 
     /// Server time to continue from, or None if this topic was never fetched.
@@ -612,6 +680,38 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn always_opens() {
+        let dir = std::env::temp_dir().join(format!("ntfly-store-{}", std::process::id()));
+        let path = dir.join("history.db");
+        std::fs::create_dir_all(&dir).unwrap();
+        let (mut store, told) = Store::rescue(&path, 1).unwrap();
+        assert!(told.is_none());
+        for i in 0..200 {
+            store.apply(S, &msg(&format!("m{i}"), i, "message", None), true).unwrap();
+        }
+        store.set_contact(S, 5).unwrap();
+        drop(store);
+        let (store, told) = Store::rescue(&path, 2).unwrap();
+        assert!(told.is_none() && store.unread(S, "t").unwrap() == 200 && store.contact(S).unwrap() == Some(5));
+        drop(store);
+        // Damage in the middle, where opening alone does not notice it.
+        let mut bytes = std::fs::read(&path).unwrap();
+        let length = bytes.len();
+        bytes[8192..length].fill(0x5a);
+        std::fs::write(&path, bytes).unwrap();
+        let (store, told) = Store::rescue(&path, 3).unwrap();
+        assert!(told.unwrap().contains("history.damaged-3.db") && store.unread(S, "t").unwrap() == 0);
+        assert!(dir.join("history.damaged-3.db").exists());
+        drop(store);
+        std::fs::write(&path, "nonsense".repeat(1000)).unwrap();
+        assert!(Store::rescue(&path, 4).unwrap().1.is_some());
+        // Something else is wrong, such as a full disk.
+        let (store, told) = Store::rescue(&dir.join("missing/history.db"), 5).unwrap();
+        assert!(told.unwrap().contains("cannot be opened") && store.unread(S, "t").unwrap() == 0);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     const S: &str = "https://s";
 

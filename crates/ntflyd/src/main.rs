@@ -4,6 +4,7 @@
 // Started at login, it must not open a terminal.
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
+mod again;
 mod app;
 #[cfg_attr(windows, path = "windows/bus.rs")]
 mod bus;
@@ -52,9 +53,11 @@ The configuration file is ";
 
 fn main() -> ExitCode {
     desktop::prepare();
+    // What the user types in a terminal tells by itself when it fails.
+    let crashes = if env::args_os().len() < 2 { again::prepare() } else { 0 };
     // One thread is plenty for a handful of idle connections, and uses the least memory.
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build();
-    let result = runtime.context("cannot start").and_then(|rt| rt.block_on(run()));
+    let result = runtime.context("cannot start").and_then(|rt| rt.block_on(run(crashes)));
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
@@ -64,11 +67,11 @@ fn main() -> ExitCode {
     }
 }
 
-async fn run() -> Result<()> {
+async fn run(crashes: u32) -> Result<()> {
     let args: Vec<String> = env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     match args[..] {
-        [] => app::run(desktop::config_path()?, &desktop::data_dir()?).await,
+        [] => app::run(desktop::config_path()?, &desktop::data_dir()?, crashes).await,
         ["check"] => {
             let config = load_config()?;
             let topics: usize = config.servers.iter().map(|s| s.topics.len()).sum();
@@ -104,7 +107,7 @@ async fn run() -> Result<()> {
         }
         // Windows adds this when it starts the service because a popup was pressed.
         #[cfg(windows)]
-        ["-Embedding"] => app::run(desktop::config_path()?, &desktop::data_dir()?).await,
+        ["-Embedding"] => app::run(desktop::config_path()?, &desktop::data_dir()?, crashes).await,
         #[cfg(windows)]
         ["open", url] => desktop::open_here(url),
         #[cfg(windows)]
