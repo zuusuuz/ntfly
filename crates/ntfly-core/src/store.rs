@@ -254,9 +254,9 @@ impl Store {
 
     /// A moment in words, on the user's clock.
     pub fn moment(&self, time: i64) -> Result<String> {
-        let query = "SELECT CASE julianday('now', 'localtime', 'start of day') - julianday(?1, 'unixepoch', 'localtime', 'start of day')
+        let query = "SELECT ifnull(CASE julianday('now', 'localtime', 'start of day') - julianday(?1, 'unixepoch', 'localtime', 'start of day')
                 WHEN 0 THEN 'today' WHEN 1 THEN 'yesterday' ELSE date(?1, 'unixepoch', 'localtime') END
-            || strftime(' %H:%M', ?1, 'unixepoch', 'localtime')";
+            || strftime(' %H:%M', ?1, 'unixepoch', 'localtime'), 'an unknown time')";
         Ok(self.db.query_row(query, [time], |r| r.get(0))?)
     }
 
@@ -374,7 +374,8 @@ impl Store {
             .db
             .prepare_cached("SELECT time FROM cursor WHERE server = ? AND topic = ?")?
             .query_row(params![server, topic], |r| r.get(0))
-            .optional()?)
+            .optional()?
+            .map(|time: i64| time.min(now())))
     }
 
     /// Remembers that a topic was fetched, even if it held no messages.
@@ -425,7 +426,8 @@ impl Store {
         tx.execute(
             "INSERT INTO cursor VALUES (?, ?, ?)
              ON CONFLICT DO UPDATE SET time = max(time, excluded.time)",
-            params![server, m.topic, m.time],
+            // With a wrong clock, a server could otherwise make us skip what comes until that time.
+            params![server, m.topic, m.time.min(now())],
         )?;
         tx.commit()?;
         Ok(change)
@@ -697,8 +699,21 @@ impl Store {
     }
 }
 
+/// In seconds since 1970.
+fn now() -> i64 {
+    std::time::UNIX_EPOCH.elapsed().map_or(0, |time| time.as_secs() as i64)
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn distrusts_odd_times() {
+        let mut s = Store::in_memory().unwrap();
+        s.apply(S, &msg("a", 250_000_000_000, "message", None), true).unwrap();
+        assert!(s.cursor(S, "t").unwrap().unwrap() <= now());
+        assert_eq!(s.moment(i64::MAX).unwrap(), "an unknown time");
+    }
+
     use super::*;
 
     #[test]

@@ -390,6 +390,7 @@ Item {
                     ink: look.colors.button
                     weight: Font.Medium
                     font.capitalization: look.shape.caps ? Font.AllUppercase : Font.MixedCase
+                    copies: modelData.kind === "copy" ? modelData.value : ""
                     link: modelData.address ?? (modelData.kind === "view" ? modelData.value : "")
                     onClicked: item.press(modelData)
                 }

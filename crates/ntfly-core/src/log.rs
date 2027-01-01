@@ -223,7 +223,7 @@ impl Names {
         let text = if quoted { without_quoted(text) } else { text.to_owned() };
         let text = self.without_addresses(&text);
         let text = self.hidden.iter().fold(text, |text, (name, instead)| replace_word(&text, name, instead));
-        without_tokens(&text)
+        without_tokens(&without_files(&text))
     }
 
     /// Addresses can have a login or a file's secret name in them. Of a server that is set up, its number stays.
@@ -277,8 +277,12 @@ fn replace_word(text: &str, name: &str, instead: &str) -> String {
     let inside = |c: char| c.is_alphanumeric() || c == '_' || c == '-';
     let mut clean = String::new();
     let mut from = 0;
-    for (at, _) in text.match_indices(name) {
+    for at in 0..text.len() {
         let end = at + name.len();
+        // Programs write names of computers in small letters, whatever the user wrote.
+        if !text.get(at..end).is_some_and(|part| part.eq_ignore_ascii_case(name)) {
+            continue;
+        }
         let alone =
             !text[..at].chars().next_back().is_some_and(inside) && !text[end..].chars().next().is_some_and(inside);
         if alone && at >= from {
@@ -290,13 +294,34 @@ fn replace_word(text: &str, name: &str, instead: &str) -> String {
     clean + &text[from..]
 }
 
-/// Access tokens of ntfy start with `tk_`.
+/// Access tokens of ntfy start with `tk_`, and those that other gates in front of it use mostly with `eyJ`.
 fn without_tokens(text: &str) -> String {
-    let mut parts = text.split("tk_");
+    let without = |text: &str, start: &str, more: &str| {
+        let mut parts = text.split(start);
+        let mut clean = parts.next().unwrap_or_default().to_owned();
+        for part in parts {
+            clean += "(token)";
+            clean += part.trim_start_matches(|c: char| c.is_ascii_alphanumeric() || more.contains(c));
+        }
+        clean
+    };
+    without(&without(text, "tk_", ""), "eyJ", "._-")
+}
+
+/// The user's own files have telling names. Those of programs are in folders that begin with a dot, or in `AppData`.
+fn without_files(text: &str) -> String {
+    let mut parts = text.split("~");
     let mut clean = parts.next().unwrap_or_default().to_owned();
     for part in parts {
-        clean += "(token)";
-        clean += part.trim_start_matches(|c: char| c.is_ascii_alphanumeric());
+        let inside = part.strip_prefix(['/', '\\']);
+        if inside.is_some_and(|path| !path.starts_with('.') && !path.starts_with("AppData")) {
+            let end = part.find(|c: char| "\"'<>`:".contains(c)).unwrap_or(part.len());
+            clean += "~/(file)";
+            clean += &part[end..];
+        } else {
+            clean.push('~');
+            clean += part;
+        }
     }
     clean
 }
@@ -313,6 +338,18 @@ mod tests {
     }
 
     #[test]
+    fn leaves_out_files() {
+        for (text, clean) in [
+            ("Cannot open ~/Pictures/my secret.png: gone", "Cannot open ~/(file): gone"),
+            ("cannot read ~/.config/ntfly/config.toml", "cannot read ~/.config/ntfly/config.toml"),
+            ("~\\AppData\\a ~\\b", "~\\AppData\\a ~/(file)"),
+            ("about ~5", "about ~5"),
+        ] {
+            assert_eq!(without_files(text), clean);
+        }
+    }
+
+    #[test]
     fn leaves_out_what_is_private() {
         let names = names();
         for (text, clean) in [
@@ -324,6 +361,10 @@ mod tests {
             ("10.0.0.2:8080 and 10.0.0.2 refused", "server 2 and server 2 refused"),
             ("no topic door-back, Back door or doors", "no topic server 1 topic 2, server 1 topic 2 or doors"),
             ("anna may not use tk_abc123XYZ.", "(username) may not use (token)."),
+            (
+                "NTFY.Home.Example and Anna: Bearer eyJh.eyJi-_x refused",
+                "server 1 and (username): Bearer (token)(token) refused",
+            ),
             (r#"invalid type: string "my \"secret\" text", expected u8"#, r#"invalid type: string "…", expected u8"#),
             (r#"never closed: "secret"#, r#"never closed: "…""#),
             ("TOML parse error at line 2\n  |\n2 | url = secret", "TOML parse error at line 2"),

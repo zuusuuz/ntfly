@@ -30,8 +30,10 @@ T.AbstractButton {
     property string tip
     /// The address that it opens, shown at the edge of the window.
     property string link
-    readonly property bool pointed: link !== "" && enabled && (hovered || visualFocus)
-    onPointedChanged: App.pointAt(control, pointed ? link : "")
+    /// The text that it copies, shown there too.
+    property string copies
+    readonly property bool pointed: (link !== "" || copies !== "") && enabled && (hovered || visualFocus)
+    onPointedChanged: App.pointAt(control, pointed ? link : "", pointed ? copies : "")
 
     implicitHeight: look.control
     implicitWidth: path !== "" ? implicitHeight : (emoji !== "" ? parts.implicitWidth : label.implicitWidth) + 2 * pad

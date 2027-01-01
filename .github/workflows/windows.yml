@@ -99,6 +99,7 @@ jobs:
           restore-keys: installer-
       - uses: actions/cache/restore@v6
         id: qt
+        if: github.workflow != 'Release'
         with:
           path: C:/Qt
           key: qt-${{ env.QT }}
@@ -109,7 +110,7 @@ jobs:
           pip install git+https://github.com/miurahr/aqtinstall@4c759852b1108cc801d8e24979136b895b5155d4
           aqt install-qt windows desktop $env:QT win64_msvc2022_64 -O C:/Qt -m qtmultimedia qtimageformats qtshadertools
       - uses: actions/cache/save@v6
-        if: steps.qt.outputs.cache-hit != 'true'
+        if: github.workflow != 'Release' && steps.qt.outputs.cache-hit != 'true'
         with:
           path: C:/Qt
           key: qt-${{ env.QT }}

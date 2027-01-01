@@ -249,8 +249,9 @@ impl Attachment {
 
     /// Giphy does not allow copies, so its pictures always have to come from there.
     pub fn is_from_giphy(&self) -> bool {
-        let host = self.url.strip_prefix("https://").and_then(|rest| rest.split('/').next());
-        host.is_some_and(|host| host.ends_with(".giphy.com"))
+        let host = self.url.strip_prefix("https://").and_then(|rest| rest.split_once('/')).map(|(host, _)| host);
+        let name = host.and_then(|host| host.strip_suffix(".giphy.com")).unwrap_or_default();
+        !name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric() || b"-.".contains(&b))
     }
 
     /// A name that the file can have on this computer. The sender chose it, so it may hold anything.
@@ -317,18 +318,23 @@ pub struct Action {
 }
 
 impl Action {
-    /// What a `copy` button copies. Signs that control a terminal are left out, and so are line ends at the end:
-    /// pasted into a terminal, they would run what the sender wrote.
+    /// What a `copy` button copies. Signs that control a terminal or that nobody sees are left out, and so are line
+    /// ends at the end: pasted into a terminal, they would run what the sender wrote.
     pub fn text_to_copy(&self) -> Option<String> {
         let text: String =
-            self.value.as_ref()?.chars().filter(|&c| matches!(c, '\n' | '\t') || !c.is_control()).collect();
-        Some(text.trim_end_matches('\n').to_owned())
+            self.value.as_ref()?.chars().filter(|&c| matches!(c, '\n' | '\t') || !is_misleading(c)).collect();
+        Some(text.trim_end().to_owned())
     }
 }
 
 /// Characters that nobody sees, and that can hide the real ending of a file's name.
 fn is_hidden(c: char) -> bool {
     matches!(c, '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}')
+}
+
+/// Characters that have no place in a text for people. Those that join letters and emoji may stay.
+pub fn is_misleading(c: char) -> bool {
+    c.is_control() || is_hidden(c) && !matches!(c, '\u{200c}' | '\u{200d}')
 }
 
 /// Whether a link from a message may be opened. Messages can come from anyone
@@ -348,7 +354,9 @@ pub fn is_safe_link(url: &str) -> bool {
             .map(|field| field.split('=').next().unwrap_or_default())
             .all(|name| FIELDS.iter().any(|ok| name.eq_ignore_ascii_case(ok)));
     }
-    ["http", "https"].iter().any(|ok| scheme.eq_ignore_ascii_case(ok))
+    // Browsers also take other numbers of slashes, which hides from people where the name of the server begins.
+    let host = rest.strip_prefix("//").filter(|host| !host.is_empty() && !host.starts_with(['/', '\\', '?', '#', '@']));
+    host.is_some() && ["http", "https"].iter().any(|ok| scheme.eq_ignore_ascii_case(ok))
 }
 
 /// Where a link leads, for people to read. It begins with the name of the server, without the parts that can make
@@ -504,7 +512,8 @@ mod tests {
             action.text_to_copy().unwrap()
         };
         assert_eq!(copy("rm -rf x\u{1b}[201~\r\n\n"), "rm -rf x[201~");
-        assert_eq!(copy("a\n\tb"), "a\n\tb");
+        assert_eq!(copy("a\n\tb\n "), "a\n\tb");
+        assert_eq!(copy("a\u{202e}b \u{1f468}\u{200d}\u{1f469}"), "ab \u{1f468}\u{200d}\u{1f469}");
     }
 
     #[test]
@@ -520,6 +529,10 @@ mod tests {
             "https:",
             "https://a\nb",
             "smb://x",
+            "https:/bank.example@b.example",
+            "https:bank.example@b.example",
+            "https:///bank.example@b.example",
+            "https:/\\b.example",
             "mailto:a@b.c?attach=/etc/passwd",
             "mailto:a@b.c?subject=x&Attachment=/etc/passwd",
             "mailto:?%61ttach=/etc/passwd",

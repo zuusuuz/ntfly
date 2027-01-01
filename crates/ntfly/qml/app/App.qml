@@ -920,11 +920,15 @@ QtObject {
         say("Copied")
     }
 
-    /// Where the link under the mouse leads. Its text comes from the sender, and may say anything.
+    /// Where the link under the mouse leads, or what its button copies. Its text comes from the sender, and may say anything.
     property string pointed: ""
     property QtObject pointer: null
-    function pointAt(who, link) {
-        if (link) {
+    function pointAt(who, link, text) {
+        if (text) {
+            // Every line of it, since each can be a command where it gets pasted.
+            pointed = "Copies: " + text.trim().replace(/\s*\n\s*/g, " ↵ ").replace(/\s+/g, " ")
+            pointer = who
+        } else if (link) {
             pointed = backend.shownLink(link)
             pointer = who
         } else if (pointer === who) {
