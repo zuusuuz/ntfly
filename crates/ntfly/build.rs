@@ -76,9 +76,11 @@ fn main() {
     .map(|name| QmlFile::from(format!("qml/{name}.qml")));
     let module = QmlModule::new("io.github.zuusuuz.ntfly").qml_files(singletons).qml_files(files);
     CxxQtBuilder::new_qml_module(module)
+        .qt_module("Network")
         .qt_module("Quick")
         .qrc("qml/resources.qrc")
         .file("src/backend.rs")
+        .cpp_file("cpp/gifs.cpp")
         .cpp_file("cpp/highlighter.cpp")
         .cpp_file("cpp/icon.cpp")
         .cpp_file("cpp/idle.cpp")

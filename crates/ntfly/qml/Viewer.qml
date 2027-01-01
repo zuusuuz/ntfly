@@ -180,9 +180,11 @@ T.Popup {
                 readonly property real natureWidth: implicitWidth
                 readonly property real natureHeight: implicitHeight
                 readonly property string failure: status === Image.Error ? "the picture could not be loaded" : ""
-                readonly property bool running: !paused
-                function play() { paused = false }
-                function pause() { paused = true }
+                property bool running: true
+                function play() { running = true }
+                function pause() { running = false }
+                // In a window that is not in use, it would only take up processor time.
+                paused: !running || !App.windowActive
                 source: viewer.what?.source ?? ""
                 cache: false
                 smooth: viewer.zoom < 3
