@@ -97,10 +97,10 @@ pub mod qobject {
         #[cxx_name = "openFile"]
         fn open_file(self: &Self, path: &QString) -> bool;
 
-        /// Opens a file in the text editor, whatever its kind. Returns whether it could try.
+        /// Opens a file in the program for the first of these kinds that has one. Returns whether it could try.
         #[qinvokable]
-        #[cxx_name = "openText"]
-        fn open_text(self: &Self, path: &QString, address: &QString) -> bool;
+        #[cxx_name = "openDocument"]
+        fn open_document(self: &Self, path: &QString, address: &QString, kinds: &QString) -> bool;
 
         /// Shows a file in the browser, or the link where that does not work. Returns whether it could try.
         #[qinvokable]
@@ -326,17 +326,17 @@ impl qobject::Backend {
         opener.map(|mut opener| std::thread::spawn(move || opener.wait())).is_ok()
     }
 
-    /// The ending, which the service made sure of, leads Windows to the editor.
+    /// The ending, which the service made sure of, leads Windows to the right program.
     #[cfg(windows)]
-    fn open_text(&self, _path: &QString, _address: &QString) -> bool {
+    fn open_document(&self, _path: &QString, _address: &QString, _kinds: &QString) -> bool {
         false
     }
 
     #[cfg(unix)]
-    fn open_text(&self, path: &QString, address: &QString) -> bool {
+    fn open_document(&self, path: &QString, address: &QString, kinds: &QString) -> bool {
         let is_free = !std::path::Path::new("/.flatpak-info").exists();
         if is_free {
-            browser::edit(path.to_string(), address.to_string());
+            browser::open(path.to_string(), address.to_string(), kinds.to_string());
         }
         is_free
     }

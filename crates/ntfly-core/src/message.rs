@@ -91,6 +91,18 @@ pub enum Media {
     Audio,
 }
 
+/// How a file can be opened in another program.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Document {
+    /// Text, in the program for its kind.
+    Own,
+    /// Text, in the text editor.
+    Text,
+    /// Text that a system could run. Only ever in the text editor, and never under a name that can be run.
+    Script,
+    Pdf,
+}
+
 impl Attachment {
     /// Goes by the type that the server gives, or else by the file's name.
     pub fn media(&self) -> Option<Media> {
@@ -121,16 +133,102 @@ impl Attachment {
         })
     }
 
-    /// Whether it may be opened in the text editor. Only endings that no system runs are in here: a script is
-    /// text too, but Windows starts some of them. The name decides, because programs go by that.
-    pub fn is_text(&self) -> bool {
+    /// Whether it can be opened in another program, and how. The name decides, because programs go by that.
+    pub fn document(&self) -> Option<Document> {
+        // What their programs do with them is harmless. Tables are looked at more closely.
+        const OWN: &[&str] = &["md", "markdown", "json", "yaml", "yml", "toml", "csv", "tsv"];
+        // Windows opens NFO files in a program for something else, and XML can be an Office file with macros.
         const TEXTS: &[&str] = &[
-            "txt", "text", "log", "md", "markdown", "ini", "conf", "cfg", "json", "yaml", "yml", "toml", "csv", "tsv",
+            "txt",
+            "text",
+            "log",
+            "nfo",
+            "diz",
+            "ini",
+            "conf",
+            "cfg",
+            "cnf",
+            "properties",
             "xml",
+            "jsonl",
+            "ndjson",
+            "diff",
+            "patch",
+            "srt",
+            "vtt",
+            "rst",
+            "adoc",
+            "org",
+            "tex",
+            "bib",
+            "sql",
         ];
+        const SCRIPTS: &[&str] = &[
+            "sh",
+            "bash",
+            "zsh",
+            "fish",
+            "bat",
+            "cmd",
+            "ps1",
+            "psm1",
+            "psd1",
+            "vbs",
+            "vbe",
+            "js",
+            "jse",
+            "mjs",
+            "cjs",
+            "wsf",
+            "wsh",
+            "py",
+            "pyw",
+            "rb",
+            "pl",
+            "pm",
+            "php",
+            "lua",
+            "tcl",
+            "awk",
+            "r",
+            "ahk",
+            "applescript",
+            "reg",
+            "inf",
+            "desktop",
+            "service",
+            "html",
+            "htm",
+            "xhtml",
+            "css",
+            "c",
+            "h",
+            "cpp",
+            "hpp",
+            "cs",
+            "rs",
+            "go",
+            "java",
+            "kt",
+            "swift",
+            "qml",
+            "gradle",
+            "cmake",
+            "nix",
+        ];
+        if self.media().is_some() {
+            return None;
+        }
         let name = self.file_name();
-        let ending = Path::new(&name).extension().and_then(|end| end.to_str());
-        self.media().is_none() && ending.is_some_and(|end| TEXTS.iter().any(|text| text.eq_ignore_ascii_case(end)))
+        let ending = Path::new(&name).extension()?.to_str()?;
+        let is = |known: &[&str]| known.iter().any(|k| k.eq_ignore_ascii_case(ending));
+        match () {
+            () if is(OWN) => Some(Document::Own),
+            () if is(TEXTS) => Some(Document::Text),
+            () if is(SCRIPTS) => Some(Document::Script),
+            () if is(&["pdf"]) => Some(Document::Pdf),
+            () => None,
+        }
     }
 
     /// The name as the sender wrote it, without what could make it look like another one.
@@ -258,20 +356,24 @@ mod tests {
     }
 
     #[test]
-    fn knows_what_is_text() {
-        let is = |name: &str, mime: Option<&str>| {
+    fn knows_what_can_be_opened() {
+        let how = |name: &str, mime: Option<&str>| {
             let url = "https://s/file/a".into();
-            Attachment { name: name.into(), url, mime: mime.map(Into::into), size: None, expires: None }.is_text()
+            Attachment { name: name.into(), url, mime: mime.map(Into::into), size: None, expires: None }.document()
         };
-        for text in ["notes.txt", "Backup.LOG", "a.json", "run.bat.txt"] {
-            assert!(is(text, None) && is(text, Some("text/plain; charset=utf-8")), "{text}");
+        for (names, kind) in [
+            (&["Read me.MD", "a.json", "a.yaml", "a.csv"][..], Some(Document::Own)),
+            (&["notes.txt", "Backup.LOG", "run.bat.txt", "a.nfo", "a.xml"], Some(Document::Text)),
+            (&["a.sh", "a.txt.bat", "a.PS1", "a.js", "a.reg", "a.desktop", "a.html"], Some(Document::Script)),
+            (&["a.pdf"], Some(Document::Pdf)),
+            (&["a.txt.exe", "a.txt .lnk", "a\u{202e}txt.exe", "a.url", "a.scr", "a.docm", "a.svg", "a.zip", "a"], None),
+        ] {
+            for name in names {
+                // Whatever the sender or the server says about them, and however the name looks.
+                assert_eq!((how(name, None), how(name, Some("text/plain; charset=utf-8"))), (kind, kind), "{name}");
+            }
         }
-        // Whatever the sender or the server says about them, and however the name looks.
-        let others = ["a.txt.exe", "a.bat", "a.js", "a.reg", "a.sh", "a.desktop", "a.html", "a.url", "a.py"];
-        for other in others.into_iter().chain(["a.txt .lnk", "a\u{202e}txt.exe", "a"]) {
-            assert!(!is(other, Some("text/plain")), "{other}");
-        }
-        assert!(!is("a.txt", Some("image/png")));
+        assert_eq!(how("a.txt", Some("image/png")), None);
         let odd = Attachment {
             name: "a\u{202e}txt\u{61c}\n.exe".into(),
             url: String::new(),

@@ -511,11 +511,12 @@ async fn shows_updates_and_survives_a_restart() {
     assert_eq!(setup.popup(base + 3).await.body, "in the meantime");
     assert_eq!(setup.popup(base + 4).await.body, "too slow\nAttachment: a.gif");
     assert!((3..8).contains(&start.elapsed().as_secs()), "{:?}", start.elapsed());
-    // Texts are fetched to be opened, if that is what they are. Scripts are not, whatever they hold.
+    // Documents are fetched to be opened, if they are what they say. Scripts get a name that cannot run.
     for (i, (name, content, opens)) in [
-        ("notes.txt", &b"Milk\nBread"[..], true),
-        ("program.txt", b"MZ\x90\0\x03\0\0\0\x04\0\0\0", false),
-        ("list.bat", b"del everything", false),
+        ("notes.txt", &b"Milk\nBread"[..], Some("notes.txt")),
+        ("program.txt", b"MZ\x90\0\x03\0\0\0\x04\0\0\0", None),
+        ("list.bat", b"del everything", Some("list.bat.txt")),
+        ("setup.exe", b"MZ\x90\0\x03\0\0\0\x04\0\0\0", None),
     ]
     .into_iter()
     .enumerate()
@@ -523,7 +524,7 @@ async fn shows_updates_and_survives_a_restart() {
         send_plain(name, content, "3").await;
         setup.popup(base + 5 + i).await;
         let m = list("home", "").await[0].clone();
-        assert_eq!((&m["file"]["name"], &m["file"]["text"]), (&json!(name), &json!(name.ends_with(".txt"))));
+        assert_eq!((&m["file"]["name"], &m["file"]["opens"]), (&json!(name), &json!(name != "setup.exe")));
         let place = json!({"server": setup.url, "topic": "home", "sequence": m["sequence"], "anywhere": true});
         let request = |what: &str, more: serde_json::Value| {
             let mut request = place.clone();
@@ -532,10 +533,13 @@ async fn shows_updates_and_survives_a_restart() {
             request
         };
         let copy = ask(request("file", json!({}))).await;
-        assert_eq!(copy.is_ok(), opens, "{name}: {copy:?}");
+        assert_eq!(copy.is_ok(), opens.is_some(), "{name}: {copy:?}");
         if let Ok(copy) = copy {
             let copy = Path::new(copy["path"].as_str().unwrap());
-            assert_eq!((copy.file_name().unwrap(), fs::read(copy).unwrap()), (name.as_ref(), content.to_vec()));
+            assert_eq!(
+                (copy.file_name().unwrap(), fs::read(copy).unwrap()),
+                (opens.unwrap().as_ref(), content.to_vec())
+            );
         }
         // The user may write to what they saved, unlike to our copy.
         let to = setup.dir.join(name);

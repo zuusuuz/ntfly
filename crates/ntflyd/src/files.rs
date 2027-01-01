@@ -1,11 +1,11 @@
-//! Copies of pictures, videos, sounds and texts that came with messages. Servers delete attachments
+//! Copies of pictures, videos, sounds and documents that came with messages. Servers delete attachments
 //! after a few hours, and the window should show them for as long as it shows the message.
 
 use std::{
     cell::RefCell,
     fs,
     hash::{DefaultHasher, Hash, Hasher},
-    io::{Read, Write},
+    io::{BufRead, BufReader, Read, Write},
     path::{Path, PathBuf},
     time::{Duration, SystemTime},
 };
@@ -15,7 +15,7 @@ use futures_util::StreamExt;
 use ntfly_core::{
     api::Copy,
     config::Server,
-    message::{Attachment, Media, is_safe_link},
+    message::{Attachment, Document, Media, is_safe_link},
 };
 use reqwest::Response;
 use tokio::{io::AsyncWriteExt, sync::Notify};
@@ -85,10 +85,11 @@ impl Files {
     /// computers than the ntfy server. They learn that the message was read, so the user decides.
     pub async fn get(&self, server: &Server, file: &Attachment, anywhere: bool, most: u64) -> Result<Copy> {
         let media = file.media();
-        if media.is_none() && !file.is_text() {
+        let document = file.document();
+        if media.is_none() && document.is_none() {
             bail!("it cannot be shown here");
         }
-        // A text from elsewhere opens in the browser, which shows it if that server lets it.
+        // A document from elsewhere opens in the browser, which shows it if that server lets it.
         let anywhere = anywhere && media.is_some();
         let folder = self.folder(&server.url, &file.url);
         while self.coming.borrow().contains(&folder) {
@@ -97,10 +98,10 @@ impl Files {
         let path = if let Some(path) = self.find(&server.url, file)? {
             path
         } else {
-            let most = most.min(match media {
-                Some(Media::Image) => MAX_PICTURE,
-                Some(_) => MAX_SIZE,
-                None => MAX_TEXT,
+            let most = most.min(match (media, document) {
+                (Some(Media::Image), _) => MAX_PICTURE,
+                (Some(_), _) | (_, Some(Document::Pdf)) => MAX_SIZE,
+                _ => MAX_TEXT,
             });
             if file.size.is_some_and(|size| size > most) {
                 bail!("it is too large to show here");
@@ -110,7 +111,10 @@ impl Files {
             let part = self.part(&server.url, &file.url)?;
             let result = async {
                 write(fetch(server, file, anywhere).await?, &part, media, most).await?;
-                if media.is_some() { put(&part, &folder, file) } else { put_text(&part, &folder, file) }
+                match document {
+                    Some(document) => put_document(&part, &folder, file, document),
+                    None => put(&part, &folder, file),
+                }
             };
             let result = result.await;
             if result.is_err() {
@@ -120,7 +124,8 @@ impl Files {
         };
         let mut start = [0; 21];
         let length = fs::File::open(&path)?.read(&mut start)?;
-        Ok(Copy { moves: media.is_some() && moves(&start[..length]), path })
+        let kinds = if document.is_some() { kinds(&path) } else { &[] };
+        Ok(Copy { moves: media.is_some() && moves(&start[..length]), path, kinds })
     }
 
     /// Starts a copy of a file whose content comes from somewhere else, in pieces.
@@ -143,7 +148,7 @@ impl Files {
                 }
             };
             // Only now, so that nothing is lost there if the download fails.
-            // Only the content: our copies of texts cannot be written to, but the user's can.
+            // Only the content: our copies of documents cannot be written to, but the user's can.
             let mut from = tokio::fs::File::open(from).await.context("cannot read the file")?;
             let mut new = tokio::fs::File::create(&to).await.context("cannot write the file")?;
             tokio::io::copy(&mut from, &mut new).await.context("cannot write the file")?;
@@ -235,16 +240,28 @@ fn put(file: &Path, folder: &Path, about: &Attachment) -> Result<PathBuf> {
     Ok(path)
 }
 
-/// Gives a complete text its name, if it is one. The name keeps its ending, which [`Attachment::is_text`] has
-/// checked. Where the system chooses the program by that ending, it becomes one that only text editors take.
-fn put_text(file: &Path, folder: &Path, about: &Attachment) -> Result<PathBuf> {
-    if !is_text(fs::File::open(file)?)? {
+/// Gives a complete document its name, if it is one. Its ending, which [`Attachment::document`] has checked,
+/// stays only where nothing but a harmless program can open it. All else becomes a .txt file.
+fn put_document(file: &Path, folder: &Path, about: &Attachment, document: Document) -> Result<PathBuf> {
+    let content = || fs::File::open(file).map(BufReader::new);
+    if document == Document::Pdf {
+        let mut start = [0; 5];
+        if content()?.read_exact(&mut start).is_err() || &start != b"%PDF-" {
+            bail!("its content is not a PDF");
+        }
+    } else if !is_text(content()?)? {
         bail!("its content is not plain text");
     }
     let mut name = about.file_name();
+    let ending = Path::new(&name).extension().and_then(|end| end.to_str()).unwrap_or_default().to_ascii_lowercase();
     let by_ending = cfg!(windows) || Path::new("/.flatpak-info").exists();
-    let plain = [".txt", ".log"].iter().any(|end| name.to_ascii_lowercase().ends_with(end));
-    if by_ending && !plain {
+    let stays = match document {
+        Document::Pdf => true,
+        Document::Own => (!matches!(&*ending, "csv" | "tsv") || is_plain_table(content()?)?) && has_program(&ending),
+        Document::Text => !by_ending || matches!(&*ending, "txt" | "log"),
+        Document::Script => false,
+    };
+    if !stays {
         name.push_str(".txt");
     }
     mark(file);
@@ -277,6 +294,82 @@ fn is_text(mut file: impl Read) -> Result<bool> {
         if piece.iter().any(|&byte| byte < 32 && !matches!(byte, 7..=13 | 27)) {
             return Ok(false);
         }
+    }
+}
+
+/// Whether nothing in a table can be a formula. In a spreadsheet, those can send the other cells away or even
+/// start programs. Any character that separates cells somewhere counts, because each country has its own.
+fn is_plain_table(mut file: impl BufRead) -> Result<bool> {
+    enum At {
+        Start,
+        Number,
+        Inside,
+    }
+    let start = file.fill_buf()?;
+    let start = start.strip_prefix(b"\xef\xbb\xbf").unwrap_or(start).trim_ascii_start();
+    let start: Vec<u8> = start.iter().filter(|&&b| b != b'"').take(4).map(u8::to_ascii_lowercase).collect();
+    // Spreadsheets take these for other formats, or for a choice of the separator.
+    if [&b"\xff\xfe"[..], b"\xfe\xff", b"sep=", b"id;", b"<", b"{"].iter().any(|other| start.starts_with(other)) {
+        return Ok(false);
+    }
+    let mut at = At::Start;
+    for (i, byte) in file.bytes().enumerate() {
+        at = match (at, byte?) {
+            (_, b',' | b';' | b'\t' | b'|' | b'\n' | b'\r') => At::Start,
+            (At::Start, b'+' | b'-') => At::Number,
+            (At::Start, b'=' | b'@') => return Ok(false),
+            // Starts the wide forms of these signs, or is the mark at the start of a file.
+            (At::Start, 0xef) if i > 0 => return Ok(false),
+            // Spreadsheets skip some of what nobody sees. Other letters are skipped here too, to be sure.
+            (At::Start, 0..=32 | b'"' | b'\'' | 127..) => At::Start,
+            (At::Number, b'0'..=b'9' | b'.' | b' ' | b'%' | b'e' | b'E' | b'-' | b'+' | b':' | b'"') => At::Number,
+            (At::Number, _) => return Ok(false),
+            _ => At::Inside,
+        };
+    }
+    Ok(true)
+}
+
+/// Whether Windows has a program for files with this ending. Otherwise it would ask for one.
+#[cfg(windows)]
+fn has_program(ending: &str) -> bool {
+    use windows::{
+        Win32::UI::Shell::{ASSOCF_INIT_IGNOREUNKNOWN, ASSOCSTR, ASSOCSTR_COMMAND, ASSOCSTR_PROGID, AssocQueryStringW},
+        core::{HSTRING, PWSTR},
+    };
+    let ending = HSTRING::from(format!(".{ending}"));
+    let answer = |what: ASSOCSTR| {
+        let mut text = [0u16; 1024];
+        let mut size = text.len() as u32;
+        // SAFETY: the buffer is as large as stated, and Windows ends the text with a 0.
+        unsafe {
+            let place = Some(PWSTR(text.as_mut_ptr()));
+            let found = AssocQueryStringW(ASSOCF_INIT_IGNOREUNKNOWN, what, &ending, None, place, &mut size).is_ok();
+            found.then(|| PWSTR(text.as_mut_ptr()).to_string().ok()).flatten()
+        }
+    };
+    // Apps from the store have no command.
+    answer(ASSOCSTR_COMMAND).is_some_and(|command| !command.is_empty())
+        || answer(ASSOCSTR_PROGID).is_some_and(|name| name.starts_with("AppX"))
+}
+
+/// The window looks for the program, and takes the text editor if there is none.
+#[cfg(unix)]
+fn has_program(_ending: &str) -> bool {
+    true
+}
+
+/// The kinds whose program may open our copy of a document, going by the name that [`put_document`] gave it.
+fn kinds(path: &Path) -> &'static [&'static str] {
+    match path.extension().and_then(|end| end.to_str()).unwrap_or_default().to_ascii_lowercase().as_str() {
+        "pdf" => &["application/pdf"],
+        "md" | "markdown" => &["text/markdown", "text/plain"],
+        "json" => &["application/json", "text/plain"],
+        "yaml" | "yml" => &["application/yaml", "application/x-yaml", "text/plain"],
+        "toml" => &["application/toml", "text/plain"],
+        "csv" => &["text/csv", "text/plain"],
+        "tsv" => &["text/tab-separated-values", "text/plain"],
+        _ => &["text/plain"],
     }
 }
 
@@ -411,31 +504,79 @@ mod tests {
     }
 
     #[test]
-    fn keeps_texts() {
+    fn keeps_documents() {
         let dir = std::env::temp_dir().join(format!("ntfly-texts-{:08x}", fastrand::u32(..)));
         let keep = |name: &str, content: &[u8]| {
             fs::create_dir_all(&dir).unwrap();
             let file = dir.join("new.part");
             fs::write(&file, content).unwrap();
-            let about = serde_json::from_value(serde_json::json!({ "name": name, "url": "https://s/file/a" })).unwrap();
-            let kept = put_text(&file, &dir.join("folder"), &about).ok();
+            let about = serde_json::from_value(serde_json::json!({ "name": name, "url": "https://s/file/a" }));
+            let about: Attachment = about.unwrap();
+            let kept = put_document(&file, &dir.join("folder"), &about, about.document().unwrap()).ok();
             let kept = kept.map(|path| {
                 assert!(fs::metadata(&path).unwrap().permissions().readonly());
-                path.file_name().unwrap().to_str().unwrap().to_owned()
+                (path.file_name().unwrap().to_str().unwrap().to_owned(), kinds(&path)[0])
             });
             fs::remove_dir_all(&dir).unwrap();
             kept
         };
-        assert_eq!(keep("My notes.txt", b"a\tb\r\n").as_deref(), Some("My notes.txt"));
-        assert_eq!(keep("old.LOG", b"\x1b[31mGr\xfc\xdfe").as_deref(), Some("old.LOG"));
-        assert_eq!(keep("empty.txt", b"").as_deref(), Some("empty.txt"));
-        assert_eq!(keep("other.txt", b"\xff\xfea\0b\0").as_deref(), Some("other.txt"));
-        let named = keep("a.json", b"{}");
-        assert_eq!(named.as_deref(), Some(if cfg!(windows) { "a.json.txt" } else { "a.json" }));
+        let text = |name: &str| Some((name.to_owned(), "text/plain"));
+        assert_eq!(keep("My notes.txt", b"a\tb\r\n"), text("My notes.txt"));
+        assert_eq!(keep("old.LOG", b"\x1b[31mGr\xfc\xdfe"), text("old.LOG"));
+        assert_eq!(keep("empty.txt", b""), text("empty.txt"));
+        assert_eq!(keep("other.txt", b"\xff\xfea\0b\0"), text("other.txt"));
+        assert_eq!(keep("a.nfo", b"\xdb\xdb"), text(if cfg!(windows) { "a.nfo.txt" } else { "a.nfo" }));
+        // Nothing that could be run, on any system.
+        for script in ["a.sh", "a.bat", "a.ps1", "a.desktop", "a.html"] {
+            assert_eq!(keep(script, b"echo hi"), text(&format!("{script}.txt")));
+        }
+        assert_eq!(keep("a.pdf", b"%PDF-1.7"), Some(("a.pdf".into(), "application/pdf")));
+        assert_eq!(keep("a.pdf", b"<html>"), None);
+        // Which of these have a program of their own depends on the Windows.
+        if cfg!(unix) {
+            assert_eq!(keep("a.MD", b"# Hi"), Some(("a.MD".into(), "text/markdown")));
+            assert_eq!(keep("a.csv", b"a;b\n1;-2,5"), Some(("a.csv".into(), "text/csv")));
+        }
+        assert_eq!(keep("a.csv", b"a;b\n1;=2"), text("a.csv.txt"));
         // Programs for Windows and Linux, also behind a long piece of text.
         assert_eq!(keep("a.txt", b"MZ\x90\0\x03\0"), None);
-        assert_eq!(keep("a.txt", b"\x7fELF\x02\x01\x01\0"), None);
+        assert_eq!(keep("a.sh", b"\x7fELF\x02\x01\x01\0"), None);
         assert_eq!(keep("a.txt", &[&[b'a'; 40_000][..], b"\0"].concat()), None);
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn asks_windows_for_programs() {
+        assert!(has_program("txt") && !has_program("ntfly-knows-none"));
+    }
+
+    #[test]
+    fn finds_formulas() {
+        for plain in [
+            "",
+            "name,size\nAnna,3\n",
+            "\u{feff}\"a b\";\"x=y\";-1.5e-3;+49 30 1234",
+            "a,-3%,2027-01-01,me@example.com",
+            "- \n",
+        ] {
+            assert!(is_plain_table(plain.as_bytes()).unwrap(), "{plain}");
+        }
+        for formula in [
+            "=1",
+            "\u{feff}=1",
+            "a,\" =1\"",
+            "a\n@SUM(1)",
+            "a;+cmd|' /C calc'!A0",
+            "a|-1+cmd",
+            "a\t\u{ff1d}1",
+            "a,\u{a0}\u{200b}=1",
+            "sep=x\nax=1",
+            "\"SEP=x\"",
+            "ID;PWXL",
+            " <table>",
+        ] {
+            assert!(!is_plain_table(formula.as_bytes()).unwrap(), "{formula}");
+        }
     }
 
     #[test]

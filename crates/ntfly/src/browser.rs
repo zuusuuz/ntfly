@@ -1,4 +1,4 @@
-//! Shows a file of this computer in the web browser or in the text editor. The desktop's usual way opens the
+//! Shows a file of this computer in the web browser or in the program for its kind. The desktop's usual way opens the
 //! program for such files instead, and may judge by the content what kind of file it is.
 
 use std::{
@@ -15,14 +15,17 @@ pub fn show(address: String, link: String) {
     });
 }
 
-/// Opens the text at `path`, whose `address` is the same, in the program for plain text, on a thread of its own.
-pub fn edit(path: String, address: String) {
+/// Opens the file at `path`, whose `address` is the same, in the program for the first of these kinds that has one,
+/// on a thread of its own.
+pub fn open(path: String, address: String, kinds: String) {
     std::thread::spawn(move || {
-        let entry = answer("xdg-mime", &["query", "default", "text/plain"]).and_then(|name| entry(&name));
-        // Those that need a terminal are left to the desktop, which knows one.
-        let entry = entry.filter(|entry| value(entry, "Terminal").is_none_or(|needs| needs != "true"));
-        let command = entry.and_then(|entry| arguments(&value(&entry, "Exec")?, &address, &path));
-        if !command.is_some_and(run) {
+        let command = |kind: &str| {
+            let entry = answer("xdg-mime", &["query", "default", kind]).and_then(|name| entry(&name))?;
+            // Those that need a terminal are left to the desktop, which knows one.
+            let needs_terminal = value(&entry, "Terminal").is_some_and(|needs| needs == "true");
+            if needs_terminal { None } else { arguments(&value(&entry, "Exec")?, &address, &path) }
+        };
+        if !kinds.split(' ').filter_map(command).any(run) {
             run(vec!["xdg-open".into(), path]);
         }
     });
