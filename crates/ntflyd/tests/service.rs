@@ -282,7 +282,7 @@ async fn shows_updates_and_survives_a_restart() {
     ask(message).await.unwrap();
     let sent = wait_for("the own message", async || list("home", "HERE").await.get(0).cloned()).await;
     assert_eq!((&sent["icons"], &sent["title"]), (&json!("🎉"), &json!("Grüße")));
-    assert_eq!(sent["html"], "<p>from <em>here</em></p>\n");
+    assert_eq!(sent["parts"][0]["html"], "<p>from <em>here</em></p>\n");
     assert_eq!((&sent["sent"], &sent["unread"], &sent["tags"]), (&json!(true), &json!(false), &json!(["own"])));
     assert_eq!(unread().await, 0);
 
@@ -331,7 +331,7 @@ async fn shows_updates_and_survives_a_restart() {
     };
     const PICTURE: &[u8] = b"\x89PNG\r\n\x1a\n and the rest";
     let picture = upload("cat.png", PICTURE).await;
-    assert_eq!((&picture["html"], &picture["file"]["media"]), (&json!(""), &json!("image")));
+    assert_eq!((&picture["parts"], &picture["file"]["media"]), (&json!([]), &json!("image")));
     let copy = image(&picture["sequence"]).await.unwrap();
     assert_eq!(copy["moves"], false);
     let copy = PathBuf::from(copy["path"].as_str().unwrap());

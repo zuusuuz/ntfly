@@ -24,6 +24,8 @@ fn main() {
         "Main",
         "MessageCard",
         "MessageList",
+        "MessagePart",
+        "MessageText",
         "MessageRows",
         "Menu",
         "Notice",

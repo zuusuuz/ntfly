@@ -8,11 +8,13 @@ pub mod config;
 pub mod emoji;
 #[cfg(windows)]
 pub mod folders;
+mod html;
 #[cfg(feature = "desktop")]
 #[cfg_attr(windows, path = "keyring_windows.rs")]
 pub mod keyring;
 pub mod lock;
 pub mod message;
+pub mod page;
 pub mod parts;
 pub mod pipe;
 #[cfg(all(unix, feature = "desktop"))]

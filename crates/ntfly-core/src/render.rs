@@ -4,9 +4,11 @@
 //! and other desktops keep fewer, so the output uses `b`, `i` and `a` and plain
 //! line breaks. Everything else becomes the closest plain text.
 
-use pulldown_cmark::{CowStr, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
+use std::borrow::Cow;
 
-use crate::message::is_safe_link;
+use pulldown_cmark::{Event, HeadingLevel, Options, Parser, Tag, TagEnd};
+
+use crate::{html, message::is_safe_link};
 
 /// Popups show a few lines. Longer text only wastes memory in the desktop.
 const MAX_CHARS: usize = 1500;
@@ -20,8 +22,25 @@ pub enum Target {
 }
 
 pub fn body(text: &str, markdown: bool, target: Target) -> String {
+    if let Some(events) = html::read(text, markdown, Some(MAX_CHARS)) {
+        // Text in a box is mostly the whole message, and would all be italic.
+        let events = events.into_iter().map(|event| match event {
+            Event::Start(Tag::CodeBlock(_)) => Event::Start(Tag::Paragraph),
+            Event::End(TagEnd::CodeBlock) => Event::End(TagEnd::Paragraph),
+            other => other,
+        });
+        return render_events(events, text.len().min(MAX_CHARS), target);
+    }
     let short = truncate(text);
     if markdown { render_markdown(&short, target) } else { render_text(&short, target) }
+}
+
+/// The text itself, without the tags of HTML.
+pub fn words(text: &str) -> Cow<'_, str> {
+    match html::read(text, true, None) {
+        Some(events) => Cow::Owned(render_events(events.into_iter(), text.len(), Target::Plain)),
+        None => Cow::Borrowed(text),
+    }
 }
 
 fn truncate(text: &str) -> String {
@@ -48,7 +67,7 @@ pub fn escape(text: &str) -> String {
 }
 
 /// Plain messages keep their text, with web addresses made clickable.
-fn render_text(text: &str, target: Target) -> String {
+pub(crate) fn render_text(text: &str, target: Target) -> String {
     if target == Target::Plain {
         return text.to_owned();
     }
@@ -68,43 +87,6 @@ fn render_text(text: &str, target: Target) -> String {
         rest = &tail[url.len()..];
     }
     out.push_str(&escape(rest));
-    out
-}
-
-/// The full message as HTML for the window, which can show much more than a popup.
-pub fn page(text: &str, markdown: bool) -> String {
-    if !markdown {
-        return format!("<p style=\"white-space:pre-wrap\">{}</p>", render_text(text, Target::Markup));
-    }
-    let options = Options::ENABLE_TABLES | Options::ENABLE_TASKLISTS | Options::ENABLE_STRIKETHROUGH;
-    let mut links: Vec<bool> = Vec::new();
-    // Only the HTML made here may pass as HTML. Whatever a message contains becomes text.
-    let events = Parser::new_ext(text, options).filter_map(|event| {
-        let html = |s: &'static str| Some(Event::InlineHtml(CowStr::Borrowed(s)));
-        match event {
-            Event::Html(t) | Event::InlineHtml(t) => Some(Event::Text(t)),
-            Event::SoftBreak => Some(Event::HardBreak),
-            Event::TaskListMarker(done) => Some(Event::Text(CowStr::Borrowed(if done { "☑ " } else { "☐ " }))),
-            Event::Start(Tag::Strikethrough) => html("<s>"),
-            Event::End(TagEnd::Strikethrough) => html("</s>"),
-            // Loading an image would tell its host that the message was read, so it is a link.
-            Event::Start(Tag::Link { ref dest_url, .. } | Tag::Image { ref dest_url, .. }) => {
-                let safe = is_safe_link(dest_url);
-                links.push(safe);
-                safe.then(|| Event::InlineHtml(format!("<a href=\"{}\">", escape(dest_url)).into()))
-            }
-            Event::End(TagEnd::Link | TagEnd::Image) => {
-                if links.pop() == Some(true) {
-                    html("</a>")
-                } else {
-                    None
-                }
-            }
-            other => Some(other),
-        }
-    });
-    let mut out = String::with_capacity(text.len() * 2);
-    pulldown_cmark::html::push_html(&mut out, events);
     out
 }
 
@@ -142,7 +124,11 @@ impl Writer {
 }
 
 fn render_markdown(text: &str, target: Target) -> String {
-    let mut w = Writer { out: String::with_capacity(text.len()), markup: target == Target::Markup, fresh: true };
+    render_events(Parser::new_ext(text, Options::ENABLE_TABLES | Options::ENABLE_TASKLISTS), text.len(), target)
+}
+
+fn render_events<'a>(events: impl Iterator<Item = Event<'a>>, size: usize, target: Target) -> String {
+    let mut w = Writer { out: String::with_capacity(size), markup: target == Target::Markup, fresh: true };
     // For each open list, the next number, or None for bullets.
     let mut lists: Vec<Option<u64>> = Vec::new();
     // For each open link, whether it was allowed.
@@ -150,7 +136,7 @@ fn render_markdown(text: &str, target: Target) -> String {
     // Set right after a list marker, so that the item's text stays on its line.
     let mut after_marker = false;
 
-    for event in Parser::new_ext(text, Options::ENABLE_TABLES | Options::ENABLE_TASKLISTS) {
+    for event in events {
         match event {
             Event::Start(tag) => match tag {
                 Tag::Paragraph => {
@@ -292,15 +278,17 @@ mod tests {
     }
 
     #[test]
-    fn page_is_rich_but_safe() {
-        assert_eq!(page("~~a~~ `b`\nc", true), "<p><s>a</s> <code>b</code><br />\nc</p>\n");
-        assert_eq!(page("<img src=x>", true), "&lt;img src=x&gt;");
-        assert_eq!(page("a <b>c</b>", true), "<p>a &lt;b&gt;c&lt;/b&gt;</p>\n");
+    fn cleans_up_html() {
+        let mail = "<html>\n<head><title>t</title><style>b { x }</style></head>\n<body>\n<h1>Done</h1>\n<p>All <b>good</b>,\nsee <a href=\"https://e.com/?a=1&amp;b=2\">this</a><script>x()</script></p><ul><li>one<li>two</ul><pre>\na  &lt;b\n</pre></body></html>";
         assert_eq!(
-            page("[x](file:///a) ![pic](https://e.f/g.png)", true),
-            "<p>x <a href=\"https://e.f/g.png\">pic</a></p>\n"
+            md(mail),
+            "<b>Done</b>\nAll <b>good</b>, see <a href=\"https://e.com/?a=1&amp;b=2\">this</a>\n• one\n• two\na  &lt;b"
         );
-        assert_eq!(page("a  <b>\n", false), "<p style=\"white-space:pre-wrap\">a  &lt;b&gt;\n</p>");
+        assert_eq!(body(mail, false, Target::Plain), "Done\nAll good, see this\n• one\n• two\na  <b");
+        // What is not shown does not count.
+        let long =
+            format!("<html><head><style>{}</style></head><body>{}</body></html>", "x ".repeat(2000), "é".repeat(2000));
+        assert_eq!(body(&long, false, Target::Plain), format!("{}…", "é".repeat(MAX_CHARS)));
     }
 
     #[test]
@@ -321,8 +309,9 @@ mod tests {
     fn output_is_always_balanced_markup() {
         // Awkward input, cut at every length, must never produce broken markup.
         let nasty = "# a **b *c* [d](https://e.f/`g`) > h\n- i ~~j~~\n  1. **k\n\n> l\n> - m <n o=\"p\">\n\n|q|**r**|\n|-|-|\n|`s`|t|\n";
-        for end in 0..=nasty.len() {
-            let out = md(&nasty[..end]);
+        let html = "<html><body>a<b>b<i>c</b>d<p>e</i><ul>f<li>g<p>h<li><pre>i<a href='https://e.f'>j</pre><table><tr><th>k<td>l</table><blockquote>m<h2>n";
+        let cuts = (0..=nasty.len()).map(|end| &nasty[..end]).chain((0..=html.len()).map(|end| &html[..end]));
+        for out in cuts.map(md) {
             let mut open = Vec::new();
             let mut rest = out.as_str();
             while let Some(at) = rest.find('<') {
