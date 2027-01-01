@@ -3,8 +3,9 @@
 
 use std::{
     cell::RefCell,
+    collections::VecDeque,
     sync::{
-        Mutex,
+        Mutex, PoisonError,
         atomic::{AtomicIsize, Ordering},
     },
 };
@@ -29,12 +30,15 @@ use crate::{notifier::Toasts, tray::TrayIcon};
 /// Something to do on the window's thread.
 type Job = Box<dyn FnOnce(&mut Ui) + Send>;
 
+/// Says that there is one in [`JOBS`]. Any program can send it, so it has nothing in it that is relied on.
 const JOB: u32 = WM_APP;
 /// What the tray icon sends.
 pub const TRAY: u32 = WM_APP + 1;
 /// Until the taskbar takes the icon, which it may not do while the user is being signed in.
 pub const RETRY: usize = 1;
 
+/// What is still to be done.
+static JOBS: Mutex<VecDeque<Job>> = Mutex::new(VecDeque::new());
 /// The window, or 0 while there is none.
 static WINDOW: AtomicIsize = AtomicIsize::new(0);
 /// Fires when the computer has woken up.
@@ -124,14 +128,18 @@ pub async fn run<T: Send + 'static>(job: impl FnOnce(&mut Ui) -> T + Send + 'sta
 }
 
 fn post(job: Job) -> Result<()> {
-    // Two boxes, because a pointer to a trait object does not fit into a message.
-    let job = Box::into_raw(Box::new(job));
+    jobs(|jobs| jobs.push_back(job));
+    call().inspect_err(|_| drop(jobs(VecDeque::pop_back)))
+}
+
+fn jobs<T>(act: impl FnOnce(&mut VecDeque<Job>) -> T) -> T {
+    act(&mut JOBS.lock().unwrap_or_else(PoisonError::into_inner))
+}
+
+fn call() -> Result<()> {
     let window = HWND(WINDOW.load(Ordering::Acquire) as _);
-    // SAFETY: whoever handles the message takes the box over. If it cannot be sent, nobody else has it.
-    unsafe {
-        PostMessageW(Some(window), JOB, WPARAM(0), LPARAM(job as isize)).inspect_err(|_| drop(Box::from_raw(job)))?;
-    }
-    Ok(())
+    // SAFETY: the message has no pointers in it.
+    Ok(unsafe { PostMessageW(Some(window), JOB, WPARAM(0), LPARAM(0)) }?)
 }
 
 /// Does something with the state of this thread, unless that is in use further up the stack. Windows
@@ -143,13 +151,12 @@ pub fn with<T>(act: impl FnOnce(&mut Ui) -> T) -> Option<T> {
 unsafe extern "system" fn procedure(window: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     match message {
         JOB => {
-            // SAFETY: only `post` sends this, and it gives the box away.
-            let job = unsafe { *Box::from_raw(l.0 as *mut Job) };
-            let mut job = Some(job);
+            let mut job = jobs(VecDeque::pop_front);
             with(|ui| job.take().map(|job| job(ui)));
             // Later, if the state was in use.
             if let Some(job) = job {
-                let _ = post(job);
+                jobs(|jobs| jobs.push_front(job));
+                let _ = call();
             }
         }
         TRAY => TrayIcon::pressed(window, l.0 as u32 & 0xffff),

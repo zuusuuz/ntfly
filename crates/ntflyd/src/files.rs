@@ -262,11 +262,11 @@ fn put_document(file: &Path, folder: &Path, about: &Attachment, document: Docume
     }
     let mut name = about.file_name();
     let ending = Path::new(&name).extension().and_then(|end| end.to_str()).unwrap_or_default().to_ascii_lowercase();
-    let by_ending = cfg!(windows) || Path::new("/.flatpak-info").exists();
     let stays = match document {
         Document::Pdf => true,
         Document::Own => (!matches!(&*ending, "csv" | "tsv") || is_plain_table(content()?)?) && has_program(&ending),
-        Document::Text => !by_ending || matches!(&*ending, "txt" | "log"),
+        // Without an editor to ask for, the system goes by the ending.
+        Document::Text => matches!(&*ending, "txt" | "log"),
         Document::Script => false,
     };
     if !stays {
@@ -560,7 +560,8 @@ mod tests {
         assert_eq!(keep("old.LOG", b"\x1b[31mGr\xfc\xdfe"), text("old.LOG"));
         assert_eq!(keep("empty.txt", b""), text("empty.txt"));
         assert_eq!(keep("other.txt", b"\xff\xfea\0b\0"), text("other.txt"));
-        assert_eq!(keep("a.nfo", b"\xdb\xdb"), text(if cfg!(windows) { "a.nfo.txt" } else { "a.nfo" }));
+        assert_eq!(keep("a.nfo", b"\xdb\xdb"), text("a.nfo.txt"));
+        assert_eq!(keep("a.xml", b"<?xml version='1.0'?>"), text("a.xml.txt"));
         // Nothing that could be run, on any system.
         for script in ["a.sh", "a.bat", "a.ps1", "a.desktop", "a.html"] {
             assert_eq!(keep(script, b"echo hi"), text(&format!("{script}.txt")));

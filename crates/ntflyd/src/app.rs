@@ -37,7 +37,7 @@ use crate::{
     files::{Files, MAX_UNASKED},
     mark,
     notifier::Notifier,
-    outside::Reach,
+    outside::{self, Reach},
     popup::{self, COPY, MISSED, OFFLINE, OPEN_KEY, PIN, Popups, REFUSED, SILENCE, SNOOZE, Shown, UPDATE},
     server,
     tray::{Command, Overview, TopicLine, Tray},
@@ -489,7 +489,9 @@ impl App {
                 let secret = keyring::load(&pending).await;
                 keyring::remove(&pending).await?;
                 // Before anything goes to the server, this refuses a login over an open connection.
-                self.config.borrow().clone().with_server(server.clone())?;
+                let config = self.config.borrow().clone().with_server(server.clone())?;
+                // So that its name stays out of the log if it does not answer.
+                log::follow(&config);
                 let before = self.server(&server.url).ok();
                 let (server, secret, account) = server::sign_in(server, secret?).await?;
                 // A token that was made for this app is of no use anymore once it is replaced.
@@ -971,7 +973,7 @@ impl App {
                     self.plan_deletion(server, m)?;
                 }
                 if origin == Origin::Elsewhere && topic.warns_of_silence() {
-                    self.store.borrow().set_heard(server, &m.topic, m.time)?;
+                    self.store.borrow().set_heard(server, &m.topic, m.time.min(now()))?;
                     self.popups.close(server, &m.topic, SILENCE).await;
                     self.planned.notify_one();
                 }
@@ -1684,9 +1686,11 @@ async fn open_link(url: &str, token: Option<&str>) -> Result<()> {
 /// Runs an `http` action. It uses a client of its own, so a message can never make
 /// us send a server's login or client certificate to an address it chose.
 async fn send_request(action: &Action) -> Result<()> {
-    let client = reqwest::Client::builder().timeout(Duration::from_secs(30)).build()?;
+    let url = action.url.as_deref().filter(|url| is_safe_link(url)).context("the button has no address")?;
+    let url = reqwest::Url::parse(url)?;
+    let client = outside::client(&url, Reach::Anywhere).await?.timeout(Duration::from_secs(30)).build()?;
     let method = action.method.as_deref().unwrap_or("POST").to_ascii_uppercase();
-    let mut request = client.request(method.parse()?, action.url.as_deref().unwrap_or_default());
+    let mut request = client.request(method.parse()?, url);
     for (name, value) in &action.headers {
         request = request.header(name, value);
     }

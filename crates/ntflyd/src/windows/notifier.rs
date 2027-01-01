@@ -342,7 +342,14 @@ mod tests {
     #[tokio::test]
     #[ignore = "needs a Windows desktop"]
     async fn reaches_windows() {
-        use windows::Win32::System::Com::CoCreateInstance;
+        use windows::{
+            Win32::{
+                Foundation::{LPARAM, WPARAM},
+                System::Com::CoCreateInstance,
+                UI::WindowsAndMessaging::{FindWindowW, SendMessageW, WM_APP},
+            },
+            core::w,
+        };
 
         let count = || async {
             let history =
@@ -352,6 +359,12 @@ mod tests {
             ui::run(history).await.unwrap().unwrap()
         };
         ui::start().await.unwrap();
+        // Any program can send this, with anything in it.
+        unsafe {
+            let window = FindWindowW(w!("NtflyService"), None).unwrap();
+            SendMessageW(window, WM_APP, Some(WPARAM(1)), Some(LPARAM(0x1234)));
+        }
+        assert_eq!(ui::run(|_| 5).await.unwrap(), 5);
         register().unwrap();
         let popup = |sequence: &str| Shown {
             server: "https://ntfy.example".into(),

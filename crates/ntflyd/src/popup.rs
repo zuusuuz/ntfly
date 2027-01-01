@@ -10,7 +10,7 @@ use ntfly_core::{
     codes,
     config::{Markdown, Popups as Options, Topic},
     emoji,
-    message::{Action, Media, Message, is_safe_link},
+    message::{Action, Media, Message, is_misleading, is_safe_link},
     render::{self, Target},
 };
 
@@ -98,6 +98,8 @@ pub struct Notice<'a> {
     pub sound: Sound,
 }
 
+/// Far more than any title needs.
+const MAX_TITLE: usize = 300;
 const OPEN: (&str, &str) = (OPEN_KEY, "Open");
 
 impl<'a> Notice<'a> {
@@ -189,7 +191,8 @@ impl Popups {
         if !summary.is_empty() {
             summary.push(' ');
         }
-        summary.push_str(title);
+        // Desktops show a line of it, and some take long over more.
+        summary.extend(title.chars().filter(|c| !is_misleading(*c)).take(MAX_TITLE));
 
         // The picture or the line about the file says as much.
         let text = if m.only_names_file() { "" } else { m.text() };
