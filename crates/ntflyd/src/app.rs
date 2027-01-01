@@ -786,10 +786,11 @@ impl App {
         rule.map(|rule| rule.effect)
     }
 
-    /// Whether quiet hours are over a message right now.
-    fn is_quiet_time(&self, m: &Message) -> bool {
-        let minute = self.store.borrow().minute_of_day(now()).unwrap_or(0);
-        self.config.borrow().quiet.holds(minute, m.priority())
+    /// Whether popups of this priority are held back at this time.
+    fn is_quiet_time(&self, priority: u8) -> bool {
+        let (store, now) = (self.store.borrow(), now());
+        let (day, minute) = (store.weekday(now).unwrap_or(0), store.minute_of_day(now).unwrap_or(0));
+        self.config.borrow().quiet.holds(day, minute, priority)
     }
 
     /// Stores a message. Returns whether it should be shown.
@@ -824,7 +825,7 @@ impl App {
                     self.planned.notify_one();
                 }
                 let least = topic.min_priority.max(self.config.borrow().popups.min_priority);
-                let held = !self.config.borrow().quiet.silent && self.is_quiet_time(m);
+                let held = !self.config.borrow().quiet.silent && self.is_quiet_time(m.priority());
                 let wanted = match ruling {
                     Some(Effect::Always) => true,
                     Some(_) => false,
@@ -860,7 +861,7 @@ impl App {
     }
 
     async fn show(self: &Rc<Self>, server: &str, m: &Message) -> Result<()> {
-        let silent = self.is_quiet_time(m) && self.ruling(server, m) != Some(Effect::Always);
+        let silent = self.is_quiet_time(m.priority()) && self.ruling(server, m) != Some(Effect::Always);
         self.show_with_picture(server, m, silent).await
     }
 
@@ -1041,9 +1042,7 @@ impl App {
             let online = caught_up && !self.problems.borrow().contains_key(&server.url);
             for topic in &server.topics {
                 let Ok(Some((at, since))) = self.silence(&server.url, topic) else { continue };
-                let minute = self.store.borrow().minute_of_day(now()).unwrap_or(0);
-                let held = self.config.borrow().quiet.holds(minute, 4);
-                if at > now() || !online || held {
+                if at > now() || !online || self.is_quiet_time(4) {
                     next = Some(next.map_or(at, |next: i64| next.min(at)));
                     continue;
                 }
