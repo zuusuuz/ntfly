@@ -33,13 +33,13 @@ Ntfly (pronounced "notifly") brings the messages of your [ntfy](https://ntfy.sh)
 - Images, GIFs, videos and sounds inside messages, and a large view with zoom and play controls
 - History on your computer, with search by words, day and time
 - Pinned messages, deleting with undo, and one view of all topics together
+- Simple HTML, such as mails from a server, is shown as formatted text, and long rows of `=`, `-` or `#` become real lines. A button shows the message as it was sent
 - Topics in the order you like: drag them in the sidebar
 - A [PIN lock](#pin-lock) for single topics
 
 **Sending**
 
 - Everything is in the reply bar: markdown shown as you type, title, tags, priority, schedule, files and GIFs
-- Simple HTML, such as mails from a server, is shown as formatted text, and long rows of `=`, `-` or `#` become real lines. A button shows the message as it was sent
 - Saved messages that you send with one click
 - How many messages you have sent today and how many your server still allows, with a note beside its name when few are left
 - [From a terminal](#from-a-terminal), or from the right-click menu of your file manager if you turn that on
