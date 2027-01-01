@@ -338,7 +338,7 @@ Item {
             id: holder
             visible: active
             active: item.files && item.message.file !== null
-            width: parent.width - (heading.visible || scroll.visible ? 0 : item.timeRoom)
+            width: parent.width - (heading.visible || body.visible ? 0 : item.timeRoom)
             // Inside, `item` would be the loader's own.
             readonly property var message: item.message
             readonly property bool playing: item.playing
