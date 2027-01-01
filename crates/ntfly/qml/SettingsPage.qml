@@ -10,7 +10,8 @@ Item {
 
     readonly property var tabs: [
         { value: "Servers", name: width < 640 ? "Servers" : "Servers and accounts" }, { value: "General", name: "General" },
-        { value: "Look", name: "Appearance" }, { value: "Popups", name: "Notifications" }
+        { value: "Look", name: "Appearance" }, { value: "Popups", name: "Notifications" },
+        { value: "About", name: "About" }
     ]
 
     Segments {
@@ -20,7 +21,7 @@ Item {
         width: Math.min(720, parent.width - (parent.width < 520 ? 24 : 48))
         implicitHeight: 40
         on: Theme.page
-        even: parent.width >= 640
+        even: false
         choices: settings.tabs
         value: App.settingsTab
         onPicked: (value) => App.settingsTab = value

@@ -11,7 +11,8 @@ QtObject {
 
     readonly property Backend backend: Backend {
         onReplied: (id, ok, json) => app.finish(id, ok, json)
-        onQuitting: Qt.quit()
+        // A service that only makes room for a new one says this as well.
+        onQuitting: if (!app.restarting) Qt.quit()
         onChanged: refresher.restart()
         onConnectedChanged: if (connected) app.tellViewing()
         onCalled: (server, topic, file, search) => {
@@ -56,6 +57,34 @@ QtObject {
     property bool sendsFromFiles: false
     /// Whether the first state has arrived.
     property bool ready: false
+
+    /// What the window knows about itself: { version, package, qt, system, desktop }.
+    readonly property var about: JSON.parse(backend.about())
+    /// The version of the background service, which is empty before 0.3.0. See `ready`.
+    property string serviceVersion: ""
+    /// An update replaces the programs, but the service runs on until Ntfly is quit from the tray.
+    readonly property bool outdated: ready && serviceVersion !== about.version
+    /// Whether the window is the old one instead. Versions are like "0.2.0" or "0.2.0.r150.g4a10532".
+    readonly property bool windowOutdated: {
+        const numbers = (version) => version.split(".g")[0].match(/\d+/g)?.map(Number) ?? []
+        const ours = numbers(about.version), theirs = numbers(serviceVersion)
+        for (let i = 0; i < Math.max(ours.length, theirs.length); i++) {
+            if ((ours[i] ?? 0) !== (theirs[i] ?? 0)) return (ours[i] ?? 0) < (theirs[i] ?? 0)
+        }
+        return false
+    }
+    property bool restarting: false
+    readonly property Timer restartEnd: Timer {
+        interval: 20000
+        onTriggered: app.restarting = false
+    }
+    /// Ends the background service. The window then starts the one that is installed now.
+    function restartService() {
+        restarting = true
+        restartEnd.restart()
+        // It ends without an answer.
+        ask({ do: "quit" }, () => {})
+    }
 
     /// "topic", "options", "add", "deleted" or "settings".
     property string view: "topic"
@@ -281,6 +310,8 @@ QtObject {
             for (const part of ["servers", "popups", "history", "quiet", "codes", "rules", "lock"]) {
                 if (JSON.stringify(app[part]) !== JSON.stringify(state[part])) app[part] = state[part]
             }
+            serviceVersion = state.version ?? ""
+            restarting = false
             sendsFromFiles = state.send_from_files
             deletedCount = state.deleted
             startsAtLogin = state.starts_at_login

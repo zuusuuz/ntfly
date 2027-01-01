@@ -152,6 +152,12 @@ impl Store {
         Ok(self.db.query_row(query, [time], |r| r.get(0))?)
     }
 
+    /// The day of the week on the user's clock, where 0 is Monday.
+    pub fn weekday(&self, time: i64) -> Result<usize> {
+        let query = "SELECT (strftime('%w', ?1, 'unixepoch', 'localtime') + 6) % 7";
+        Ok(self.db.query_row(query, [time], |r| r.get::<_, u8>(0))?.into())
+    }
+
     /// The next moment after `time` when the user's clock shows this, `days` days later. Days may have
     /// 23 or 25 hours.
     pub fn next_clock(&self, time: i64, minute: u16, days: u8) -> Result<i64> {
@@ -620,6 +626,9 @@ mod tests {
         assert!(next > now && next <= now + 90_000 && s.minute_of_day(next).unwrap() == 450);
         assert_eq!(s.next_clock(next, 450, 0).unwrap(), s.next_clock(now, 450, 1).unwrap());
         assert!(s.moment(now).unwrap().contains(':'));
+        // The first noon of 1970 was on a Thursday, nearly everywhere.
+        assert_eq!(s.weekday(s.next_clock(0, 720, 0).unwrap()).unwrap(), 3);
+        assert_eq!(s.weekday(s.next_clock(0, 720, 4).unwrap()).unwrap(), 0);
     }
 
     #[test]

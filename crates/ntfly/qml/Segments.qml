@@ -11,12 +11,18 @@ Rectangle {
     property var choices: []
     property var value
     property var on: look.card
-    /// Same width for all, instead of as wide as their names.
+    /// Same width for all. Otherwise each is as wide as its name, and they share what is left over or missing.
     property bool even: true
     signal picked(var value)
 
     implicitHeight: look.control
-    implicitWidth: row.implicitWidth + 2 * gap
+    implicitWidth: natural + 2 * gap
+    /// As wide as the names need it.
+    readonly property real natural: {
+        let sum = (names.count - 1) * gap
+        for (let i = 0; i < names.count; i++) sum += names.itemAt(i)?.implicitWidth ?? 0
+        return sum
+    }
     /// Between the choices, and around them.
     readonly property int gap: 3
     // Some themes have fields of about the colour that marks things elsewhere.
@@ -35,14 +41,18 @@ Rectangle {
         anchors.margins: segments.gap
         spacing: segments.gap
         Repeater {
+            id: names
             model: segments.choices
             T.AbstractButton {
                 id: choice
                 required property var modelData
                 readonly property bool isPicked: segments.value === modelData.value
-                width: segments.even ? (row.width + row.spacing) / segments.choices.length - row.spacing : implicitWidth
+                width: segments.even ? (row.width + row.spacing) / segments.choices.length - row.spacing
+                    : Math.max(0, implicitWidth + (row.width - segments.natural) / names.count)
                 height: row.height
-                implicitWidth: name.implicitWidth + 22
+                // As for the picked one, whose name is bolder, so that picking moves nothing.
+                implicitWidth: widest.implicitWidth + 22
+                Text { id: widest; visible: false; text: name.text; font.family: look.font; font.pixelSize: look.textSize; font.weight: Font.DemiBold }
                 hoverEnabled: true
                 focusPolicy: Qt.TabFocus
                 Accessible.name: modelData.name

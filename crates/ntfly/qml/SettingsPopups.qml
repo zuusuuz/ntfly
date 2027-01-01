@@ -98,18 +98,30 @@ Column {
     }
 
     Section {
-        name: "Quiet hours"
-        Toggle {
-            width: parent.width
-            implicitHeight: 44
-            text: "Keep popups away at certain hours"
-            help: "During these hours, messages still arrive and wait for you in the window."
-            value: App.quiet.on
-            onFlipped: (on) => App.saveQuiet({ on: on })
+        id: schedule
+        name: "Quiet hours and schedule"
+        readonly property string kind: !App.quiet.on ? "never" : App.quiet.weekly ? "week" : "day"
+        readonly property var days: ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+        /// The background service leaves it out while nobody has changed it.
+        readonly property var week: App.quiet.week ?? days.map((_, i) => ({ on: i < 5, from: "09:00", to: "17:00" }))
+        /// Changes one day's hours, or those of all days up to another one.
+        function saveDays(change, first, last) {
+            App.saveQuiet({ week: week.map((hours, i) => i >= first && i <= (last ?? first) ? Object.assign({}, hours, change) : hours) })
         }
         Setting {
-            visible: App.quiet.on
-            name: "Every day"
+            name: "When popups show"
+            help: schedule.kind === "never" ? "Popups show at any time of the day."
+                : "At other times, messages still arrive and wait for you in the window."
+            Select {
+                choices: [{ value: "never", name: "At any time" }, { value: "day", name: "Outside quiet hours" }, { value: "week", name: "On a weekly schedule" }]
+                value: schedule.kind
+                onPicked: (value) => App.saveQuiet(value === "never" ? { on: false } : { on: true, weekly: value === "week" })
+            }
+        }
+        Setting {
+            visible: schedule.kind === "day"
+            name: "Quiet hours"
+            help: "The same every day."
             Select {
                 width: 118
                 choices: App.halfHours(App.quiet.from)
@@ -128,9 +140,75 @@ Column {
                 onPicked: (value) => App.saveQuiet({ to: value })
             }
         }
+        Column {
+            visible: schedule.kind === "week"
+            width: parent.width
+            spacing: 8
+            Repeater {
+                model: schedule.days.length
+                Item {
+                    id: day
+                    required property int index
+                    readonly property var hours: schedule.week[index]
+                    readonly property bool narrow: width < 520
+                    width: parent.width
+                    height: narrow && hours.on ? toggle.height + 4 + times.height : toggle.height
+                    Toggle {
+                        id: toggle
+                        width: day.narrow ? parent.width : 190
+                        height: Theme.control
+                        text: schedule.days[day.index]
+                        value: day.hours.on
+                        onFlipped: (on) => schedule.saveDays({ on: on }, day.index)
+                    }
+                    Words {
+                        visible: !day.hours.on
+                        x: day.narrow ? parent.width - width - 60 : parent.width - width
+                        height: toggle.height
+                        verticalAlignment: Text.AlignVCenter
+                        text: "No popups"
+                        color: Theme.card.muted
+                    }
+                    Row {
+                        id: times
+                        visible: day.hours.on
+                        x: day.narrow ? 0 : parent.width - width
+                        y: day.narrow ? toggle.height + 4 : 0
+                        spacing: 8
+                        Select {
+                            width: 118
+                            choices: App.halfHours(day.hours.from)
+                            value: day.hours.from
+                            onPicked: (value) => schedule.saveDays({ from: value }, day.index)
+                        }
+                        Words {
+                            height: parent.height
+                            verticalAlignment: Text.AlignVCenter
+                            text: "to"
+                        }
+                        Select {
+                            width: 118
+                            choices: App.halfHours(day.hours.to)
+                            value: day.hours.to
+                            onPicked: (value) => schedule.saveDays({ to: value }, day.index)
+                        }
+                    }
+                }
+            }
+            Words {
+                width: parent.width
+                text: `An end before the start is on the next day, such as ${App.clockOf(22 * 60)} to ${App.clockOf(6 * 60)}. ${App.clockOf(0)} to ${App.clockOf(0)} is the whole day.`
+                color: Theme.card.muted
+                font.pixelSize: Theme.smallSize
+            }
+            Btn {
+                text: "Use Monday's hours until Friday"
+                onClicked: schedule.saveDays(schedule.week[0], 1, 4)
+            }
+        }
         Setting {
             visible: App.quiet.on
-            name: "Still let through"
+            name: "Show at all times"
             Select {
                 choices: [{ value: 5, name: "Urgent messages" }, { value: 4, name: "High and urgent messages" }, { value: 6, name: "Nothing" }]
                 value: App.quiet.priority
@@ -139,7 +217,7 @@ Column {
         }
         Setting {
             visible: App.quiet.on
-            name: "All others"
+            name: schedule.kind === "week" ? "Other messages outside these hours" : "Other messages in quiet hours"
             Select {
                 choices: [{ value: false, name: "Show no popup" }, { value: true, name: "Show the popup without a sound" }]
                 value: App.quiet.silent
