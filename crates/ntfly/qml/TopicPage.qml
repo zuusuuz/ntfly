@@ -22,17 +22,9 @@ Page {
     Component.onCompleted: start()
     function start() {
         fill()
-        if (App.optionsAt === "icon") toIcon.start()
-        const field = { label: label, name: name }[App.optionsAt]
-        if (!field) return
-        field.forceActiveFocus()
-        field.selectAll()
-    }
-    Timer {
-        id: toIcon
-        // The page finds its full height a moment after it opens.
-        interval: 30
-        onTriggered: page.contentY = Math.max(0, Math.min(iconSection.y, page.contentHeight - page.height))
+        if (!App.optionsAtName) return
+        name.forceActiveFocus()
+        name.selectAll()
     }
     Connections {
         target: App
@@ -227,7 +219,6 @@ Page {
     }
 
     Section {
-        id: iconSection
         name: "Icon"
         IconPicker {
             width: parent.width

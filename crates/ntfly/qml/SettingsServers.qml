@@ -157,7 +157,7 @@ Column {
                             anchors.right: parent.right
                             anchors.verticalCenter: parent.verticalCenter
                             plain: true
-                            text: "Options"
+                            text: "Topic Settings"
                             onClicked: App.showOptions(entry.server.url, topic.modelData.name)
                         }
                     }
