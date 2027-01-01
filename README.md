@@ -39,7 +39,7 @@ Ntfly (pronounced "notifly") brings the messages of your [ntfy](https://ntfy.sh)
 **Sending**
 
 - Everything is in the reply bar: markdown shown as you type, title, tags, priority, schedule, files and GIFs
-- Saved messages that you send with one click
+- Saved replies that you send with one click
 - How many messages you have sent today and how many your server still allows, with a note beside its name when few are left
 - [From a terminal](#from-a-terminal), or from the right-click menu of your file manager if you turn that on
 
@@ -64,7 +64,7 @@ Ntfly (pronounced "notifly") brings the messages of your [ntfy](https://ntfy.sh)
 
 - Tray icon with unread counts, "mark as read" and a one-hour pause
 - Search from KRunner on KDE
-- Export and import of all settings and topics in one file, for Linux and Windows alike
+- Export and import of all settings and topics in one file, with the message history if you want, for Linux and Windows alike
 
 | Popup on Windows 11 | Notification settings | Export and import |
 | --- | --- | --- |
@@ -152,7 +152,7 @@ The PIN is for people who look at your screen or use your session. It does not e
 - Giphy is only contacted after you add a key and press the GIF button, or to show a GIF from there.
 - Images load by themselves only from the ntfy server, in messages and in popups. For others there is a button, because loading them tells their server that you read the message. You can change that in the settings. Videos and sounds load only once you press play. What a file is, is told from its content: PNG, JPEG, GIF and WebP images and common video and sound files are accepted, and anything else opens in the browser.
 - The PIN lock is for people who look at your screen or use your session. The background service refuses to hand out messages of locked topics, to the window, KRunner and other programs, until the PIN is entered. The PIN is kept only as a slow hash (Argon2id), and wrong attempts make you wait. Messages are not encrypted on the disk, so the PIN does not stop someone who can read your files. A topic is not locked on the server or on other devices either. If you forget the PIN, it can be removed together with the messages of all locked topics.
-- An exported file has no messages, logins, certificates, PIN or Giphy key in it. It does name your servers and topics, and anyone can read a topic without a login whose name they know, so keep the file private. An import uses no path from the file, never removes a lock, and changes neither the login nor the address of a server you already have.
+- An exported file has no logins, certificates, PIN or Giphy key in it, and messages only if you turn on "Include message history", which leaves out topics locked with a PIN. It is not encrypted. It names your servers and topics, and anyone can read a topic without a login whose name they know, so keep the file private even without messages. An import uses no path from the file, never removes a lock, and changes neither the login nor the address of a server you already have.
 - Login codes are looked for on your computer only. Messages that are deleted for having one are deleted permanently from this computer. The ntfy server keeps its copy until that expires, usually 12 hours.
 
 </details>

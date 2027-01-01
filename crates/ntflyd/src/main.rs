@@ -7,6 +7,7 @@
 mod app;
 #[cfg_attr(windows, path = "windows/bus.rs")]
 mod bus;
+mod carry;
 #[cfg_attr(windows, path = "windows/clipboard.rs")]
 mod clipboard;
 #[cfg_attr(windows, path = "windows/desktop.rs")]

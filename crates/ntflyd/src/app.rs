@@ -27,6 +27,7 @@ use tokio::{
 
 use crate::{
     bus::{self, Bus},
+    carry::{Carrier, aside, create},
     clipboard, desktop,
     files::{Files, MAX_UNASKED},
     mark,
@@ -80,6 +81,8 @@ pub struct App {
     store: RefCell<Store>,
     popups: Popups,
     files: Files,
+    /// Brings messages into exported files and out of them.
+    carrier: Carrier,
     /// The PIN of locked topics, and whether it was entered.
     lock: Lock,
     tray: Option<Tray>,
@@ -124,6 +127,7 @@ pub async fn run(config_path: PathBuf, data: &Path) -> Result<()> {
     let app = Rc::new(App {
         popups: Popups::new(Notifier::new(&bus).await?, config.popups.clone(), data.join("sounds")),
         files: Files::new(data.join("images")),
+        carrier: Carrier { history, images: data.join("images") },
         lock,
         bus,
         config: RefCell::new(config),
@@ -272,6 +276,7 @@ impl App {
             | Request::PlaySound { .. }
             | Request::StartAtLogin { .. }
             | Request::Export { .. }
+            | Request::MeasureExport { .. }
             | Request::PreviewImport { .. }
             | Request::Quit => false,
             // These check the PIN themselves, or need none.
@@ -536,17 +541,47 @@ impl App {
             Request::SendFromFiles { on } => desktop::set_send_from_files(on)?,
             Request::PlaySound { sound } => self.popups.play(&sound).await?,
             Request::StartAtLogin { on } => desktop::set_start_at_login(&self.bus, on).await?,
-            Request::Export { to, window } => {
+            Request::Export { to, window, messages, attachments } => {
                 let (export, left_out) = Export::new(&self.config.borrow(), window, now());
-                export.write(&to)?;
+                // Locked topics stay out of it even while they are open.
+                let (carrier, without) = (self.carrier.clone(), self.locked_topics());
+                aside(move || match messages {
+                    true => carrier.export(export, &to, &without, attachments),
+                    false => create(&to, |out| export.write(out)),
+                })
+                .await?;
+                self.busy.notify_one();
                 return Ok(serde_json::to_string(&left_out)?);
             }
-            Request::PreviewImport { from } => {
-                return Ok(serde_json::to_string(&Export::read(&from)?.preview(&self.config.borrow()))?);
+            Request::MeasureExport { window } => {
+                let (export, _) = Export::new(&self.config.borrow(), window, now());
+                let (carrier, without) = (self.carrier.clone(), self.locked_topics());
+                let size = aside(move || carrier.measure(export, &without)).await?;
+                self.busy.notify_one();
+                return Ok(serde_json::to_string(&size)?);
             }
-            Request::Import { from, topics, settings } => {
-                self.import(&Export::read(&from)?, topics, settings).await?;
+            Request::PreviewImport { from } => {
+                let (carrier, here) = (self.carrier.clone(), self.config.borrow().clone());
+                let preview = aside(move || carrier.preview(&from, &here, now())).await?;
+                self.busy.notify_one();
+                return Ok(serde_json::to_string(&preview)?);
+            }
+            Request::Import { from, topics, settings, messages } => {
+                let file = from.clone();
+                let export = aside(move || Export::read(&file, &mut |_| Ok(()))).await?;
+                // The PIN may have been needed again while the file was read.
+                self.guard(&Request::Import { from: from.clone(), topics, settings, messages })?;
+                self.import(&export, topics, settings).await?;
+                let mut missing = None;
+                if messages {
+                    let (carrier, here) = (self.carrier.clone(), self.config.borrow().clone());
+                    // The settings are here by now, so this is no failure of the whole.
+                    missing = aside(move || carrier.import(&from, &here, now())).await.err().map(|e| format!("{e:#}"));
+                }
                 self.clone().unmute_later();
+                self.update_connections();
+                self.refresh().await;
+                return Ok(serde_json::to_string(&missing)?);
             }
             Request::Quit => {}
         }
