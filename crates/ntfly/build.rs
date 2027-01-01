@@ -66,6 +66,8 @@ fn main() {
         "Flyout",
         "GifPicker",
         "Pill",
+        "Pane",
+        "WindowFrame",
         "Toggle",
     ]
     .map(|name| QmlFile::from(format!("qml/{name}.qml")));

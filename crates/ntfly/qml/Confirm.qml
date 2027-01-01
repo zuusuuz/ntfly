@@ -29,7 +29,7 @@ T.Popup {
     closePolicy: T.Popup.CloseOnEscape | T.Popup.CloseOnPressOutside
     onOpened: no.forceActiveFocus(Qt.TabFocusReason)
 
-    T.Overlay.modal: Rectangle { color: "#80000000" }
+    T.Overlay.modal: Rectangle { color: "#80000000"; radius: App.round }
     background: Card {
         line: Theme.card.line
         radius: Math.min(14, Theme.shape.rc)

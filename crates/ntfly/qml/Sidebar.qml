@@ -3,9 +3,11 @@ import QtQuick.Templates as T
 import io.github.zuusuuz.ntfly
 
 /// The servers with their topics.
-Rectangle {
+Pane {
     id: sidebar
     color: Theme.side.bg
+    atLeft: true
+    atBottom: true
 
     component Entry: T.AbstractButton {
         id: entry
@@ -100,7 +102,7 @@ Rectangle {
     Flickable {
         id: flick
         anchors { left: parent.left; right: parent.right; top: parent.top; bottom: foot.top }
-        contentHeight: list.height + 24
+        contentHeight: list.height + 20
         clip: true
         boundsBehavior: Flickable.StopAtBounds
         // The mouse moves topics instead.
@@ -110,12 +112,12 @@ Rectangle {
         Column {
             id: list
             x: 12
-            y: 16
+            y: 12
             width: flick.width - 24
             spacing: 20
 
             Entry {
-                visible: App.servers.reduce((sum, s) => sum + s.topics.length, 0) > 1
+                visible: App.topicCount > 1
                 text: "All notifications"
                 open: App.view === "topic" && App.all
                 onClicked: App.open("", "")

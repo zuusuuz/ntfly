@@ -7,7 +7,8 @@ const KEYS = ["bg", "side", "head", "card", "field", "chip", "line", "text", "mu
 // r, rc, rb: corners of controls, message cards and the reply bar. gap: space between messages.
 // outline: lines around controls. cardLine: lines around cards. mark: a bar beside the open topic.
 // ring: a line around it. join: messages form one block. flat: no line under the header.
-// layer: header and messages lie on a sheet with a round corner. sideLine: false for no line beside the sidebar.
+// layer: messages lie on a sheet with a round corner. sideLine: false for no line beside the sidebar.
+// bar: height of the header, in themes where it is the title bar as well, as in GNOME. Its title is in the middle.
 // under: a stronger line below text fields. bare: header buttons without a surface.
 // raised: a shadow under cards. icons: topic icons. switches: their style. row: height of a topic.
 // title: size and weight of the heading. on: text on the accent. stroke: the line around cards, where it is
@@ -24,17 +25,17 @@ const THEMES = {
         light: "#ffffff #eff0f1 #dee0e2 #f7f7f8 #ffffff #fcfcfc #c3c7ca #232629 #707d8a #3daee9 #c3e3f4 #c22f3f" },
     // From libadwaita's variables: window, sidebar and card colours, and buttons of 10% of the text colour.
     adwaita: { name: "libadwaita", fonts: ["Adwaita Sans", "Cantarell", "Inter"], r: 9, rc: 12, rb: 15, gap: 12,
-        flat: true, raised: "light", on: "#ffffff", sideLine: false, bare: true, icons: "plain", switches: "adwaita",
+        bar: 50, raised: "light", on: "#ffffff", sideLine: false, bare: true, icons: "plain", switches: "adwaita",
         row: 36, title: [16, 700], fieldLine: false,
-        dark: "#222226 #2e2e32 #222226 #343437 #48484b #48484b #4a4a4d #ffffff #b5b5b8 #3584e4 #434347 #ff938c",
-        light: "#fafafb #ebebed #fafafb #ffffff #ebebec #ebebec #dcdcde #333338 #64646a #3584e4 #d8d8db #c30000" },
-    // From WinUI: the sidebar shows Mica's base colour, and the content is a layer above it.
+        dark: "#222226 #2e2e32 #2e2e32 #343437 #48484b #48484b #4a4a4d #ffffff #b5b5b8 #3584e4 #434347 #ff938c",
+        light: "#fafafb #ebebed #ebebed #ffffff #ebebec #ebebec #dcdcde #333338 #64646a #3584e4 #d8d8db #c30000" },
+    // From WinUI: the header and the sidebar show Mica's base colour, and the content is a layer above it.
     windows: { name: "Windows 11", fonts: ["Segoe UI Variable Text", "Segoe UI", "Selawik", "Noto Sans"], r: 4, rc: 8, rb: 8,
         gap: 4, outline: true, cardLine: true, mark: true, flat: true, layer: true, sideLine: false, under: true,
         bare: true, icons: "plain", switches: "windows", row: 38, title: [22, 600],
         stroke: { dark: "#1e1e1e", light: "#e5e5e5" },
-        dark: "#272727 #202020 #272727 #323232 #3d3d3d #3d3d3d #474747 #ffffff #cfcfcf #4cc2ff #2d2d2d #ff99a4",
-        light: "#f9f9f9 #f3f3f3 #f9f9f9 #ffffff #fdfdfd #fbfbfb #e0e0e0 #1a1a1a #5d5d5d #0067c0 #eaeaea #c42b1c" },
+        dark: "#272727 #202020 #202020 #323232 #3d3d3d #3d3d3d #474747 #ffffff #cfcfcf #4cc2ff #2d2d2d #ff99a4",
+        light: "#f9f9f9 #f3f3f3 #f3f3f3 #ffffff #fdfdfd #fbfbfb #e0e0e0 #1a1a1a #5d5d5d #0067c0 #eaeaea #c42b1c" },
     darkly: { name: "Darkly", fonts: ["Poppins"], r: 11, rc: 18, rb: 22, gap: 4, join: true, icons: "tile",
         row: 40, title: [20, 600],
         dark: "#2e3440 #394050 #2e3440 #3b4252 #394050 #4a5262 #4c566a #eceff4 #b9c1ce #88c0d0 #4c566a #f2ab96",
@@ -143,7 +144,7 @@ function resolve(id, mode, given, own, theme) {
         const strong = contrast(ink, bg) > 7 ? ink : ink === "#ffffff" ? "#000000" : "#ffffff"
         const tinted = theme.tint && (changed || own.accent !== undefined)
         // Without a line around it, a field in the colour of what is behind it could not be seen.
-        const unseen = !theme.lines && contrast(c.field, bg) < 1.09
+        const unseen = (!theme.lines || theme.fieldLine === false) && contrast(c.field, bg) < 1.09
         return {
             bg: bg,
             text: readable(c.text, bg, 7),
@@ -180,9 +181,14 @@ function resolve(id, mode, given, own, theme) {
         link: readable(c.accent, c.card, 4.6),
         headAccent: readable(c.accent, head.bg === c.head ? c.head : head.bg, 4.5),
         headEnd: theme.headEnd && own.head === undefined ? theme.headEnd[mode] : c.head,
-        headEdge: theme.flat || theme.glassHeader ? "transparent" : page.line,
+        headEdge: theme.flat || theme.glassHeader ? "transparent"
+            : theme.bar ? mix("#000000", head.bg, mode === "dark" ? 0.3 : 0.1) : page.line,
+        // Between the two parts of the header.
+        headSplit: theme.glassHeader ? head.line : mix(inkOn(head.bg), head.bg, 0.15),
+        // Around the window, where the desktop draws no frame.
+        frame: mode === "dark" ? "#26ffffff" : "#33000000",
         sideEdge: theme.sideLine === false ? "transparent" : side.line,
-        // Where the header and the messages lie on a sheet of their own.
+        // Where the messages lie on a sheet of their own.
         sheetEdge: !theme.lines ? "transparent" : theme.stroke ? theme.stroke[mode] : page.line,
         cardLine: !theme.cardLine ? "transparent" : theme.stroke && own.card === undefined ? theme.stroke[mode] : card.line,
         chipLine: theme.outline ? card.line : "transparent",

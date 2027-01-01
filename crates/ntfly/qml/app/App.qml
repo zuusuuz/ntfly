@@ -75,6 +75,16 @@ QtObject {
     readonly property int closedCount: servers.reduce((sum, s) => sum + s.topics.filter((t) => t.closed).length, 0)
     readonly property string currentLabel: all ? "All notifications" : currentTopic ? label(currentTopic) : ""
     property string search: ""
+    readonly property int topicCount: servers.reduce((sum, s) => sum + s.topics.length, 0)
+    /// Searches all topics, from a page that shows no messages.
+    function searchAll(text) {
+        if (topicCount > 1) open("", "")
+        else {
+            openAny()
+            view = "topic"
+        }
+        if (!closed) search = text
+    }
     /// Which days and times to show, or null for all: { first, last, start, end }. The days are like
     /// "2026-12-31" or empty, and the times of day are minutes, or -1.
     property var when: null
@@ -87,6 +97,8 @@ QtObject {
         onTriggered: app.today = app.keyOfDay(new Date())
     }
     property bool windowActive: false
+    /// How round the window's corners are, where the desktop does not draw them.
+    property real round: 0
     /// The message whose video or sound was started last.
     property string watching
     /// Shows a file large, over the messages. See Viewer.qml for what this takes.
