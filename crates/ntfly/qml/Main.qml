@@ -212,14 +212,6 @@ Window {
             height: 1
             color: Theme.colors.headEdge
         }
-        Rectangle {
-            visible: !window.narrow && Theme.shape.bar === undefined
-            x: 255
-            anchors.verticalCenter: parent.verticalCenter
-            width: 1
-            height: 36
-            color: Theme.colors.headSplit
-        }
         // Below the buttons, for what happens beside them.
         MouseArea {
             anchors.fill: parent
@@ -289,7 +281,7 @@ Window {
         RowLayout {
             id: row
             anchors.fill: parent
-            anchors.leftMargin: window.narrow ? 12 : 280
+            anchors.leftMargin: window.narrow ? 12 : 256
             anchors.rightMargin: window.bare ? 8 : window.narrow ? 12 : 24
             spacing: Theme.shape.bar !== undefined ? 6 : 12
 

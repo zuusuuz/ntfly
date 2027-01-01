@@ -182,8 +182,6 @@ function resolve(id, mode, given, own, theme) {
         headAccent: readable(c.accent, head.bg === c.head ? c.head : head.bg, 4.5),
         headEnd: theme.headEnd && own.head === undefined ? theme.headEnd[mode] : c.head,
         headEdge: theme.flat || theme.glassHeader ? "transparent" : page.line,
-        // Between the two parts of the header.
-        headSplit: theme.glassHeader ? head.line : mix(inkOn(head.bg), head.bg, 0.15),
         // Around the window, where the desktop draws no frame.
         frame: mode === "dark" ? "#26ffffff" : "#33000000",
         sideEdge: theme.sideLine === false ? "transparent" : side.line,
