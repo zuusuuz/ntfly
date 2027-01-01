@@ -388,6 +388,7 @@ async fn shows_updates_and_survives_a_restart() {
     ask(json!({"do": "mark_read"})).await.unwrap();
     let state = ask(json!({"do": "state"})).await.unwrap();
     assert!(state["servers"][0]["topics"].as_array().unwrap().iter().all(|t| t["unread"] == 0));
+    assert_eq!(state["version"], ntfly_core::VERSION);
 
     // The server tells its limits to anyone. These are the defaults of ntfy.
     let limits = ask(json!({"do": "limits", "url": setup.url})).await.unwrap();

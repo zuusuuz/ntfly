@@ -579,6 +579,7 @@ impl App {
                 .collect(),
         });
         State {
+            version: ntfly_core::VERSION,
             servers: servers.collect(),
             popups: config.popups.clone(),
             history: config.history.clone(),

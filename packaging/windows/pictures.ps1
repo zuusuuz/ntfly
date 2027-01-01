@@ -118,11 +118,16 @@ try {
         Start-Sleep 10
         Draw "stays$priority.png" 400 300 0x4000c0 Png
         Invoke-RestMethod "$url/pictures" -Method Put -InFile "$dir\stays$priority.png" -Headers @{ Filename = "stays$priority.png"; Priority = "$priority" } | Out-Null
-        Start-Sleep 3
-        $first = (Look "priority-$priority" 0x4000c0)[2]
+        # Windows shows one popup after the other, so it can take a while for this one to come.
+        $waited = 0
+        do {
+            Start-Sleep 3
+            $waited += 3
+            $first = (Look "priority-$priority" 0x4000c0)[2]
+        } while ($first -lt 1000 -and $waited -lt 15)
         Start-Sleep 30
         $later = (Look "priority-$priority-later" 0x4000c0)[2]
-        "priority ${priority}: $first pixels at first, $later half a minute later"
+        "priority ${priority}: $first pixels after $waited seconds, $later half a minute later"
         if ($first -lt 1000 -or ($later -gt 1000) -ne ($priority -eq 5)) { $wrong = $true }
     }
     if ($wrong) { throw 'the wrong popups stayed on screen' }

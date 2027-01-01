@@ -11,5 +11,11 @@ void use_little_memory();
 /// Gives memory back to the system that is free, but still kept for later.
 void give_back_memory();
 
+/// The version of Qt that runs, which can be newer than the one that Ntfly was built with.
+QString qt_version();
+
+/// The name of the system, such as "Arch Linux".
+QString system_name();
+
 /// Letters and digits that nobody can guess, for a topic.
 QString random_name();
