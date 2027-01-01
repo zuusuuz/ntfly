@@ -422,6 +422,16 @@ async fn shows_updates_and_survives_a_restart() {
     assert!(image.ends_with("/highlights/123456.png"), "{image}");
     let picture = fs::read(image).unwrap();
     assert!(picture.starts_with(b"\x89PNG") && picture.windows(3).any(|color| color == [0x12, 0x34, 0x56]));
+    // One rule can do all of it, for a message that would show no popup in a muted topic.
+    let rule = json!({"words": "power", "do": "highlight", "color": "#123456", "popup": true, "sticky": true});
+    let more: Vec<_> = rules.as_array().unwrap().iter().cloned().chain([rule]).collect();
+    ask(json!({"do": "save_rules", "rules": more})).await.unwrap();
+    setup.publish(json!({"topic": "quiet", "message": "Line power fail"})).await;
+    let popup = setup.popup(base + 3).await;
+    assert_eq!((popup.body.as_str(), popup.timeout), ("Line power fail", 0));
+    assert!(popup.image.unwrap().ends_with("/highlights/123456.png"));
+    assert_eq!(list("quiet", "").await[0]["highlight"], "#123456");
+    ask(json!({"do": "save_rules", "rules": rules})).await.unwrap();
     ask(json!({"do": "mark_read"})).await.unwrap();
 
     // A picture is in the popup, large where the desktop can do that.

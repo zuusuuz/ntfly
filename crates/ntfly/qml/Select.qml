@@ -15,7 +15,8 @@ T.ComboBox {
     readonly property var choice: choices.find((c) => c.value === value) ?? null
 
     implicitHeight: look.control
-    implicitWidth: 240
+    // As wide as the longest choice, within reason, so that none is cut off.
+    implicitWidth: Math.min(320, Math.max(240, widest + leftPadding + rightPadding))
     hoverEnabled: true
     // The arrow keys and Escape work after a click as well.
     focusPolicy: Qt.StrongFocus
@@ -29,6 +30,14 @@ T.ComboBox {
         picked(wanted)
     }
     Accessible.name: choice?.name ?? ""
+
+    /// What the longest choice takes. Measured a little generously, because widths are rounded.
+    readonly property real widest: Math.ceil(Math.max(0, ...choices.map((c) => metrics.advanceWidth(c.name) + (c.detail ? 8 + metrics.advanceWidth(c.detail) : 0)))) + 2
+    FontMetrics {
+        id: metrics
+        font.family: select.look.font
+        font.pixelSize: select.look.textSize
+    }
 
     component Line: Item {
         id: line
@@ -99,10 +108,10 @@ T.ComboBox {
         }
     }
     popup: T.Popup {
-        // Wider than the button by what the tick takes, so that no text is cut off.
+        // Wider than the button where the tick or a long choice needs it, so that no text is cut off.
         x: select.width - width
         y: select.height + 4
-        width: select.width + 20
+        width: Math.max(select.width + 20, Math.min(420, select.widest + 52))
         height: Math.min(320, list.contentHeight + 12)
         margins: 8
         padding: 6
