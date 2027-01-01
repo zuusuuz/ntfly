@@ -7,6 +7,14 @@ Column {
     spacing: 16
 
     readonly property var effects: ({ highlight: "Highlight the message", mute: "Show no popup and mark as read", always: "Always show a popup" })
+    /// What a rule does, in words.
+    function describe(rule) {
+        const parts = [effects[rule.do]]
+        if (rule.do === "highlight" && rule.popup) parts.push("always show a popup")
+        if (rule.do !== "mute" && rule.sticky) parts.push("sticky")
+        if (rule.topic) parts.push(`only in ${App.labelOf(rule.server, rule.topic)}`)
+        return parts.join("  ·  ")
+    }
     /// Which rule is being changed: its place in the list, its length for a new one, or -1.
     property int editing: -1
 
@@ -22,6 +30,8 @@ Column {
         form.effect = rule.do
         form.place = rule.topic ? `${rule.server} ${rule.topic}` : ""
         form.color = rule.color || "#e5a50a"
+        form.popup = rule.popup ?? false
+        form.sticky = rule.sticky ?? false
         editing = index
         Qt.callLater(words.forceActiveFocus)
     }
@@ -53,7 +63,7 @@ Column {
                 }
                 Words {
                     width: parent.width
-                    text: rules.effects[row.modelData.do] + (row.modelData.topic ? `  ·  only in ${App.labelOf(row.modelData.server, row.modelData.topic)}` : "")
+                    text: rules.describe(row.modelData)
                     color: Theme.card.muted
                     font.pixelSize: Theme.smallSize
                 }
@@ -83,6 +93,8 @@ Column {
         property string effect: "highlight"
         property string place
         property string color
+        property bool popup
+        property bool sticky
         visible: rules.editing >= 0
         width: parent.width
         spacing: 14
@@ -90,7 +102,11 @@ Column {
             if (!done.enabled) return
             const [server, topic] = place === "" ? ["", ""] : place.split(" ")
             const list = App.rules.slice()
-            list[rules.editing] = { words: words.text.trim(), do: effect, server: server, topic: topic, color: effect === "highlight" ? color : "" }
+            const marks = effect === "highlight"
+            list[rules.editing] = {
+                words: words.text.trim(), do: effect, server: server, topic: topic,
+                color: marks ? color : "", popup: marks && popup, sticky: effect !== "mute" && sticky
+            }
             rules.save(list)
         }
         Labelled {
@@ -107,6 +123,7 @@ Column {
         Setting {
             name: "Then"
             Select {
+                id: then
                 choices: Object.keys(rules.effects).map((key) => ({ value: key, name: rules.effects[key] }))
                 value: form.effect
                 onPicked: (value) => form.effect = value
@@ -115,7 +132,7 @@ Column {
         Words {
             visible: form.effect === "always"
             width: parent.width
-            text: "The popup shows even when the topic is muted, during quiet hours, and at any priority."
+            text: "The popup shows even when the topic is muted, at quiet times, and at any priority."
             color: Theme.card.muted
             font.pixelSize: Theme.smallSize
         }
@@ -132,9 +149,28 @@ Column {
             value: form.color
             onPicked: (value) => form.color = value
         }
+        Toggle {
+            visible: form.effect === "highlight"
+            width: parent.width
+            implicitHeight: 44
+            text: "And always show a popup"
+            help: "Even when the topic is muted, at quiet times, and at any priority."
+            value: form.popup
+            onFlipped: (value) => form.popup = value
+        }
+        Toggle {
+            visible: form.effect !== "mute"
+            width: parent.width
+            implicitHeight: 44
+            text: "And make the popup sticky"
+            help: "It stays on screen until you close it." + (Qt.platform.os === "windows" ? "" : " GNOME does this only for urgent messages.")
+            value: form.sticky
+            onFlipped: (value) => form.sticky = value
+        }
         Setting {
             name: "In"
             Select {
+                width: Math.max(implicitWidth, then.implicitWidth)
                 choices: [{ value: "", name: "All topics" }, ...[].concat(...App.servers.map((s) => s.topics.map((t) => ({ value: `${s.server.url} ${t.name}`, name: App.label(t) }))))]
                 value: form.place
                 onPicked: (value) => form.place = value

@@ -155,6 +155,12 @@ pub struct Rule {
     /// The colour for `highlight`, as `#rrggbb`.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub color: String,
+    /// With `highlight`: show a popup as well, as `always` does.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub popup: bool,
+    /// With `highlight` and `always`: the popup stays on screen until the user closes it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub sticky: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -169,6 +175,19 @@ pub enum Effect {
 }
 
 impl Rule {
+    /// What the rule says about popups, if anything: `Mute` or `Always`.
+    pub fn ruling(&self) -> Option<Effect> {
+        match self.effect {
+            Effect::Highlight => self.popup.then_some(Effect::Always),
+            effect => Some(effect),
+        }
+    }
+
+    /// Whether popups of its messages stay on screen.
+    pub fn keeps_popup(&self) -> bool {
+        self.sticky && self.effect != Effect::Mute
+    }
+
     pub fn fits(&self, server: &str, m: &Message) -> bool {
         if !self.topic.is_empty() && (self.topic != m.topic || self.server != server) {
             return false;
@@ -623,6 +642,21 @@ mod tests {
         let one = rule("server = \"s\"\ntopic = \"t\"");
         assert!(one.fits("s", &message("failed")) && !one.fits("other", &message("failed")));
         assert!(Config::parse("[[rule]]\nwords = \" , \"\ndo = \"mute\"").is_err());
+    }
+
+    #[test]
+    fn one_rule_does_several_things() {
+        let rule = |text: &str| {
+            let rule = Config::parse(&format!("[[rule]]\nwords = \"ups\"\n{text}")).unwrap().rules.remove(0);
+            (rule.ruling(), rule.keeps_popup())
+        };
+        // Rules from before there were these choices do what they did.
+        assert_eq!(rule("do = \"highlight\""), (None, false));
+        assert_eq!(rule("do = \"always\""), (Some(Effect::Always), false));
+        assert_eq!(rule("do = \"highlight\"\npopup = true\nsticky = true"), (Some(Effect::Always), true));
+        assert_eq!(rule("do = \"highlight\"\nsticky = true"), (None, true));
+        assert_eq!(rule("do = \"always\"\nsticky = true"), (Some(Effect::Always), true));
+        assert_eq!(rule("do = \"mute\"\npopup = true\nsticky = true"), (Some(Effect::Mute), false));
     }
 
     #[test]

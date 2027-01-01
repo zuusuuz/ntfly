@@ -5,7 +5,7 @@ use std::{
     cell::RefCell,
     fs,
     hash::{DefaultHasher, Hash, Hasher},
-    io::Read,
+    io::{Read, Write},
     path::{Path, PathBuf},
     time::{Duration, SystemTime},
 };
@@ -62,7 +62,7 @@ impl Files {
     }
 
     /// The copy, if there is one.
-    fn find(&self, server: &str, file: &Attachment) -> Result<Option<PathBuf>> {
+    pub fn find(&self, server: &str, file: &Attachment) -> Result<Option<PathBuf>> {
         let folder = self.folder(server, &file.url);
         if folder.is_file() {
             // Version 0.1.0 had no folders, and gave no names.
@@ -112,6 +112,13 @@ impl Files {
         Ok(Copy { moves: moves(&start[..length]), path })
     }
 
+    /// Starts a copy of a file whose content comes from somewhere else, in pieces.
+    pub fn receive(&self, server: &str, about: &Attachment) -> Result<Arriving> {
+        let part = self.part(server, &about.url)?;
+        let file = fs::File::create(&part).context("cannot save the file")?;
+        Ok(Arriving { folder: self.folder(server, &about.url), about: about.clone(), part, file, size: 0 })
+    }
+
     /// Saves any kind of file where the user wants it.
     pub async fn save(&self, server: &Server, file: &Attachment, to: PathBuf) -> Result<()> {
         let copy = self.find(&server.url, file)?;
@@ -157,6 +164,47 @@ impl Files {
                 let _ = fs::remove_file(file.path());
             }
         }
+    }
+}
+
+/// See [`Files::receive`].
+pub struct Arriving {
+    folder: PathBuf,
+    about: Attachment,
+    part: PathBuf,
+    file: fs::File,
+    size: u64,
+}
+
+impl Arriving {
+    fn most(&self) -> u64 {
+        if self.about.media() == Some(Media::Image) { MAX_PICTURE } else { MAX_SIZE }
+    }
+
+    pub fn add(&mut self, data: &[u8]) -> Result<()> {
+        self.size += data.len() as u64;
+        // What is too large will be thrown away.
+        if self.size <= self.most() {
+            self.file.write_all(data).context("cannot save the file")?;
+        }
+        Ok(())
+    }
+
+    /// Keeps it if it is what it says. If not, the message is there without it.
+    pub fn finish(self) -> Result<()> {
+        let mut start = [0; 12];
+        let is_whole = fs::File::open(&self.part)?.read_exact(&mut start).is_ok() && self.size <= self.most();
+        if is_whole && self.about.media().is_some_and(|media| is_what_it_says(&start, media)) {
+            put(&self.part, &self.folder, &self.about)?;
+        }
+        Ok(())
+    }
+}
+
+impl Drop for Arriving {
+    fn drop(&mut self) {
+        // It is gone already if it was kept.
+        let _ = fs::remove_file(&self.part);
     }
 }
 
@@ -294,6 +342,27 @@ mod tests {
         assert_eq!(named("cat.html", b"GIF89a......"), "cat.html.gif");
         assert_eq!(named("../../.bashrc", b"\xff\xd8\xff........."), "bashrc.jpg");
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn takes_only_what_it_says() {
+        let files = Files::new(std::env::temp_dir().join(format!("ntfly-arriving-{:08x}", fastrand::u32(..))));
+        let about = |name: &str| -> Attachment {
+            serde_json::from_value(serde_json::json!({ "name": name, "url": format!("https://s/file/{name}") }))
+                .unwrap()
+        };
+        let arrive = |name: &str, pieces: &[&[u8]]| {
+            let mut file = files.receive("https://s", &about(name)).unwrap();
+            pieces.iter().for_each(|piece| file.add(piece).unwrap());
+            file.finish().unwrap();
+            files.find("https://s", &about(name)).unwrap().map(|path| fs::read(path).unwrap())
+        };
+        assert_eq!(arrive("a.gif", &[b"GIF89a", b"......more"]).as_deref(), Some(&b"GIF89a......more"[..]));
+        assert_eq!(arrive("b.gif", &[b"#!/bin/sh\nrm -rf"]), None);
+        assert_eq!(arrive("c.gif", &[b"GIF"]), None);
+        drop(files.receive("https://s", &about("d.gif")).unwrap());
+        assert_eq!(fs::read_dir(&files.dir).unwrap().count(), 1, "something was left behind");
+        fs::remove_dir_all(files.dir).unwrap();
     }
 
     #[test]

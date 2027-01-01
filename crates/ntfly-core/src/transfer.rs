@@ -3,10 +3,13 @@
 //! The file has nothing in it that opens anything: logins, the PIN and private keys stay behind. Paths mean
 //! nothing elsewhere, so icons and sounds are in the file themselves. A file may come from anyone, which is
 //! why no path in it is ever used.
+//!
+//! If the user wants that, the messages are in it as well, see [`crate::parts`].
 
 use std::{
     collections::{BTreeMap, HashMap},
     env, fs,
+    io::{BufReader, Read, Write},
     path::Path,
 };
 
@@ -14,10 +17,14 @@ use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::config::{Auth, Config, History, Rule, Server, Topic};
+use crate::{
+    config::{Auth, Config, History, Rule, Server, Topic},
+    parts::{self, Part, Writer},
+};
 
 const VERSION: u64 = 1;
-const MAX_FILE: u64 = 64 * 1024 * 1024;
+/// The version of files with messages. Ntfly 0.2 would leave the messages out and not say so, and must refuse them.
+const WITH_MESSAGES: u64 = 2;
 const MAX_ICON: u64 = 1024 * 1024;
 const MAX_SOUND: u64 = 5 * 1024 * 1024;
 /// Stands before the name of a sound that is in the file.
@@ -42,6 +49,9 @@ pub struct Export {
     pub window: Value,
     #[serde(default, with = "base64")]
     files: BTreeMap<String, Vec<u8>>,
+    /// Whether there are messages in the file. They are not kept here.
+    #[serde(default, rename = "messages", skip_serializing)]
+    pub has_messages: bool,
 }
 
 /// What an import would do.
@@ -63,6 +73,8 @@ pub struct Preview {
     pub shorter: Option<History>,
     /// Whether it locks topics, for which there must be a PIN.
     pub locks: bool,
+    /// Whether there are messages in the file.
+    pub messages: bool,
 }
 
 #[derive(Debug, PartialEq, Serialize)]
@@ -71,6 +83,29 @@ pub struct TopicChange {
     pub name: String,
     pub label: String,
     pub change: Change,
+    /// What the file has of its messages. The service counts them, because it knows which ones are here.
+    pub messages: Count,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct Count {
+    /// Messages that are not here yet.
+    pub new: u32,
+    /// How many of these are too old to be kept, going by the settings here, or by those in the file.
+    pub old: u32,
+    pub old_there: u32,
+    /// Pictures, videos and sounds that are not here yet.
+    pub files: u32,
+}
+
+/// How large an exported file would be, in bytes, and what would be in it.
+#[derive(Debug, Default, PartialEq, Eq, Serialize)]
+pub struct Size {
+    pub settings: u64,
+    pub messages: u32,
+    pub messages_size: u64,
+    pub files: u32,
+    pub files_size: u64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -92,6 +127,7 @@ impl Export {
             certificates: Vec::new(),
             window,
             files: BTreeMap::new(),
+            has_messages: false,
         };
         let (files, mut names, mut left_out) = (&mut export.files, HashMap::new(), Vec::new());
         let mut pack = |sound: &mut String, otherwise: &str| {
@@ -129,24 +165,31 @@ impl Export {
         (export, left_out)
     }
 
-    pub fn write(&self, to: &Path) -> Result<()> {
-        fs::write(to, serde_json::to_vec_pretty(self)?).context("cannot write the file")
+    pub fn write(&self, to: impl Write) -> Result<()> {
+        Ok(serde_json::to_writer_pretty(to, self)?)
     }
 
-    pub fn read(from: &Path) -> Result<Self> {
-        if fs::metadata(from).context("cannot read the file")?.len() > MAX_FILE {
-            bail!("This file is too large to be one with Ntfly's settings.");
-        }
-        Self::parse(&fs::read(from).context("cannot read the file")?)
+    /// Starts a file that will have messages in it.
+    pub fn write_with<W: Write>(mut self, to: W) -> Result<Writer<W>> {
+        self.ntfly_settings = WITH_MESSAGES;
+        Writer::new(to, &self)
     }
 
-    fn parse(text: &[u8]) -> Result<Self> {
-        let value: Value = serde_json::from_slice(text).unwrap_or_default();
+    /// Reads a file to its end, so that a damaged one is known before anything was done with it.
+    /// `each` gets the messages and what came with them.
+    pub fn read(from: &Path, each: &mut dyn FnMut(Part) -> Result<()>) -> Result<Self> {
+        Self::parse(BufReader::new(fs::File::open(from).context("cannot read the file")?), each)
+    }
+
+    fn parse(from: impl Read, each: &mut dyn FnMut(Part) -> Result<()>) -> Result<Self> {
+        let (settings, result) = parts::read(from, each);
+        let value = Value::from(settings);
         match value["ntfly_settings"].as_u64() {
-            Some(VERSION) => {}
+            Some(VERSION | WITH_MESSAGES) => {}
             Some(_) => bail!("This file was made by a newer version of Ntfly. Update Ntfly here first."),
             None => bail!("This is not a file with Ntfly's settings."),
         }
+        result.context("This file is damaged")?;
         let mut export: Self =
             serde_json::from_value(value).context("This file is damaged, or made by a newer version of Ntfly")?;
         export.config = export.config.check().context("This file is damaged")?;
@@ -189,6 +232,7 @@ impl Export {
             made: self.made,
             system: self.system.clone(),
             window: self.window.clone(),
+            messages: self.has_messages,
             rules: self.new_rules(here).count(),
             settings: self.config.quiet != here.quiet
                 || self.config.codes != here.codes
@@ -225,6 +269,7 @@ impl Export {
                         Some(old) if self.same_topic(old, &keep_lock(old, topic)) => Change::Same,
                         Some(_) => Change::Changed,
                     },
+                    messages: Count::default(),
                 });
             }
         }
@@ -270,6 +315,11 @@ impl Export {
             }
         }
         Ok(config)
+    }
+
+    /// How long messages are kept with the settings in the file.
+    pub fn history(&self) -> &History {
+        &self.config.history
     }
 
     fn new_rules<'a>(&'a self, here: &'a Config) -> impl Iterator<Item = &'a Rule> {
@@ -396,7 +446,7 @@ mod tests {
     }
 
     fn parse(value: &Value) -> Result<Export> {
-        Export::parse(value.to_string().as_bytes())
+        Export::parse(value.to_string().as_bytes(), &mut |_| Ok(()))
     }
 
     /// Settings with everything that needs care.
@@ -424,13 +474,13 @@ mod tests {
         let (export, left_out) = Export::new(&there, json!({"theme": "darkly"}), 5);
         assert!(left_out.is_empty());
         let file = from.join("export.json");
-        export.write(&file).unwrap();
+        export.write(fs::File::create(&file).unwrap()).unwrap();
         let text = fs::read_to_string(&file).unwrap();
         for private in ["pem", from.to_str().unwrap(), "/home"] {
             assert!(!text.contains(private), "{private} is in {text}");
         }
 
-        let export = Export::read(&file).unwrap();
+        let export = Export::read(&file, &mut |_| Ok(())).unwrap();
         let here = Config::default();
         let preview = export.preview(&here);
         let url = vec!["https://a.example".to_owned()];
@@ -499,9 +549,9 @@ mod tests {
 
     #[test]
     fn trusts_no_file() {
-        assert!(Export::parse(b"\x89PNG").unwrap_err().to_string().contains("not a file with"));
+        assert!(Export::parse(&b"\x89PNG"[..], &mut |_| Ok(())).unwrap_err().to_string().contains("not a file with"));
         assert!(parse(&json!({"some": "json"})).unwrap_err().to_string().contains("not a file with"));
-        assert!(parse(&json!({"ntfly_settings": 2})).unwrap_err().to_string().contains("newer"));
+        assert!(parse(&json!({"ntfly_settings": 3})).unwrap_err().to_string().contains("newer"));
         assert!(parse(&json!({"ntfly_settings": 1})).is_err());
         let with = |config: Value| {
             let files = json!({"x.exe": "QQ==", "../y.wav": "QQ==", "no.png": "QQ=="});
