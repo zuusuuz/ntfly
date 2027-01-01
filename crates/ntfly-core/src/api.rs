@@ -259,6 +259,11 @@ pub enum Request {
         #[serde(default)]
         messages: bool,
     },
+    SaveUpdates {
+        check: bool,
+    },
+    /// Asks GitHub for the newest version now. It is in [`State`] afterwards.
+    CheckForUpdates,
     Quit,
 }
 
@@ -345,6 +350,7 @@ pub struct State {
     pub codes: Codes,
     pub rules: Vec<Rule>,
     pub lock: LockState,
+    pub updates: UpdateState,
     pub starts_at_login: bool,
     /// Whether the file managers offer to send files.
     pub send_from_files: bool,
@@ -352,6 +358,16 @@ pub struct State {
     pub deleted: u32,
     /// The folder with the history and pictures. A Flatpak has one of its own.
     pub data: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct UpdateState {
+    /// Whether it is done every day.
+    pub check: bool,
+    /// The newest version, or an empty text before the first check.
+    pub latest: String,
+    /// When that was found out, or 0.
+    pub checked: i64,
 }
 
 #[derive(Debug, Serialize)]

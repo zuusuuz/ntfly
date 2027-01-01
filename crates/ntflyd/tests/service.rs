@@ -270,6 +270,10 @@ async fn shows_updates_and_survives_a_restart() {
         let reply = bus.call_method(Some(name), path, Some("io.github.zuusuuz.Ntfly1"), "Call", &request).await?;
         Ok(serde_json::from_str(&reply.body().deserialize::<String>()?).unwrap())
     };
+    let updates = async || ask(json!({"do": "state"})).await.unwrap()["updates"].clone();
+    assert_eq!(updates().await, json!({"check": true, "latest": "", "checked": 0}));
+    ask(json!({"do": "save_updates", "check": false})).await.unwrap();
+    assert_eq!(updates().await["check"], false);
     let list = async |topic: &str, search: &str| {
         ask(json!({"do": "messages", "server": setup.url, "topic": topic, "search": search, "limit": 50}))
             .await

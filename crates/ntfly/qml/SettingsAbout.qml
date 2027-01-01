@@ -8,6 +8,8 @@ Column {
 
     readonly property string home: "https://github.com/zuusuuz/ntfly"
     readonly property string screen: Qt.platform.pluginName === "xcb" ? "X11" : Qt.platform.pluginName.startsWith("wayland") ? "Wayland" : ""
+    property bool checking: false
+    property string updateProblem
     readonly property var facts: [
         { name: "Window", value: App.about.version + (App.about.package ? ` (${App.about.package})` : "") },
         { name: "Background service", value: App.restarting ? "Restarting…" : !App.backend.connected || !App.ready ? "Not connected"
@@ -81,6 +83,58 @@ Column {
         Btn {
             text: "Copy details"
             onClicked: App.copyText(page.facts.map((fact) => `${fact.name}: ${fact.value}`).join("\n"))
+        }
+    }
+
+    Section {
+        name: "Updates"
+        Setting {
+            name: App.hasUpdate ? `Ntfly ${App.updates.latest} is available` : App.updates?.latest ? "This is the newest version" : "New versions"
+            help: page.updateProblem ? "" : page.checking ? "Checking…" : App.updates?.checked ? `Last checked: ${App.momentText(App.updates.checked)}` : "Not checked yet"
+            Btn {
+                enabled: App.updates !== undefined && !page.checking
+                text: "Check for updates"
+                onClicked: {
+                    page.checking = true
+                    App.ask({ do: "check_for_updates" }, (ok, why) => {
+                        page.checking = false
+                        page.updateProblem = ok ? "" : why
+                    })
+                }
+            }
+        }
+        Words {
+            visible: text !== ""
+            width: parent.width
+            text: page.updateProblem
+            color: Theme.colors.hot
+        }
+        Flow {
+            visible: App.hasUpdate
+            width: parent.width
+            spacing: 8
+            Btn {
+                primary: true
+                text: "Open download page"
+                onClicked: App.openLink(`${page.home}/releases/tag/v${App.updates.latest}`)
+            }
+            Btn { text: "How to update"; onClicked: App.openLink(`${page.home}/blob/main/INSTALL.md`) }
+        }
+        Words {
+            visible: App.about.package === "Flatpak"
+            width: parent.width
+            text: "This Ntfly is a Flatpak. Discover, GNOME Software or “flatpak update” bring new versions, if you installed it from Ntfly's own source."
+            color: Theme.card.muted
+            font.pixelSize: Theme.smallSize
+        }
+        Toggle {
+            visible: App.about.package !== "Flatpak"
+            enabled: App.updates !== undefined
+            width: parent.width
+            text: "Check once a day"
+            help: "Asks GitHub for the newest version, and shows one popup when there is a new one. Nothing is downloaded or installed. GitHub sees your IP address and the version of Ntfly."
+            value: App.updates?.check ?? false
+            onFlipped: (on) => App.ask({ do: "save_updates", check: on })
         }
     }
 

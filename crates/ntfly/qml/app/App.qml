@@ -54,6 +54,10 @@ QtObject {
     readonly property string lockPath: "M4 8h10v7.500H4zM6 8V5.500a3 3 0 0 1 6 0V8M9 11v1.500"
     readonly property string openLockPath: "M4 8h10v7.500H4zM6 8V5a3 3 0 0 1 5.800-1.100M9 11v1.500"
     property bool startsAtLogin: false
+    /// Newer versions of Ntfly: whether to look for them every day, the newest one, and when that was
+    /// found out. An older service knows nothing of it.
+    property var updates: undefined
+    readonly property bool hasUpdate: isOlder(about.version, updates?.latest ?? "")
     property bool sendsFromFiles: false
     /// Whether the first state has arrived.
     property bool ready: false
@@ -65,9 +69,10 @@ QtObject {
     /// An update replaces the programs, but the service runs on until Ntfly is quit from the tray.
     readonly property bool outdated: ready && serviceVersion !== about.version
     /// Whether the window is the old one instead. Versions are like "0.2.0" or "0.2.0.r150.g4a10532".
-    readonly property bool windowOutdated: {
+    readonly property bool windowOutdated: isOlder(about.version, serviceVersion)
+    function isOlder(version, than) {
         const numbers = (version) => version.split(".g")[0].match(/\d+/g)?.map(Number) ?? []
-        const ours = numbers(about.version), theirs = numbers(serviceVersion)
+        const ours = numbers(version), theirs = numbers(than)
         for (let i = 0; i < Math.max(ours.length, theirs.length); i++) {
             if ((ours[i] ?? 0) !== (theirs[i] ?? 0)) return (ours[i] ?? 0) < (theirs[i] ?? 0)
         }
@@ -307,7 +312,7 @@ QtObject {
         ask({ do: "state" }, (ok, state) => {
             if (!ok) return
             // Only what is different, so that nothing on screen is made anew without a reason.
-            for (const part of ["servers", "popups", "history", "quiet", "codes", "rules", "lock"]) {
+            for (const part of ["servers", "popups", "history", "quiet", "codes", "rules", "lock", "updates"]) {
                 if (JSON.stringify(app[part]) !== JSON.stringify(state[part])) app[part] = state[part]
             }
             serviceVersion = state.version ?? ""
