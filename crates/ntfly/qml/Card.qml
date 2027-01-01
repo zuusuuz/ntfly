@@ -7,6 +7,7 @@ Item {
     property Look look: Theme
 
     property color line: look.colors.cardLine
+    property int lineWidth: 1
     property color fill: look.card.bg
     property int radius: look.shape.rc
     /// Corners of the lower and upper half, where they differ.
@@ -27,7 +28,7 @@ Item {
         anchors.fill: parent
         radius: card.topRadius
         color: card.fill
-        border.width: card.line.a > 0 ? 1 : 0
+        border.width: card.line.a > 0 ? card.lineWidth : 0
         border.color: card.line
     }
 
@@ -66,7 +67,7 @@ Item {
         anchors.fill: parent
         sourceComponent: Item {
             Halves { color: card.line }
-            Halves { color: card.fill; inset: card.line.a > 0 ? 1 : 0 }
+            Halves { color: card.fill; inset: card.line.a > 0 ? card.lineWidth : 0 }
         }
     }
 }

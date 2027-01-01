@@ -198,6 +198,8 @@ QtObject {
     signal closing()
     /// The list should show its newest message.
     signal jumpToNewest()
+    /// The user chose the topic that is already open, to write something.
+    signal write()
     /// The list should show this message, given by its key.
     signal jumpTo(string key)
     /// The key of the message to show once the messages of the topic have arrived.
@@ -382,7 +384,7 @@ QtObject {
     /// With a message, shows the topic at that one, and otherwise at the newest.
     function open(server, topic, message) {
         view = "topic"
-        if (current?.server === server && current?.topic === topic) return
+        if (current?.server === server && current?.topic === topic) return write()
         current = { server: server, topic: topic }
         setPref("last", current)
         loaded = false

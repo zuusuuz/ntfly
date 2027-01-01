@@ -78,8 +78,6 @@ T.Popup {
                 hoverEnabled: true
                 Accessible.name: App.label(modelData.topic)
                 onClicked: send.choose(modelData)
-                Keys.onReturnPressed: send.choose(modelData)
-                Keys.onEnterPressed: send.choose(modelData)
                 background: Rectangle {
                     radius: Theme.r
                     color: place.hovered || place.activeFocus ? Theme.card.soft : "transparent"

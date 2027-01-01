@@ -11,6 +11,7 @@ Flow {
     /// The name of an empty value, where there may be one.
     property string none
     signal picked(string value)
+    readonly property string arrows: "list"
 
     spacing: 6
     Btn {
@@ -28,6 +29,7 @@ Flow {
             id: swatch
             required property string modelData
             readonly property bool isPicked: swatches.value === modelData
+            readonly property bool current: isPicked
             width: 30
             height: 30
             focusPolicy: Qt.TabFocus

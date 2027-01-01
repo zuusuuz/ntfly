@@ -124,6 +124,14 @@ The three dots beside a topic open its menu: test notification, mute, the PIN lo
 
 Is ntfy behind a proxy? Turn on the proxy's WebSocket support (in Nginx Proxy Manager: "Websockets Support" on the proxy host). Without it, many proxies hold messages back.
 
+### With the keyboard
+
+- Tab and Shift+Tab go from one area to the next. In lists such as the topics, the arrow keys move and Enter selects.
+- On a message, Enter opens its menu, and Tab goes to its buttons. On a topic, Shift+F10 opens its menu.
+- In the message box, Tab indents by 4 spaces. Ctrl+Tab goes on to the buttons below, and Shift+Tab back to the messages.
+- In the title, tags, priority and schedule panels, Tab goes on to the message text. The arrow keys move inside the panel.
+- Ctrl+F goes to the search.
+
 ### From a terminal
 
 ```sh

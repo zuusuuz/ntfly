@@ -77,7 +77,8 @@ fn main() -> ExitCode {
         // Qt looks here by itself only since 6.5.
         engine.as_mut().add_import_path(&QString::from("qrc:/qt/qml"));
         backend::qobject::let_gifs_loop(engine.as_mut());
-        engine.load(&QUrl::from("qrc:/qt/qml/io/github/zuusuuz/ntfly/qml/Main.qml"));
+        engine.as_mut().load(&QUrl::from("qrc:/qt/qml/io/github/zuusuuz/ntfly/qml/Main.qml"));
+        backend::qobject::listen_to_keys(engine.as_mut());
     }
     if !service::is_started() {
         // Qt has already printed the details.

@@ -34,6 +34,7 @@ Item {
     Connections {
         target: App
         function onCurrentChanged() { bar.changeTopic() }
+        function onWrite() { if (bar.visible) area.forceActiveFocus() }
         function onAttach(file) { bar.file = file }
         // Ready to type after a look at a picture, too.
         function onEnlargedChanged() { if (!App.enlarged && bar.visible) Qt.callLater(() => area.forceActiveFocus()) }
@@ -202,6 +203,26 @@ Item {
         }
         return false
     }
+    /// Tab makes four spaces, or moves all selected lines. At the beginning of a line, it goes to the next multiple of four.
+    function indent() {
+        const from = area.selectionStart, to = area.selectionEnd, text = area.text
+        const start = text.lastIndexOf("\n", from - 1) + 1
+        if (!text.slice(from, to).includes("\n")) return swap(from, to, " ".repeat(/^ *$/.test(text.slice(start, from)) ? 4 - (from - start) % 4 : 4))
+        let count = 0
+        for (let at = to - 1; at >= start; at--) {
+            if (at !== start && text[at - 1] !== "\n" || text[at] === "\n") continue
+            area.insert(at, "    ")
+            count++
+        }
+        area.select(start, to + 4 * count)
+    }
+    /// Takes away what Tab made before the cursor. Returns whether that was all.
+    function deleteIndent() {
+        const at = area.cursorPosition, start = area.text.lastIndexOf("\n", at - 1) + 1
+        if (area.selectedText !== "" || at - start < 2 || !/^ +$/.test(area.text.slice(start, at))) return false
+        area.remove(at - ((at - start) % 4 || 4), at)
+        return true
+    }
     function list() {
         // Every selected line becomes an item.
         const start = area.text.lastIndexOf("\n", area.selectionStart - 1) + 1
@@ -367,6 +388,8 @@ Item {
                     selectByMouse: true
                     cursorDelegate: Caret { look: bar.look }
                     wrapMode: TextEdit.Wrap
+                    tabStopDistance: 4 * spaces.advanceWidth(" ")
+                    FontMetrics { id: spaces; font: area.font }
                     textFormat: TextEdit.PlainText
                     font.family: look.font
                     font.pixelSize: look.textSize
@@ -419,10 +442,13 @@ Item {
                                 if (!bar.continueCode() && !bar.continueList()) bar.swap(area.selectionStart, area.selectionEnd, "\n")
                                 return
                             }
-                            bar.send()
+                            // Somebody who holds Enter in the title for too long does not want to send yet.
+                            if (!event.isAutoRepeat) bar.send()
                         } else if (ctrl && event.key === Qt.Key_B) bar.emphasize("bold")
                         else if (ctrl && event.key === Qt.Key_I) bar.emphasize("italic")
                         else if (ctrl && event.key === Qt.Key_K) bar.link()
+                        else if (event.key === Qt.Key_Tab && !event.modifiers) bar.indent()
+                        else if (event.key === Qt.Key_Backspace && !event.modifiers && bar.deleteIndent()) {}
                         else if ((event.key === Qt.Key_Backspace || event.key === Qt.Key_Delete) && bar.deleteAtBox(event.key === Qt.Key_Backspace)) {}
                         else if (event.key === Qt.Key_Down && !(event.modifiers & ~Qt.KeypadModifier) && bar.leaveList()) {}
                         else return
@@ -533,6 +559,7 @@ Item {
 
                 Flow {
                     id: tools
+                    readonly property string arrows: "row"
                     x: 10
                     y: 6
                     width: parent.width - 20 - sendButton.width - 6
@@ -695,8 +722,10 @@ Item {
         pill: priorityPill
         within: box
         width: Math.min(380, box.width)
+        onOpenedChanged: if (opened) Qt.callLater(priorities.focusPicked)
         onClosed: area.forceActiveFocus()
         Segments {
+            id: priorities
             look: bar.look
             width: parent.width
             choices: bar.names.map((name, i) => ({ value: i + 1, name: name }))

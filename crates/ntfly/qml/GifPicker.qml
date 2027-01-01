@@ -103,6 +103,8 @@ Flyout {
     }
     GridView {
         id: grid
+        readonly property string arrows: "list"
+        keyNavigationEnabled: false
         visible: App.hasGiphyKey
         width: parent.width
         height: 230

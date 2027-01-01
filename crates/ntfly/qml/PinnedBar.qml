@@ -26,6 +26,7 @@ Item {
 
         Column {
             id: column
+            readonly property string arrows: "list"
             x: Math.round((parent.width - width) / 2)
             width: Math.min(820, bar.width - 2 * bar.side)
             spacing: 6

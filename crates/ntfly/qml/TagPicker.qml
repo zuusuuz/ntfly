@@ -18,6 +18,14 @@ Flyout {
         "wrench", "rocket", "heart", "+1", "eyes"]
     readonly property var groups: ["Common", ...new Set(all.map((t) => t[2]))]
     property string group: "Common"
+    /// Something was typed, and no tag was picked since.
+    property bool typed: false
+    // What was typed counts, as with Enter.
+    function tabOut(back) {
+        if (typed && wanted !== "" && !back) field.accepted()
+        close()
+        if (back) button.forceActiveFocus(Qt.BacktabFocusReason)
+    }
     readonly property string wanted: field.text.trim().toLowerCase().replace(/[\s,]+/g, "_")
 
     function iconOf(tag) {
@@ -31,6 +39,7 @@ Flyout {
         Qt.callLater(field.forceActiveFocus)
     }
     function flip(tag) {
+        typed = false
         chosen(tags.includes(tag) ? tags.filter((t) => t !== tag) : [...tags, tag])
     }
     /// One entry for each icon, although many have several names.
@@ -55,6 +64,7 @@ Flyout {
         width: parent.width
         placeholderText: `Search ${picker.all.length.toLocaleString(Qt.locale(), "f", 0)} tags, or type your own`
         Keys.onEscapePressed: picker.close()
+        onTextEdited: picker.typed = true
         onAccepted: {
             if (picker.wanted === "") return picker.close()
             const best = picker.shown[0]
@@ -89,6 +99,7 @@ Flyout {
 
     Flow {
         id: groupRow
+        readonly property string arrows: "list"
         visible: picker.wanted === ""
         width: parent.width
         spacing: 2
@@ -110,6 +121,8 @@ Flyout {
 
     GridView {
         id: grid
+        readonly property string arrows: "list"
+        keyNavigationEnabled: false
         readonly property bool named: picker.wanted !== ""
         readonly property int columns: Math.max(1, Math.floor(width / (named ? 230 : 44)))
         width: parent.width
@@ -135,7 +148,7 @@ Flyout {
             background: Rectangle {
                 radius: look.r
                 color: cell.picked || cell.hovered ? look.card.soft : "transparent"
-                border.width: cell.picked ? 1 : 0
+                border.width: cell.visualFocus ? 2 : cell.picked ? 1 : 0
                 border.color: look.accent
             }
             contentItem: Item {

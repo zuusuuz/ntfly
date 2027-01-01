@@ -74,7 +74,6 @@ T.Popup {
                     text: "Cancel"
                     pad: 18
                     onClicked: confirm.close()
-                    Keys.onReturnPressed: clicked()
                 }
                 Btn {
                     text: confirm.yes
@@ -82,7 +81,6 @@ T.Popup {
                     weight: Font.DemiBold
                     ink: confirm.harmless ? Theme.card.text : Theme.colors.hot
                     onClicked: { confirm.close(); confirm.run() }
-                    Keys.onReturnPressed: clicked()
                 }
             }
         }

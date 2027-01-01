@@ -14,6 +14,12 @@ Rectangle {
     /// Same width for all. Otherwise each is as wide as its name, and they share what is left over or missing.
     property bool even: true
     signal picked(var value)
+    readonly property string arrows: "list"
+    /// Ready for the arrow keys.
+    function focusPicked() {
+        const at = choices.findIndex((c) => c.value === value)
+        names.itemAt(Math.max(0, at))?.forceActiveFocus(Qt.TabFocusReason)
+    }
 
     implicitHeight: look.control
     implicitWidth: natural + 2 * gap
@@ -47,6 +53,7 @@ Rectangle {
                 id: choice
                 required property var modelData
                 readonly property bool isPicked: segments.value === modelData.value
+                readonly property bool current: isPicked
                 width: segments.even ? (row.width + row.spacing) / segments.choices.length - row.spacing
                     : Math.max(0, implicitWidth + (row.width - segments.natural) / names.count)
                 height: row.height

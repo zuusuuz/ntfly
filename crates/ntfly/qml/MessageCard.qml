@@ -19,6 +19,11 @@ Item {
     property bool playing: true
     /// It is among the deleted ones, and can only be brought back or removed for good.
     property bool deleted: false
+    readonly property string arrows: "row"
+    /// Whether Tab stops at its buttons.
+    property bool reachable: true
+    /// The keyboard is at it.
+    property bool focused: false
 
     function asText(text) {
         return text.replace(/&/g, "&amp;").replace(/</g, "&lt;")
@@ -41,7 +46,7 @@ Item {
     property real spare: 0
     readonly property real pictureHeight: holder.item?.pictureHeight ?? 0
     /// The user is doing something with it.
-    readonly property bool inUse: menuOpen || busy || body.marked
+    readonly property bool inUse: menuOpen || busy || body.marked || title.selectedText !== ""
     /// How strongly it is tinted, to be found among the others.
     property real glow: 0
     function point() { glowing.restart() }
@@ -58,6 +63,7 @@ Item {
         files = false
         note = ""
         body.deselect()
+        title.deselect()
         body.raw = false
         spare = room
         message = to
@@ -90,10 +96,11 @@ Item {
     }
 
     property bool menuOpen: false
+    function openMenu() { showMenu(more, 0, more.height + 2, holder.item !== null) }
     readonly property string rawIcon: "M6.500 5L2.500 9l4 4M11.500 5l4 4-4 4"
     /// The menu is only made when it is asked for. With `file`, it also has what can be done with that.
     function showMenu(on, x, y, file) {
-        const m = message, files = file ? holder.item.entries() : [], selected = body.text(true)
+        const m = message, files = file ? holder.item.entries() : [], selected = body.text(true) || title.selectedText
         const own = deleted ? [] : [
             ...(selected !== "" ? [{ name: "Copy selection", path: "M6.500 6.500h8v8h-8zM11.500 6.500v-3h-8v8h3", run: () => App.copyText(selected) }] : []),
             ...(m.code ? [{ name: `Copy ${m.code}`, path: "M6.500 6.500h8v8h-8zM11.500 6.500v-3h-8v8h3", run: () => App.copyText(m.code) }] : []),
@@ -117,6 +124,10 @@ Item {
         const menu = menuOf.createObject(item, { entries: entries })
         menu.popup(on, x, y)
     }
+    function focusMarked() {
+        if (body.marked) body.focusMarked()
+        else if (title.selectedText !== "") title.forceActiveFocus()
+    }
     function wholeText() {
         return [message.title, body.text(false)].filter((t) => t !== "").join("\n").trim()
     }
@@ -129,7 +140,7 @@ Item {
             // Its entries still have to do their work.
             onClosed: {
                 // Back to the marked text, which is unmarked once the user goes elsewhere.
-                if (body.marked && !asks) body.focusMarked()
+                if (!asks) item.focusMarked()
                 item.menuOpen = false
                 destroy(500)
             }
@@ -153,7 +164,8 @@ Item {
         look: item.look
         width: parent.width
         height: Math.max(0, Math.min(item.height, item.room))
-        line: item.mark !== "" ? item.mark : item.urgent ? look.colors.hot : look.colors.cardLine
+        lineWidth: item.focused ? 2 : 1
+        line: item.focused ? look.accent : item.mark !== "" ? item.mark : item.urgent ? look.colors.hot : look.colors.cardLine
         readonly property color plain: item.mark !== "" ? Themes.mix(item.mark, item.look.card.bg, 0.16) : item.look.card.bg
         fill: item.glow > 0 ? Qt.tint(plain, Qt.alpha(item.look.accent, 0.3 * item.glow)) : plain
         radius: item.look.square ? 0 : item.joined ? 6 : item.look.shape.rc
@@ -175,38 +187,6 @@ Item {
             y: 60
             width: parent.width
             // The buttons and the time are level with the first line, and always in the same place from the right.
-            Btn {
-                id: remove
-                look: item.look
-                x: parent.width - width - 6
-                y: day.y + Math.round((day.height - height) / 2)
-                z: 1
-                implicitHeight: 26
-                visible: !item.deleted
-                opacity: hover.hovered || visualFocus ? 1 : 0
-                plain: true
-                path: "M5 5l8 8M13 5l-8 8"
-                stroke: 1.5
-                ink: look.card.muted
-                tip: "Delete"
-                onClicked: App.remove(item.message.server, item.message.topic, item.message.sequence)
-            }
-            Btn {
-                id: more
-                look: item.look
-                x: day.x - width - (day.text !== "" ? 4 : 0)
-                y: remove.y
-                z: 1
-                implicitHeight: 26
-                visible: !item.deleted
-                opacity: hover.hovered || visualFocus ? 1 : 0
-                plain: true
-                path: "M9 4h.01M9 9h.01M9 14h.01"
-                stroke: 2.6
-                ink: look.card.muted
-                Accessible.name: "More"
-                onClicked: item.showMenu(more, 0, height + 2, holder.item !== null)
-            }
             // The text looks very different from what was sent.
             Btn {
                 id: source
@@ -216,13 +196,45 @@ Item {
                 z: 1
                 implicitHeight: 26
                 visible: !!item.message.raw && !item.deleted
-                opacity: hover.hovered || visualFocus ? 1 : 0
+                opacity: hover.hovered || item.focused || visualFocus ? 1 : 0
                 plain: true
                 path: item.rawIcon
                 stroke: 1.5
                 ink: body.raw ? look.accent : look.card.muted
                 tip: body.raw ? "Show formatted message" : "Show raw message"
                 onClicked: body.raw = !body.raw
+            }
+            Btn {
+                id: more
+                look: item.look
+                x: day.x - width - (day.text !== "" ? 4 : 0)
+                y: remove.y
+                z: 1
+                implicitHeight: 26
+                visible: !item.deleted
+                opacity: hover.hovered || item.focused || visualFocus ? 1 : 0
+                plain: true
+                path: "M9 4h.01M9 9h.01M9 14h.01"
+                stroke: 2.6
+                ink: look.card.muted
+                Accessible.name: "More"
+                onClicked: item.openMenu()
+            }
+            Btn {
+                id: remove
+                look: item.look
+                x: parent.width - width - 6
+                y: day.y + Math.round((day.height - height) / 2)
+                z: 1
+                implicitHeight: 26
+                visible: !item.deleted
+                opacity: hover.hovered || item.focused || visualFocus ? 1 : 0
+                plain: true
+                path: "M5 5l8 8M13 5l-8 8"
+                stroke: 1.5
+                ink: look.card.muted
+                tip: "Delete"
+                onClicked: App.remove(item.message.server, item.message.topic, item.message.sequence)
             }
             Text {
                 id: day
@@ -254,9 +266,9 @@ Item {
         visible: item.cut && surface.line.a > 0
         z: 1
         x: surface.bottomRadius
-        y: surface.height - 1
+        y: surface.height - height
         width: parent.width - 2 * x
-        height: 1
+        height: surface.lineWidth
         color: surface.line
     }
 
@@ -286,7 +298,8 @@ Item {
                 font.family: item.look.emojiFont
                 font.pixelSize: 15
             }
-            Text {
+            // Can be marked and copied, like the text below.
+            TextEdit {
                 id: title
                 visible: parent.lead
                 x: parent.start
@@ -296,9 +309,23 @@ Item {
                 font.family: look.font
                 font.pixelSize: 16
                 font.weight: Font.DemiBold
-                wrapMode: Text.Wrap
-                textFormat: Text.PlainText
+                wrapMode: TextEdit.Wrap
+                textFormat: TextEdit.PlainText
+                readOnly: true
+                selectByMouse: true
+                activeFocusOnPress: true
+                selectionColor: look.accent
+                selectedTextColor: look.colors.onAccent
+                // The menu takes the focus, but what it is about to copy stays marked.
+                persistentSelection: true
+                onActiveFocusChanged: if (!activeFocus && !item.menuOpen) deselect()
+                Keys.onPressed: (event) => {
+                    if (!event.matches(StandardKey.Copy) || selectedText === "") return
+                    App.copyText(selectedText)
+                    event.accepted = true
+                }
                 Accessible.role: Accessible.Heading
+                Accessible.name: text
             }
             Text {
                 id: priority

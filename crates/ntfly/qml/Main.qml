@@ -561,6 +561,8 @@ Window {
                 visible: active
                 active: App.ready && App.view !== "topic" && !window.optionsClosed
                 source: ({ settings: "SettingsPage.qml", options: "TopicPage.qml", deleted: "DeletedPage.qml" })[App.view] ?? "AddTopicPage.qml"
+                // What had the focus may be gone. Then Tab begins on the page.
+                onLoaded: Qt.callLater(() => { if (item && (window.activeFocusItem ?? window.contentItem) === window.contentItem) item.forceActiveFocus() })
                 Layout.fillWidth: true
                 Layout.fillHeight: true
             }
@@ -615,6 +617,8 @@ Window {
     Item {
         anchors.fill: parent
         visible: window.narrow && window.drawer
+        readonly property string arrows: "list"
+        readonly property bool fence: visible
         z: 5
         Rectangle {
             anchors.fill: parent
