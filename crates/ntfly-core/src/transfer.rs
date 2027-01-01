@@ -26,6 +26,8 @@ const VERSION: u64 = 1;
 /// The version of files with messages. Ntfly 0.2 would leave the messages out and not say so, and must refuse them.
 const WITH_MESSAGES: u64 = 2;
 const MAX_ICON: u64 = 1024 * 1024;
+/// Of all topics together.
+const MAX_ICONS: u64 = 200 * 1024 * 1024;
 const MAX_SOUND: u64 = 5 * 1024 * 1024;
 /// Stands before the name of a sound that is in the file.
 const INSIDE: &str = "file:";
@@ -196,6 +198,15 @@ impl Export {
             serde_json::from_value(value).context("This file is damaged, or made by a newer version of Ntfly")?;
         export.config = export.config.check().context("This file is damaged")?;
         let files = &export.files;
+        let size = |name: &Path| name.to_str().and_then(|name| files.get(name)).map_or(0, |file| file.len() as u64);
+        let icons = || export.config.servers.iter().flat_map(|s| &s.topics).filter_map(|t| t.icon_image.as_deref());
+        // Each topic gets a file of its own, even if many share one here.
+        if files.values().any(|file| file.len() as u64 > MAX_SOUND)
+            || icons().any(|icon| size(icon) > MAX_ICON)
+            || icons().map(size).sum::<u64>() > MAX_ICONS
+        {
+            bail!("The sounds or pictures in this file are too large.");
+        }
         let color = |color: &mut String| {
             let ok = color.strip_prefix('#').is_some_and(|c| c.len() == 6 && c.bytes().all(|b| b.is_ascii_hexdigit()));
             if !ok {
@@ -467,6 +478,22 @@ mod tests {
         config.servers[0].topics[0].sound = config.popups.sound.clone();
         config.servers[0].topics[0].icon_image = Some(dir.join("a.png"));
         config
+    }
+
+    #[test]
+    fn refuses_what_is_too_large() {
+        use ::base64::{Engine, prelude::BASE64_STANDARD};
+        let file = |size: u64, topics: usize| {
+            let picture = [PNG, &vec![0; size as usize - PNG.len()]].concat();
+            let topics: Vec<_> = (0..topics).map(|i| json!({"name": format!("t{i}"), "icon_image": "a.png"})).collect();
+            let config = json!({"server": [{"url": "https://a.example", "topic": topics}]});
+            let files = json!({"a.png": BASE64_STANDARD.encode(picture)});
+            parse(
+                &json!({"ntfly_settings": VERSION, "made": 1, "system": "linux", "config": config, "window": {}, "files": files}),
+            )
+        };
+        file(MAX_ICON, 2).unwrap();
+        assert!(file(MAX_ICON + 1, 1).is_err() && file(MAX_ICON, 201).is_err());
     }
 
     #[test]

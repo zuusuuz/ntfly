@@ -1,14 +1,15 @@
-//! Fetches files from other computers than the ntfy server. Their addresses come from whoever sent the message.
+//! Reaches other computers than the ntfy server, for files and buttons. Their addresses come from whoever sent the
+//! message.
 
 use std::{
-    net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
+    net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, UdpSocket},
     sync::Arc,
     time::Duration,
 };
 
 use anyhow::{Result, bail};
 use reqwest::{
-    Client, Response, Url,
+    Client, ClientBuilder, Response, Url,
     dns::{Addrs, Name, Resolve, Resolving},
     redirect,
 };
@@ -31,8 +32,19 @@ pub enum Reach {
 /// Without the login or the certificate of any server.
 pub async fn fetch(url: &str, reach: Reach) -> Result<Response> {
     let url = Url::parse(url)?;
-    let only_internet = reach != Reach::Anywhere;
-    if only_internet && is_named_at_home(&url) {
+    let client = client(&url, reach).await?.read_timeout(Duration::from_secs(60)).build()?;
+    let response = client.get(url).send().await.map_err(reqwest::Error::without_url)?;
+    if !response.status().is_success() {
+        bail!("the server answered {}", response.status());
+    }
+    Ok(response)
+}
+
+/// What can ask for this address, and for where that leads. An address on the internet, which is what the user has
+/// seen, never leads into the home network.
+pub async fn client(url: &Url, reach: Reach) -> Result<ClientBuilder> {
+    let only_internet = reach != Reach::Anywhere || !leads_home(url).await;
+    if only_internet && is_named_at_home(url) {
         bail!(AT_HOME);
     }
     let follow = redirect::Policy::custom(move |attempt| {
@@ -47,19 +59,20 @@ pub async fn fetch(url: &str, reach: Reach) -> Result<Response> {
             attempt.follow()
         }
     });
-    let mut client = Client::builder()
-        .connect_timeout(Duration::from_secs(20))
-        .read_timeout(Duration::from_secs(60))
-        .referer(false)
-        .redirect(follow);
+    let mut client = Client::builder().connect_timeout(Duration::from_secs(20)).referer(false).redirect(follow);
     if only_internet {
         client = client.dns_resolver(Arc::new(Internet));
     }
-    let response = client.build()?.get(url).send().await.map_err(reqwest::Error::without_url)?;
-    if !response.status().is_success() {
-        bail!("the server answered {}", response.status());
+    Ok(client)
+}
+
+/// Whether the address is one of the home network, by its number or by what its name stands for.
+async fn leads_home(url: &Url) -> bool {
+    if is_named_at_home(url) {
+        return true;
     }
-    Ok(response)
+    let Some(host) = url.host_str().filter(|host| !host.starts_with('[')) else { return false };
+    tokio::net::lookup_host((host, 0)).await.is_ok_and(|mut found| found.any(|at| !is_on_internet(at.ip())))
 }
 
 /// Whether the address itself has the number of a computer that is not on the internet. Names are looked at
@@ -102,12 +115,27 @@ fn is_on_internet(ip: IpAddr) -> bool {
                 // An old address in a new one, as it is, or behind a translator.
                 [0, 0, 0, 0, 0, 0xffff | 0, high, low] if ip != Ipv6Addr::LOCALHOST => inner(high, low),
                 [0x64, 0xff9b, 0, 0, 0, 0, high, low] | [0x2002, high, low, ..] => inner(high, low),
-                [0x2001, 0xdb8, ..] => false,
-                // Everything that is given out so far.
-                _ => parts[0] & 0xe000 == 0x2000,
+                [0x2001, 0xdb8 | 0..0x200, ..] => false,
+                // Everything that is given out so far. At home, each device can have such an address, too.
+                _ => parts[0] & 0xe000 == 0x2000 && !own_address().is_some_and(|own| is_neighbour(ip, own)),
             }
         }
     }
+}
+
+/// The address that this computer has on the internet, if it uses the new kind. Nothing is sent to find out.
+fn own_address() -> Option<Ipv6Addr> {
+    let socket = UdpSocket::bind((Ipv6Addr::UNSPECIFIED, 0)).ok()?;
+    socket.connect((Ipv6Addr::new(0x2000, 0, 0, 0, 0, 0, 0, 1), 9)).ok()?;
+    match socket.local_addr().ok()?.ip() {
+        IpAddr::V6(own) => Some(own),
+        IpAddr::V4(_) => None,
+    }
+}
+
+/// Providers give each home a range of its own, mostly all that begins with the same 56 bits.
+fn is_neighbour(a: Ipv6Addr, b: Ipv6Addr) -> bool {
+    a.to_bits() >> 72 == b.to_bits() >> 72
 }
 
 fn is_v4_on_internet(ip: Ipv4Addr) -> bool {
@@ -149,12 +177,15 @@ mod tests {
             "fe80::1",
             "fd00::1",
             "ff02::1",
+            "2001::1",
         ] {
             assert!(!is_on_internet(home.parse().unwrap()), "{home}");
         }
         for outside in ["1.1.1.1", "172.32.0.1", "100.128.0.1", "2606:4700::1111", "::ffff:1.1.1.1"] {
             assert!(is_on_internet(outside.parse().unwrap()), "{outside}");
         }
+        let same = |a: &str, b: &str| is_neighbour(a.parse().unwrap(), b.parse().unwrap());
+        assert!(same("2a02:1:2:3400::5", "2a02:1:2:34ff:1::1") && !same("2a02:1:2:3400::5", "2a02:1:2:3500::5"));
         // Other ways to write the same numbers.
         for url in
             ["http://127.1/", "http://0x7f000001/", "http://2130706433/", "http://[::1]:80/", "http://192.168.1.1/"]
@@ -162,6 +193,13 @@ mod tests {
             assert!(is_named_at_home(&Url::parse(url).unwrap()), "{url}");
         }
         assert!(!is_named_at_home(&Url::parse("https://example.com/").unwrap()));
+    }
+
+    #[tokio::test]
+    async fn knows_where_addresses_lead() {
+        for (url, home) in [("http://localhost/", true), ("http://[::1]/", true), ("http://1.1.1.1/", false)] {
+            assert_eq!(leads_home(&Url::parse(url).unwrap()).await, home, "{url}");
+        }
     }
 
     /// A small server that redirects to itself once.

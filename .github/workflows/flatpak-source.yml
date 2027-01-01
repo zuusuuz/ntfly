@@ -35,12 +35,14 @@ jobs:
           FLATPAK_KEY: ${{ secrets.FLATPAK_KEY }}
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          # Empty if it was started by hand, which means the latest.
+          TAG: ${{ github.event.release.tag_name }}
         run: |
           [ -n "$FLATPAK_KEY" ] || { echo '::error::The secret FLATPAK_KEY is missing. RELEASING.md says how to make it.'; exit 1; }
           export GNUPGHOME=$(mktemp -d)
           gpg --batch --quiet --import <<< "$FLATPAK_KEY"
           key=$(gpg --list-secret-keys --with-colons | awk -F: '$1 == "fpr" { print $10; exit }')
-          gh release download --pattern '*.flatpak' --dir bundle
+          gh release download ${TAG:+"$TAG"} --pattern '*.flatpak' --dir bundle
           packaging/flatpak/source.sh bundle/*.flatpak site "https://${GITHUB_REPOSITORY_OWNER}.github.io/${GITHUB_REPOSITORY#*/}" "$key"
       # Publishing refuses two artifacts of the same name, so a run that is started again needs another one.
       - id: name
