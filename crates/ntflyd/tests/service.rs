@@ -289,6 +289,10 @@ async fn shows_updates_and_survives_a_restart() {
         let reply = bus.call_method(Some(name), path, Some("io.github.zuusuuz.Ntfly1"), "Call", &request).await?;
         Ok(serde_json::from_str(&reply.body().deserialize::<String>()?).unwrap())
     };
+    let updates = async || ask(json!({"do": "state"})).await.unwrap()["updates"].clone();
+    assert_eq!(updates().await, json!({"check": true, "latest": "", "checked": 0}));
+    ask(json!({"do": "save_updates", "check": false})).await.unwrap();
+    assert_eq!(updates().await["check"], false);
     let log = json!({"do": "state"});
     assert_eq!(ask(log.clone()).await.unwrap()["log"], json!({"on": false, "file": null}));
     ask(json!({"do": "save_log", "on": true})).await.unwrap();

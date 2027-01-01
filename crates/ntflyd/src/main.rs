@@ -30,6 +30,7 @@ mod tray;
 #[cfg(windows)]
 #[path = "windows/ui.rs"]
 mod ui;
+mod updates;
 
 use std::{env, process::ExitCode};
 

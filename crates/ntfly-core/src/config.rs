@@ -20,12 +20,34 @@ pub struct Config {
     pub quiet: Quiet,
     pub codes: Codes,
     pub lock: Lock,
+    #[serde(skip_serializing_if = "Updates::is_usual")]
+    pub updates: Updates,
     #[serde(skip_serializing_if = "Logging::is_off")]
     pub log: Logging,
     #[serde(rename = "rule", skip_serializing_if = "Vec::is_empty")]
     pub rules: Vec<Rule>,
     #[serde(rename = "server")]
     pub servers: Vec<Server>,
+}
+
+/// Whether to look for a newer version of Ntfly.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct Updates {
+    /// Ask GitHub once a day, and show a popup when there is one.
+    pub check: bool,
+}
+
+impl Default for Updates {
+    fn default() -> Self {
+        Self { check: true }
+    }
+}
+
+impl Updates {
+    fn is_usual(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 /// The file that tells what Ntfly does, see [`crate::log`].
