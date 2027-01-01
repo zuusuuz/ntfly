@@ -8,21 +8,22 @@ const KEYS = ["bg", "side", "head", "card", "field", "chip", "line", "text", "mu
 // outline: lines around controls. cardLine: lines around cards. mark: a bar beside the open topic.
 // ring: a line around it. join: messages form one block. flat: no line under the header.
 // layer: messages lie on a sheet with a round corner. sideLine: false for no line beside the sidebar.
+// around: the sidebar continues the header's colour, which is the title bar's, without lines around the messages.
 // bar: height of the header, in themes where it is the title bar as well, as in GNOME. Its title is in the middle.
 // under: a stronger line below text fields. bare: header buttons without a surface.
 // raised: a shadow under cards. icons: topic icons. switches: their style. row: height of a topic.
 // title: size and weight of the heading. on: text on the accent. stroke: the line around cards, where it is
 // another one than between things on them. fonts: the first one that is installed. None is the desktop's own.
 const THEMES = {
-    original: { name: "Original", fonts: ["Inter"], r: 8, rc: 12, rb: 14, gap: 12, cardLine: true, tint: true, icons: "plain",
+    original: { name: "Original", fonts: ["Inter"], r: 8, rc: 12, rb: 14, gap: 12, cardLine: true, tint: true, around: true, icons: "plain",
         row: 40, title: [20, 600],
-        dark: "#17191d #111316 #17191d #202329 #17191d #2b2f37 #32363e #eceef1 #a3aab5 #56c8a7 #1d352f #ff9a80",
-        light: "#ffffff #f3f4f6 #ffffff #f6f7f9 #ffffff #e8ebef #d9dde3 #1b1e23 #59616c #0c7458 #dff1eb #b3361a" },
-    // Colours from Breeze's own colour schemes.
+        dark: "#1a1d22 #111316 #111316 #23272d #1a1d22 #2b2f37 #32363e #eceef1 #a3aab5 #56c8a7 #1d352f #ff9a80",
+        light: "#ffffff #eef0f3 #eef0f3 #f6f7f9 #ffffff #e8ebef #d9dde3 #1b1e23 #59616c #0c7458 #dff1eb #b3361a" },
+    // Colours from Breeze's own colour schemes, with the title bar's for the sidebar too.
     breeze: { name: "Breeze", fonts: [], r: 5, rc: 5, rb: 6, gap: 8, outline: true, cardLine: true, tint: true,
-        ring: true, bare: true, icons: "plain", switches: "breeze", row: 34, title: [18, 400],
-        dark: "#141618 #202326 #292c30 #202326 #141618 #292c30 #4b4f54 #fcfcfc #a1a9b1 #3daee9 #22485c #ed6b76",
-        light: "#ffffff #eff0f1 #dee0e2 #f7f7f8 #ffffff #fcfcfc #c3c7ca #232629 #707d8a #3daee9 #c3e3f4 #c22f3f" },
+        ring: true, around: true, bare: true, icons: "plain", switches: "breeze", row: 34, title: [18, 400],
+        dark: "#141618 #292c30 #292c30 #202326 #141618 #292c30 #4b4f54 #fcfcfc #a1a9b1 #3daee9 #22485c #ed6b76",
+        light: "#ffffff #dee0e2 #dee0e2 #f7f7f8 #ffffff #fcfcfc #c3c7ca #232629 #707d8a #3daee9 #c3e3f4 #c22f3f" },
     // From libadwaita's variables: window, sidebar and card colours, and buttons of 10% of the text colour.
     adwaita: { name: "libadwaita", fonts: ["Adwaita Sans", "Cantarell", "Inter"], r: 9, rc: 12, rb: 15, gap: 12,
         bar: 50, flat: true, raised: "light", on: "#ffffff", sideLine: false, bare: true, icons: "plain", switches: "adwaita",
@@ -36,10 +37,10 @@ const THEMES = {
         stroke: { dark: "#1e1e1e", light: "#e5e5e5" },
         dark: "#272727 #202020 #202020 #323232 #3d3d3d #3d3d3d #474747 #ffffff #cfcfcf #4cc2ff #2d2d2d #ff99a4",
         light: "#f9f9f9 #f3f3f3 #f3f3f3 #ffffff #fdfdfd #fbfbfb #e0e0e0 #1a1a1a #5d5d5d #0067c0 #eaeaea #c42b1c" },
-    darkly: { name: "Darkly", fonts: ["Poppins"], r: 11, rc: 18, rb: 22, gap: 4, join: true, icons: "tile",
+    darkly: { name: "Darkly", fonts: ["Poppins"], r: 11, rc: 18, rb: 22, gap: 4, join: true, around: true, icons: "tile",
         row: 40, title: [20, 600],
-        dark: "#2e3440 #394050 #2e3440 #3b4252 #394050 #4a5262 #4c566a #eceff4 #b9c1ce #88c0d0 #4c566a #f2ab96",
-        light: "#e9edf3 #f8f9fb #f3f5f8 #ffffff #f3f5f8 #e6eaf1 #d3d9e3 #2b303b #535d6f #2b6a82 #d8e0ec #ad381f" },
+        dark: "#3b4252 #2e3440 #2e3440 #454e60 #3b4252 #535d71 #5a6479 #eceff4 #b9c1ce #88c0d0 #434c5e #f2ab96",
+        light: "#f6f8fa #e3e8ef #e3e8ef #ffffff #f6f8fa #eaeef4 #ccd3de #2b303b #535d6f #2b6a82 #cdd7e5 #ad381f" },
     material: { name: "ntfy Material", fonts: ["Roboto"], r: 4, rc: 4, rb: 4, gap: 16, icons: "plain",
         raised: "both", caps: true, glassHeader: true, headEnd: { dark: "#203631", light: "#56bda8" },
         row: 40, title: [20, 500],
@@ -112,17 +113,17 @@ function fromDesktop(id, mode, kde) {
     if (kde["Window/ForegroundNegative"]) colors.hot = kde["Window/ForegroundNegative"]
     if (id === "breeze") {
         return Object.assign(colors, {
-            bg: view, side: window, head: title, card: mix(text, view, 0.05), field: view,
-            chip: kde["Button/BackgroundNormal"] ?? window, line: mix(text, window, 0.2), soft: accent ? mix(accent, window, 0.3) : mix(text, window, 0.15)
+            bg: view, side: title, head: title, card: mix(text, view, 0.05), field: view,
+            chip: kde["Button/BackgroundNormal"] ?? window, line: mix(text, window, 0.2), soft: accent ? mix(accent, title, 0.3) : mix(text, title, 0.15)
         })
     }
-    // Darkly draws its windows in the colour of the title bar, with lighter sidebars.
+    // Darkly draws its windows in the colour of the title bar. The messages lie on a lighter one.
     const dark = mode === "dark"
     const raised = luminance(view) > luminance(title) ? view : mix(text, title, 0.06)
     return Object.assign(colors, {
-        bg: dark ? title : mix(text, title, 0.05), side: dark ? raised : mix("#ffffff", title, 0.7), head: title,
-        card: dark ? mix(text, raised, 0.01) : view, field: dark ? raised : title,
-        chip: mix(text, title, 0.14), line: mix(text, title, 0.16), soft: mix(text, title, 0.15)
+        bg: dark ? raised : mix("#ffffff", title, 0.7), side: title, head: title,
+        card: dark ? mix(text, raised, 0.06) : view, field: dark ? raised : mix("#ffffff", title, 0.7),
+        chip: mix(text, title, dark ? 0.26 : 0.07), line: mix(text, title, dark ? 0.23 : 0.16), soft: mix(text, title, 0.12)
     })
 }
 
@@ -145,6 +146,8 @@ function resolve(id, mode, given, own, theme) {
         const tinted = theme.tint && (changed || own.accent !== undefined)
         // Without a line around it, a field in the colour of what is behind it could not be seen.
         const unseen = (!theme.lines || theme.fieldLine === false) && contrast(c.field, bg) < 1.09
+        // The same for a button.
+        const lost = theme.around && !theme.outline && contrast(c.chip, bg) < 1.09
         return {
             bg: bg,
             text: readable(c.text, bg, 7),
@@ -152,7 +155,7 @@ function resolve(id, mode, given, own, theme) {
             line: changed ? mix(strong, bg, 0.2) : c.line,
             // Below a text field, where a theme wants to see it.
             under: mix(ink, bg, 0.55),
-            chip: changed ? mix(strong, bg, 0.12) : c.chip,
+            chip: changed ? mix(strong, bg, 0.12) : lost ? mix(ink, bg, 0.07) : c.chip,
             field: unseen ? mix(ink, bg, 0.08) : changed ? mix(strong, bg, 0.05) : c.field,
             soft: tinted ? mix(c.accent, strong === ink ? bg : mix(strong, bg, 0.2), 0.22)
                 : changed ? mix(strong, bg, 0.16) : c.soft
@@ -167,6 +170,9 @@ function resolve(id, mode, given, own, theme) {
         head.soft = "#66000000"
         card.chip = page.chip = "transparent"
     }
+    // Lines are only needed there if the colours do not show where the messages begin.
+    const plainHead = theme.around && contrast(head.bg, page.bg) >= 1.06
+    const plainSide = theme.around && contrast(side.bg, page.bg) >= 1.06
     // Hints and short messages that float above the window.
     const tip = theme.glassHeader ? { bg: "#4a4a4a", text: "#ffffff", line: "transparent" }
         : id === "adwaita" ? { bg: mode === "dark" ? "#0e0e10" : "#2c2c30", text: "#ffffff", line: mode === "dark" ? "#48484b" : "transparent" }
@@ -181,10 +187,10 @@ function resolve(id, mode, given, own, theme) {
         link: readable(c.accent, c.card, 4.6),
         headAccent: readable(c.accent, head.bg === c.head ? c.head : head.bg, 4.5),
         headEnd: theme.headEnd && own.head === undefined ? theme.headEnd[mode] : c.head,
-        headEdge: theme.flat || theme.glassHeader ? "transparent" : page.line,
+        headEdge: theme.flat || theme.glassHeader || plainHead ? "transparent" : page.line,
         // Around the window, where the desktop draws no frame.
         frame: mode === "dark" ? "#26ffffff" : "#33000000",
-        sideEdge: theme.sideLine === false ? "transparent" : side.line,
+        sideEdge: theme.sideLine === false || plainSide ? "transparent" : side.line,
         // Where the messages lie on a sheet of their own.
         sheetEdge: !theme.lines ? "transparent" : theme.stroke ? theme.stroke[mode] : page.line,
         cardLine: !theme.cardLine ? "transparent" : theme.stroke && own.card === undefined ? theme.stroke[mode] : card.line,
