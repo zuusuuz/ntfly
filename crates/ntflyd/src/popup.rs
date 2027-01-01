@@ -202,7 +202,7 @@ impl Popups {
             body.push_str(&match file.media() {
                 _ if file.is_from_giphy() => "\nGIF".into(),
                 Some(Media::Video) => "\nVideo".into(),
-                _ => plain(format!("\nAttachment: {}", file.name)),
+                _ => plain(format!("\nAttachment: {}", file.shown_name())),
             });
         }
         if !tags.is_empty() {

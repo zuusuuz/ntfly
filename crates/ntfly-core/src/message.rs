@@ -1,6 +1,6 @@
 //! The JSON messages an ntfy server sends.
 
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, path::Path};
 
 use serde::{Deserialize, Serialize};
 
@@ -102,6 +102,18 @@ pub enum Media {
     Audio,
 }
 
+/// How a file can be opened in another program.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Document {
+    /// Text, in the program for its kind.
+    Own,
+    /// Text, in the text editor.
+    Text,
+    /// Text that a system could run. Only ever in the text editor, and never under a name that can be run.
+    Script,
+    Pdf,
+}
+
 impl Attachment {
     /// Goes by the type that the server gives, or else by the file's name.
     pub fn media(&self) -> Option<Media> {
@@ -132,6 +144,109 @@ impl Attachment {
         })
     }
 
+    /// Whether it can be opened in another program, and how. The name decides, because programs go by that.
+    pub fn document(&self) -> Option<Document> {
+        // What their programs do with them is harmless. Tables are looked at more closely.
+        const OWN: &[&str] = &["md", "markdown", "json", "yaml", "yml", "toml", "csv", "tsv"];
+        // Windows opens NFO files in a program for something else, and XML can be an Office file with macros.
+        const TEXTS: &[&str] = &[
+            "txt",
+            "text",
+            "log",
+            "nfo",
+            "diz",
+            "ini",
+            "conf",
+            "cfg",
+            "cnf",
+            "properties",
+            "xml",
+            "jsonl",
+            "ndjson",
+            "diff",
+            "patch",
+            "srt",
+            "vtt",
+            "rst",
+            "adoc",
+            "org",
+            "tex",
+            "bib",
+            "sql",
+        ];
+        const SCRIPTS: &[&str] = &[
+            "sh",
+            "bash",
+            "zsh",
+            "fish",
+            "bat",
+            "cmd",
+            "ps1",
+            "psm1",
+            "psd1",
+            "vbs",
+            "vbe",
+            "js",
+            "jse",
+            "mjs",
+            "cjs",
+            "wsf",
+            "wsh",
+            "py",
+            "pyw",
+            "rb",
+            "pl",
+            "pm",
+            "php",
+            "lua",
+            "tcl",
+            "awk",
+            "r",
+            "ahk",
+            "applescript",
+            "reg",
+            "inf",
+            "desktop",
+            "service",
+            "html",
+            "htm",
+            "xhtml",
+            "css",
+            "c",
+            "h",
+            "cpp",
+            "hpp",
+            "cs",
+            "rs",
+            "go",
+            "java",
+            "kt",
+            "swift",
+            "qml",
+            "gradle",
+            "cmake",
+            "nix",
+        ];
+        if self.media().is_some() {
+            return None;
+        }
+        let name = self.file_name();
+        let ending = Path::new(&name).extension()?.to_str()?;
+        let is = |known: &[&str]| known.iter().any(|k| k.eq_ignore_ascii_case(ending));
+        match () {
+            () if is(OWN) => Some(Document::Own),
+            () if is(TEXTS) => Some(Document::Text),
+            () if is(SCRIPTS) => Some(Document::Script),
+            () if is(&["pdf"]) => Some(Document::Pdf),
+            () => None,
+        }
+    }
+
+    /// The name as the sender wrote it, without what could make it look like another one.
+    pub fn shown_name(&self) -> String {
+        self.name.chars().filter(|&c| !c.is_control() && !is_hidden(c)).collect()
+    }
+
     /// Giphy does not allow copies, so its pictures always have to come from there.
     pub fn is_from_giphy(&self) -> bool {
         let host = self.url.strip_prefix("https://").and_then(|rest| rest.split('/').next());
@@ -141,12 +256,10 @@ impl Attachment {
     /// A name that the file can have on this computer. The sender chose it, so it may hold anything.
     pub fn file_name(&self) -> String {
         const MOST: usize = 120;
-        // These can hide the real ending from the user.
-        let hidden = |c: char| matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}');
         let own = self.name.rsplit(['/', '\\']).next().unwrap_or_default();
         let clean: String = own
             .chars()
-            .filter(|&c| !c.is_control() && !hidden(c))
+            .filter(|&c| !c.is_control() && !is_hidden(c))
             .map(|c| if "<>:\"|?*".contains(c) { '_' } else { c })
             .collect();
         let clean = clean.trim_matches([' ', '.']);
@@ -203,6 +316,11 @@ pub struct Action {
     pub value: Option<String>,
 }
 
+/// Characters that nobody sees, and that can hide the real ending of a file's name.
+fn is_hidden(c: char) -> bool {
+    matches!(c, '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}')
+}
+
 /// Whether a link from a message may be opened. Messages can come from anyone
 /// who knows a topic, so local files and program-launching schemes are refused.
 pub fn is_safe_link(url: &str) -> bool {
@@ -246,6 +364,35 @@ mod tests {
         ] {
             assert_eq!(place(other), None, "{other}");
         }
+    }
+
+    #[test]
+    fn knows_what_can_be_opened() {
+        let how = |name: &str, mime: Option<&str>| {
+            let url = "https://s/file/a".into();
+            Attachment { name: name.into(), url, mime: mime.map(Into::into), size: None, expires: None }.document()
+        };
+        for (names, kind) in [
+            (&["Read me.MD", "a.json", "a.yaml", "a.csv"][..], Some(Document::Own)),
+            (&["notes.txt", "Backup.LOG", "run.bat.txt", "a.nfo", "a.xml"], Some(Document::Text)),
+            (&["a.sh", "a.txt.bat", "a.PS1", "a.js", "a.reg", "a.desktop", "a.html"], Some(Document::Script)),
+            (&["a.pdf"], Some(Document::Pdf)),
+            (&["a.txt.exe", "a.txt .lnk", "a\u{202e}txt.exe", "a.url", "a.scr", "a.docm", "a.svg", "a.zip", "a"], None),
+        ] {
+            for name in names {
+                // Whatever the sender or the server says about them, and however the name looks.
+                assert_eq!((how(name, None), how(name, Some("text/plain; charset=utf-8"))), (kind, kind), "{name}");
+            }
+        }
+        assert_eq!(how("a.txt", Some("image/png")), None);
+        let odd = Attachment {
+            name: "a\u{202e}txt\u{61c}\n.exe".into(),
+            url: String::new(),
+            mime: None,
+            size: None,
+            expires: None,
+        };
+        assert_eq!(odd.shown_name(), "atxt.exe");
     }
 
     #[test]
