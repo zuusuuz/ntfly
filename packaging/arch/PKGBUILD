@@ -20,7 +20,7 @@ options=(!debug !lto)
 
 build() {
     cd "$startdir/../.."
-    CARGO_TARGET_DIR="$srcdir/target" cargo build --release --locked
+    NTFLY_VERSION="$pkgver" CARGO_TARGET_DIR="$srcdir/target" cargo build --release --locked
 }
 
 package() {

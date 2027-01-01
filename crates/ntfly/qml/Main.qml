@@ -303,7 +303,7 @@ Window {
             // Says so when messages may be missing.
             Rectangle {
                 readonly property var server: App.servers.find((s) => s.server.url === App.current?.server)
-                readonly property string problem: !App.backend.connected
+                readonly property string problem: App.restarting ? "" : !App.backend.connected
                     ? App.backend.problem === "" ? "" : `The background service is not running. ${App.backend.problem}`
                     : window.inTopic && server?.problem && server.problem !== "connecting"
                         ? `Not connected to ${server.server.url}: ${server.problem}` : ""

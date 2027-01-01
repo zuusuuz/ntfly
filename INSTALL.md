@@ -281,6 +281,6 @@ To move to another computer, use "Export and import" under Settings, "Servers an
 
 **"Another copy of Ntfly runs instead."** The Flatpak and an installed Ntfly run beside each other, but only one can be the background service. Choose "Quit" in the menu of the tray icon, then open the one you want. Remove the other, or turn off its "Start when you log in".
 
-**An update changed nothing.** The old background service may still be running. Choose "Quit" in the tray icon's menu, then open Ntfly again.
+**An update changed nothing.** The old background service may still be running. Settings, "About" shows its version, and a button to restart it if it is not the version of the window. Or choose "Quit" in the tray icon's menu, then open Ntfly again.
 
 **Videos do not play, or WebP pictures are missing.** Install the multimedia or image formats package of your distribution, from the table in [Build from source](#build-from-source).

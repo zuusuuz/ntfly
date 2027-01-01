@@ -335,6 +335,8 @@ pub struct AccountTopic {
 
 #[derive(Debug, Serialize)]
 pub struct State {
+    /// The version of the service, which stays the old one after an update until it is started again.
+    pub version: &'static str,
     pub servers: Vec<ServerState>,
     pub popups: Popups,
     pub history: History,

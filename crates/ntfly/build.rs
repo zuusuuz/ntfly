@@ -53,6 +53,7 @@ fn main() {
         "SettingsGeneral",
         "SettingsLook",
         "SettingsPopups",
+        "SettingsAbout",
         "HowLong",
         "PinnedBar",
         "PinDialog",
