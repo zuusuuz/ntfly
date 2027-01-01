@@ -178,15 +178,12 @@ QtObject {
 
     /// The topic whose options are open: { server, topic }.
     property var optionsOf: null
-    /// The field there to start in: "label", "name" or empty.
-    property string optionsAt: ""
-    function showOptions(server, topic, at) {
-        optionsAt = at ?? ""
+    function showOptions(server, topic) {
         optionsOf = { server: server, topic: topic }
         view = "options"
     }
 
-    /// Asks the user first: { title, text, yes, run }.
+    /// Asks the user first: { title, text, yes, run }, and `harmless` if it is easy to take back.
     signal confirm(var question)
     /// Shows a dialog to pick a file with, where the desktop offers none.
     signal pickHere(string title, string saves, var done)
@@ -768,6 +765,15 @@ QtObject {
         if (lock.pin) run()
         else askPin("choose", run)
     }
+    function askToLock(server, name) {
+        confirm({
+            title: `Lock ${labelOf(server, name)} with a PIN?`, yes: "Lock topic", harmless: true,
+            text: (lock.pin ? "The messages of this topic are hidden until you enter your PIN. "
+                : "You choose a PIN next. The messages of this topic are then hidden until you enter the PIN. ")
+                + "You can turn the lock off again in Topic Settings.",
+            run: () => lockTopic(server, name)
+        })
+    }
     function saveLock(change) {
         const next = Object.assign({ after: lock.after }, change)
         ask({ do: "save_lock", lock: next }, (ok, why) => { if (!ok) say(why) })
@@ -805,7 +811,6 @@ QtObject {
                 const look = topicLook(server, topic.name)
                 setTopicLook(server, topic.name, null)
                 setTopicLook(server, name, look)
-                optionsAt = ""
                 if (optionsOf?.topic === topic.name) optionsOf = { server: server, topic: name }
                 if (current?.server === server && current.topic === topic.name) {
                     current = { server: server, topic: name }

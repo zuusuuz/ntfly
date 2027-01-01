@@ -317,7 +317,7 @@ Window {
                 Layout.fillWidth: true
                 text: ({
                     settings: "Settings", add: "Add topic", deleted: "Deleted notifications",
-                    options: App.optionsOf ? `Options for ${App.labelOf(App.optionsOf.server, App.optionsOf.topic)}` : ""
+                    options: App.optionsOf ? `Topic Settings for ${App.labelOf(App.optionsOf.server, App.optionsOf.topic)}` : ""
                 })[App.view] ?? App.currentLabel
                 color: Theme.head.text
                 font.family: Theme.font

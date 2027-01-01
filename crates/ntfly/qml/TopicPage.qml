@@ -19,24 +19,10 @@ Page {
         // Just after a rename, the list of topics does not have the new name yet.
         if (topic.name !== "") label.text = topic.display_name ?? ""
     }
-    Component.onCompleted: start()
-    function start() {
-        fill()
-        if (App.optionsAt === "icon") toIcon.start()
-        const field = { label: label, name: name }[App.optionsAt]
-        if (!field) return
-        field.forceActiveFocus()
-        field.selectAll()
-    }
-    Timer {
-        id: toIcon
-        // The page finds its full height a moment after it opens.
-        interval: 30
-        onTriggered: page.contentY = Math.max(0, Math.min(iconSection.y, page.contentHeight - page.height))
-    }
+    Component.onCompleted: fill()
     Connections {
         target: App
-        function onOptionsOfChanged() { page.start() }
+        function onOptionsOfChanged() { page.fill() }
     }
 
     Section {
@@ -238,7 +224,6 @@ Page {
     }
 
     Section {
-        id: iconSection
         name: "Icon"
         IconPicker {
             width: parent.width

@@ -120,7 +120,7 @@ makepkg -si
 3. Turn on "Start when you log in" under Settings, "General", if you want Ntfly to be there from the start.
 4. Close the window. Popups keep coming, and a click on the tray icon opens the window again. To stop Ntfly altogether, choose "Quit" in the tray icon's menu.
 
-The three dots beside a topic open its menu: friendly name, mute, test notification, options, and the PIN lock.
+The three dots beside a topic open its menu: test notification, mute, the PIN lock, and "Topic Settings" with everything else, such as the friendly name and the icon.
 
 Is ntfy behind a proxy? Turn on the proxy's WebSocket support (in Nginx Proxy Manager: "Websockets Support" on the proxy host). Without it, many proxies hold messages back.
 
