@@ -55,7 +55,7 @@ impl Default for Codes {
     }
 }
 
-/// Hours of every day in which only important messages show a popup.
+/// Hours in which only important messages show a popup.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct Quiet {
@@ -67,20 +67,68 @@ pub struct Quiet {
     pub priority: u8,
     /// Show the other popups as well, but without a sound.
     pub silent: bool,
+    /// Go by `week` instead of the same hours every day.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub weekly: bool,
+    /// The hours in which all popups show, from Monday to Sunday.
+    #[serde(skip_serializing_if = "is_usual")]
+    pub week: [Hours; 7],
+}
+
+/// The part of a day in which popups show.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Hours {
+    /// Without it, there are no popups on that day.
+    pub on: bool,
+    /// Like `09:00`. An end that is not after the start is on the next day.
+    pub from: String,
+    pub to: String,
+}
+
+/// From nine to five, Monday to Friday.
+fn usual_week() -> [Hours; 7] {
+    std::array::from_fn(|day| Hours { on: day < 5, from: "09:00".into(), to: "17:00".into() })
+}
+
+fn is_usual(week: &[Hours; 7]) -> bool {
+    *week == usual_week()
 }
 
 impl Default for Quiet {
     fn default() -> Self {
-        Self { on: false, from: "22:00".into(), to: "07:00".into(), priority: 5, silent: false }
+        Self {
+            on: false,
+            from: "22:00".into(),
+            to: "07:00".into(),
+            priority: 5,
+            silent: false,
+            weekly: false,
+            week: usual_week(),
+        }
     }
 }
 
 impl Quiet {
-    /// Whether these are quiet hours for a message, `minute` minutes after midnight.
-    pub fn holds(&self, minute: u16, priority: u8) -> bool {
+    /// Whether these are quiet hours for a message, `minute` minutes after midnight on a day of the
+    /// week, where 0 is Monday.
+    pub fn holds(&self, day: usize, minute: u16, priority: u8) -> bool {
+        self.on && priority < self.priority && if self.weekly { !self.shows(day, minute) } else { self.within(minute) }
+    }
+
+    fn within(&self, minute: u16) -> bool {
         let (Some(from), Some(to)) = (minutes(&self.from), minutes(&self.to)) else { return false };
-        let within = if from <= to { (from..to).contains(&minute) } else { minute >= from || minute < to };
-        self.on && within && priority < self.priority
+        if from <= to { (from..to).contains(&minute) } else { minute >= from || minute < to }
+    }
+
+    /// Whether the week's schedule has popups now, also because of hours that began the day before.
+    fn shows(&self, day: usize, minute: u16) -> bool {
+        let hours = |day: usize| {
+            let hours = &self.week[day % 7];
+            hours.on.then(|| Some((minutes(&hours.from)?, minutes(&hours.to)?))).flatten()
+        };
+        hours(day).is_some_and(|(from, to)| minute >= from && (minute < to || to <= from))
+            || hours(day + 6).is_some_and(|(from, to)| to <= from && minute < to)
     }
 }
 
@@ -431,7 +479,8 @@ impl Config {
         }
         let silences =
             config.servers.iter().flat_map(|s| s.topics.iter().map(|t| &t.silence_by)).filter(|by| !by.is_empty());
-        for time in [&config.quiet.from, &config.quiet.to].into_iter().chain(silences) {
+        let week = config.quiet.week.iter().flat_map(|hours| [&hours.from, &hours.to]);
+        for time in [&config.quiet.from, &config.quiet.to].into_iter().chain(week).chain(silences) {
             if minutes(time).is_none() {
                 bail!("{time:?} is not a time like 22:00");
             }
@@ -542,12 +591,38 @@ mod tests {
     #[test]
     fn knows_quiet_hours() {
         let quiet = Quiet { on: true, ..Quiet::default() };
-        let held = [21 * 60 + 59, 22 * 60, 0, 6 * 60 + 59, 7 * 60].map(|minute| quiet.holds(minute, 4));
+        let held = [21 * 60 + 59, 22 * 60, 0, 6 * 60 + 59, 7 * 60].map(|minute| quiet.holds(0, minute, 4));
         assert_eq!(held, [false, true, true, true, false]);
-        assert!(!quiet.holds(0, 5) && !Quiet::default().holds(0, 1));
+        assert!(!quiet.holds(0, 0, 5) && !Quiet::default().holds(0, 0, 1));
         let noon = Quiet { from: "12:00".into(), to: "13:30".into(), ..quiet };
-        assert!(noon.holds(12 * 60, 3) && !noon.holds(13 * 60 + 30, 3) && !noon.holds(0, 3));
+        assert!(noon.holds(0, 12 * 60, 3) && !noon.holds(0, 13 * 60 + 30, 3) && !noon.holds(0, 0, 3));
         assert!(Config::parse("[quiet]\nfrom = \"25:00\"").is_err());
+    }
+
+    #[test]
+    fn knows_the_week() {
+        let mut quiet = Quiet { on: true, weekly: true, ..Quiet::default() };
+        let held = |quiet: &Quiet, day, hour: u16| quiet.holds(day, hour * 60, 4);
+        assert_eq!([8, 9, 16, 17].map(|hour| held(&quiet, 4, hour)), [true, false, false, true]);
+        assert!(held(&quiet, 5, 12) && held(&quiet, 6, 12), "the weekend is off");
+        assert!(!quiet.holds(5, 0, 5), "urgent ones come through");
+        // Sunday's night shift ends on Monday, before Monday's own hours.
+        quiet.week[6] = Hours { on: true, from: "22:00".into(), to: "06:00".into() };
+        assert_eq!(
+            [(6, 5), (6, 21), (6, 22), (0, 5), (0, 6)].map(|(d, h)| held(&quiet, d, h)),
+            [true, true, false, false, true]
+        );
+        // The same time twice is a whole day.
+        quiet.week[5] = Hours { on: true, from: "00:00".into(), to: "00:00".into() };
+        assert_eq!([(4, 23), (5, 0), (5, 23), (6, 0)].map(|(d, h)| held(&quiet, d, h)), [true, false, false, true]);
+
+        let config = Config { quiet, ..Config::default() };
+        assert_eq!(Config::parse(&toml::to_string(&config).unwrap()).unwrap(), config);
+        // Older versions can read settings that do not use it.
+        assert!(!toml::to_string(&Config::default()).unwrap().contains("week"));
+        assert!(Config::parse("[quiet]\nweek = []").is_err());
+        let day = "{ on = true, from = \"9\", to = \"17:00\" }";
+        assert!(Config::parse(&format!("[quiet]\nweek = [{}]", [day; 7].join(", "))).is_err());
     }
 
     #[test]

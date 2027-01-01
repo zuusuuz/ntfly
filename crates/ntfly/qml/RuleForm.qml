@@ -132,7 +132,7 @@ Column {
         Words {
             visible: form.effect === "always"
             width: parent.width
-            text: "The popup shows even when the topic is muted, during quiet hours, and at any priority."
+            text: "The popup shows even when the topic is muted, at quiet times, and at any priority."
             color: Theme.card.muted
             font.pixelSize: Theme.smallSize
         }
@@ -154,7 +154,7 @@ Column {
             width: parent.width
             implicitHeight: 44
             text: "And always show a popup"
-            help: "Even when the topic is muted, during quiet hours, and at any priority."
+            help: "Even when the topic is muted, at quiet times, and at any priority."
             value: form.popup
             onFlipped: (value) => form.popup = value
         }

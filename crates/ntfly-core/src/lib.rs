@@ -21,3 +21,9 @@ pub mod programs;
 pub mod render;
 pub mod store;
 pub mod transfer;
+
+/// The version to show. Packages from a checkout set their own, which names the commit as well.
+pub const VERSION: &str = match option_env!("NTFLY_VERSION") {
+    Some(version) => version,
+    None => env!("CARGO_PKG_VERSION"),
+};
