@@ -2,7 +2,7 @@
 
 use std::{
     cell::{Cell, RefCell},
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     rc::Rc,
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -29,13 +29,14 @@ use tokio::{
 };
 
 use crate::{
+    again,
     bus::{self, Bus},
     carry::{Carrier, aside, create},
     clipboard, desktop,
     files::{Files, MAX_UNASKED},
     mark,
     notifier::Notifier,
-    popup::{self, COPY, OPEN_KEY, PIN, Popups, SILENCE, SNOOZE, Shown},
+    popup::{self, COPY, MISSED, OFFLINE, OPEN_KEY, PIN, Popups, REFUSED, SILENCE, SNOOZE, Shown},
     server,
     tray::{Command, Overview, TopicLine, Tray},
 };
@@ -53,6 +54,19 @@ const PICTURE_WAIT: Duration = Duration::from_secs(4);
 /// More missed messages than this in one topic become a single popup.
 const MAX_MISSED_POPUPS: usize = 5;
 
+/// A connection that is gone for less than this is not worth showing in the tray.
+const BRIEFLY: Duration = Duration::from_secs(30);
+/// How long ntfy servers keep messages unless their owner changes it, in seconds.
+const USUAL_CACHE: i64 = 12 * 60 * 60;
+/// After this many crashes in a row, the user should know.
+const MANY_CRASHES: u32 = 3;
+
+/// Since when a server cannot be reached, and whether the user was told.
+struct Lost {
+    since: Instant,
+    told: bool,
+}
+
 /// Where a message that arrives was sent from.
 #[derive(PartialEq, Eq)]
 enum Origin {
@@ -62,7 +76,7 @@ enum Origin {
     Test,
 }
 
-fn now() -> i64 {
+pub fn now() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
 }
 
@@ -92,6 +106,13 @@ pub struct App {
     /// The running connections by server address, with the settings they were made with.
     connections: RefCell<HashMap<String, (Server, AbortHandle)>>,
     problems: RefCell<HashMap<String, String>>,
+    lost: RefCell<HashMap<String, Lost>>,
+    /// Fires when a connection was lost, see [`App::watch_connections`].
+    dropped: Notify,
+    /// The topics of each server that the user may not read.
+    refused: RefCell<HashMap<String, HashSet<String>>>,
+    /// When each server last gave a sign of life. It is written down now and then.
+    contacts: RefCell<HashMap<String, Rc<Cell<i64>>>>,
     paused_until: Cell<Option<Instant>>,
     /// Messages being sent right now. They come back through the live stream, often first.
     outgoing: RefCell<Vec<Publish>>,
@@ -105,16 +126,20 @@ pub struct App {
     pub resumed: Notify,
 }
 
-pub async fn run(config_path: PathBuf, data: &Path) -> Result<()> {
-    let config = Config::load(&config_path)?;
+pub async fn run(config_path: PathBuf, data: &Path, crashes: u32) -> Result<()> {
+    let (requests, mut asked) = mpsc::unbounded_channel();
+    // First of all, because only the one service that runs may touch the files.
+    let bus = bus::start(requests).await?;
+    let (config, rescued) = Config::rescue(&config_path, now());
     let desktop = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
     log::prepare("service", data, format!("Ntfly {} on {} {desktop}", ntfly_core::VERSION, std::env::consts::OS));
     log::follow(&config);
-    let (requests, mut asked) = mpsc::unbounded_channel();
-    let bus = bus::start(requests).await?;
-
+    if crashes > 0 {
+        log::note("started again after a crash");
+    }
     let history = data.join("history.db");
-    let store = Store::open(&history).with_context(|| format!("cannot open {}", history.display()))?;
+    let (store, renewed) =
+        Store::rescue(&history, now()).with_context(|| format!("cannot open {}", history.display()))?;
     let pin = data.join("pin.json");
     let lock = Lock::load(&pin).or_else(|e| {
         // Messages must still come. Locked topics stay locked until there is a new PIN.
@@ -145,6 +170,10 @@ pub async fn run(config_path: PathBuf, data: &Path) -> Result<()> {
         tray,
         connections: RefCell::default(),
         problems: RefCell::default(),
+        lost: RefCell::default(),
+        dropped: Notify::new(),
+        refused: RefCell::default(),
+        contacts: RefCell::default(),
         paused_until: Cell::new(None),
         outgoing: RefCell::default(),
         viewing: RefCell::default(),
@@ -172,6 +201,19 @@ pub async fn run(config_path: PathBuf, data: &Path) -> Result<()> {
             spawn_local(app.clone().watch_sleep());
             spawn_local(app.clone().keep_time());
             spawn_local(app.clone().rest());
+            spawn_local(app.clone().watch_connections());
+            let crashing = (crashes >= MANY_CRASHES)
+                .then(|| format!("It has crashed {crashes} times in a row, and alerts may have been missed."));
+            let problems = [
+                ("Ntfly had a problem with its settings", rescued),
+                ("Ntfly had a problem with its history", renewed),
+                ("Ntfly keeps crashing", crashing),
+            ];
+            spawn_local(app.clone().tell_problems(problems));
+            spawn_local(async {
+                tokio::time::sleep(again::CALM).await;
+                again::forget();
+            });
             loop {
                 tokio::select! {
                     command = inbox.recv() => match command {
@@ -193,10 +235,19 @@ pub async fn run(config_path: PathBuf, data: &Path) -> Result<()> {
                         spawn_local(async move { answer.send(app.handle(request).await) });
                     }
                     () = &mut end => break,
+                    () = bus::closed(&app.bus) => {
+                        // At the end of the session, the new start finds no desktop and ends at once.
+                        eprintln!("ntflyd: the connection to the desktop is gone");
+                        log::note("the connection to the desktop is gone");
+                        app.save_contacts();
+                        again::start();
+                        break;
+                    }
                 }
             }
         })
         .await;
+    app.save_contacts();
     if let Some(tray) = &app.tray {
         tray.shutdown().await;
     }
@@ -518,6 +569,7 @@ impl App {
             Request::SavePopups { popups } => {
                 self.change_config(|config| config.popups = popups.clone())?;
                 self.popups.options.replace(popups);
+                self.dropped.notify_one();
             }
             Request::SaveHistory { history } => {
                 self.change_config(|config| config.history = history)?;
@@ -631,6 +683,7 @@ impl App {
                         .filter(|(_, warned)| t.warns_of_silence() && *warned > 0)
                         .map(|(time, _)| time),
                     closed: t.locked && !self.lock.is_open(),
+                    refused: self.refused.borrow().get(&s.url).is_some_and(|topics| topics.contains(&t.name)),
                 })
                 .collect(),
         });
@@ -729,6 +782,9 @@ impl App {
             task.abort();
         }
         self.problems.borrow_mut().remove(url);
+        self.lost.borrow_mut().remove(url);
+        self.refused.borrow_mut().remove(url);
+        self.save_contact(url);
     }
 
     /// Starts, restarts and stops connections, so that they match the configuration.
@@ -751,10 +807,16 @@ impl App {
         for url in outdated {
             self.disconnect(&url);
         }
+        // Without topics, nothing can be missed until there is one again.
+        let needed = |url: &String| wanted.iter().any(|server| server.url == *url);
+        for url in self.contacts.borrow_mut().extract_if(|url, _| !needed(url)).map(|(url, _)| url) {
+            self.log(self.store.borrow().forget_contact(&url));
+        }
         for server in wanted {
             if !self.connections.borrow().contains_key(&server.url) {
                 // It counts as not connected until it answers.
                 self.problems.borrow_mut().insert(server.url.clone(), "connecting".into());
+                self.lose(&server.url);
                 let task = spawn_local(server::run(self.clone(), Rc::new(server.clone())));
                 self.connections.borrow_mut().insert(server.url.clone(), (server, task.abort_handle()));
             }
@@ -1118,7 +1180,8 @@ impl App {
         for server in servers {
             // Without a connection, nothing can be said.
             let online = caught_up && !self.problems.borrow().contains_key(&server.url);
-            for topic in &server.topics {
+            let refused = self.refused(&server.url);
+            for topic in server.topics.iter().filter(|topic| !refused.contains(&topic.name)) {
                 let Ok(Some((at, since))) = self.silence(&server.url, topic) else { continue };
                 if at > now() || !online || self.is_quiet_time(4) {
                     next = Some(next.map_or(at, |next: i64| next.min(at)));
@@ -1170,10 +1233,167 @@ impl App {
 
     pub async fn set_status(&self, server: &str, status: Status) {
         match status {
-            Status::Online => self.problems.borrow_mut().remove(server),
-            Status::Offline(why) => self.problems.borrow_mut().insert(server.to_owned(), why),
-        };
+            Status::Online => {
+                self.problems.borrow_mut().remove(server);
+                let lost = self.lost.borrow_mut().remove(server);
+                if lost.is_some_and(|lost| lost.told) {
+                    self.popups.close(server, "", OFFLINE).await;
+                }
+            }
+            Status::Offline(why) => {
+                self.problems.borrow_mut().insert(server.to_owned(), why);
+                self.lose(server);
+            }
+        }
         self.refresh().await;
+    }
+
+    fn lose(&self, server: &str) {
+        self.lost.borrow_mut().entry(server.to_owned()).or_insert_with(|| Lost { since: Instant::now(), told: false });
+        self.dropped.notify_one();
+    }
+
+    /// Whether a server could not be reached for a while. Short breaks are normal.
+    fn is_offline(&self) -> bool {
+        self.lost.borrow().values().any(|lost| lost.since.elapsed() >= BRIEFLY)
+    }
+
+    /// Shows in the tray when a connection stays away, and warns the user if that lasts.
+    async fn watch_connections(self: Rc<Self>) {
+        loop {
+            let wait = self.config.borrow().popups.warn_offline;
+            let wait = (wait > 0).then(|| Duration::from_secs(u64::from(wait) * 60));
+            let held = self.is_paused() || self.is_quiet_time(4);
+            let (mut next, mut late): (Option<Duration>, Vec<String>) = (None, Vec::new());
+            for (server, lost) in self.lost.borrow().iter() {
+                let gone = lost.since.elapsed();
+                let left = if gone < BRIEFLY {
+                    BRIEFLY - gone
+                } else if let Some(wait) = wait.filter(|_| !lost.told) {
+                    match wait.checked_sub(gone).filter(|left| !left.is_zero()) {
+                        Some(left) => left,
+                        None if held => Duration::from_secs(60),
+                        None => {
+                            late.push(server.clone());
+                            continue;
+                        }
+                    }
+                } else {
+                    continue;
+                };
+                next = Some(next.map_or(left, |next| next.min(left)));
+            }
+            for server in late {
+                let text = format!(
+                    "{} could not be reached for {}, so alerts may be late. Ntfly keeps trying. Open it to see the reason.",
+                    short(&server),
+                    span(i64::from(self.config.borrow().popups.warn_offline) * 60),
+                );
+                if let Some(lost) = self.lost.borrow_mut().get_mut(&server) {
+                    lost.told = true;
+                }
+                self.log(self.popups.warn(&server, "", OFFLINE, "Ntfly has no connection", &text).await);
+                // It may be back by now.
+                if !self.lost.borrow().contains_key(&server) {
+                    self.popups.close(&server, "", OFFLINE).await;
+                }
+            }
+            self.refresh().await;
+            let pause = async {
+                match next {
+                    // A little later, so that the time is over for sure.
+                    Some(next) => tokio::time::sleep(next + Duration::from_millis(10)).await,
+                    None => std::future::pending().await,
+                }
+            };
+            tokio::select! { () = pause => {} () = self.dropped.notified() => {} }
+        }
+    }
+
+    pub fn refused(&self, server: &str) -> Vec<String> {
+        self.refused.borrow().get(server).into_iter().flatten().cloned().collect()
+    }
+
+    /// Remembers which topics of a server the user may not read, and tells of new ones.
+    pub async fn set_refused(&self, server: &str, topics: HashSet<String>) {
+        let before = self.refused.borrow_mut().insert(server.to_owned(), topics.clone()).unwrap_or_default();
+        for topic in before.difference(&topics) {
+            self.popups.close(server, topic, REFUSED).await;
+        }
+        for topic in topics.difference(&before) {
+            log::problem("refused", format!("{} may not be read", log::place(server, topic)));
+            let title = format!("No access to {}", self.label(server, topic));
+            let text = format!(
+                "{} does not let you read this topic, so nothing new comes from it. Your other topics are not affected.",
+                short(server)
+            );
+            self.log(self.popups.warn(server, topic, REFUSED, &title, &text).await);
+        }
+    }
+
+    /// Where to note signs of life from a server.
+    pub fn contact(&self, server: &str) -> Rc<Cell<i64>> {
+        self.contacts.borrow_mut().entry(server.to_owned()).or_default().clone()
+    }
+
+    pub fn save_contact(&self, server: &str) {
+        let time = self.contacts.borrow().get(server).map_or(0, |time| time.get());
+        if time > 0 {
+            self.log(self.store.borrow().set_contact(server, time));
+        }
+    }
+
+    fn save_contacts(&self) {
+        let servers: Vec<String> = self.contacts.borrow().keys().cloned().collect();
+        servers.iter().for_each(|server| self.save_contact(server));
+    }
+
+    /// Warns if there was no connection for longer than the server keeps messages. Must be called right after
+    /// it is back, because that is noted here.
+    pub fn look_for_gap(self: Rc<Self>, server: &Server) {
+        let last = self.store.borrow().contact(&server.url).ok().flatten();
+        self.save_contact(&server.url);
+        let (Some(last), true) = (last, self.config.borrow().popups.warn_missed) else { return };
+        let now = now();
+        // Servers can be set to keep them for less, but shorter breaks happen all the time.
+        if now - last < 60 * 60 {
+            return;
+        }
+        let server = server.clone();
+        spawn_local(async move {
+            let limits = server::limits(&server).await.ok().and_then(|limits| limits.message_expiry);
+            let kept = limits.and_then(|kept| i64::try_from(kept).ok()).unwrap_or(USUAL_CACHE);
+            if now - last <= kept {
+                return;
+            }
+            let store = self.store.borrow().moment(last).and_then(|from| Ok((from, self.store.borrow().moment(now)?)));
+            let Ok((from, to)) = store else { return };
+            let why = if kept > 0 {
+                format!("{} only keeps messages for {}, so older ones are missing.", short(&server.url), span(kept))
+            } else {
+                format!("{} keeps no messages for later, so they are missing.", short(&server.url))
+            };
+            let text =
+                format!("There was no connection from {from} until {to}. {why} The settings tell how to change that.");
+            self.log(self.popups.warn(&server.url, "", MISSED, "Messages may be missing", &text).await);
+        });
+    }
+
+    /// Tells the user what went wrong before or at the start.
+    async fn tell_problems(self: Rc<Self>, problems: [(&str, Option<String>); 3]) {
+        for (title, text) in problems {
+            let Some(text) = text else { continue };
+            eprintln!("ntflyd: {text}");
+            log::problem(title, &text);
+            // At login, the desktop may not be ready to show popups yet.
+            for _ in 0..10 {
+                match self.popups.warn("", "", title, title, &text).await {
+                    Ok(()) => break,
+                    Err(e) => report(&e),
+                }
+                tokio::time::sleep(Duration::from_secs(5)).await;
+            }
+        }
     }
 
     /// Brings the tray and the window up to date.
@@ -1194,10 +1414,14 @@ impl App {
             label: t.label().to_owned(),
             unread: store.unread(&s.url, &t.name).unwrap_or(0),
         });
+        let all = self.refused.borrow();
+        let refused = all.iter().flat_map(|(server, topics)| topics.iter().map(move |topic| (server, topic)));
+        let refused = refused.map(|(server, topic)| format!("No access to {}", self.label(server, topic)));
         Overview {
             topics: topics.collect(),
-            problems: problems.map(|s| format!("Not connected to {}", s.url)).collect(),
+            problems: problems.map(|s| format!("Not connected to {}", s.url)).chain(refused).collect(),
             paused: self.is_paused(),
+            offline: self.is_offline(),
         }
     }
 
@@ -1237,6 +1461,7 @@ impl App {
     async fn prune_hourly(self: Rc<Self>) {
         loop {
             self.log(self.prune());
+            self.save_contacts();
             tokio::time::sleep(Duration::from_secs(60 * 60)).await;
             self.refresh().await;
         }
@@ -1262,6 +1487,8 @@ impl App {
         desktop::watch_sleep(|| {
             log::note("the computer woke up");
             self.lock.close();
+            // Time asleep does not count, because nobody was waiting for alerts.
+            self.lost.borrow_mut().values_mut().for_each(|lost| lost.since = Instant::now());
             self.resumed.notify_waiters();
             let app = self.clone();
             spawn_local(async move { app.refresh().await });
@@ -1352,6 +1579,22 @@ impl App {
         self.refresh().await;
         Ok(())
     }
+}
+
+/// A server's address without what all of them begin with.
+fn short(server: &str) -> &str {
+    server.split_once("://").map_or(server, |(_, name)| name)
+}
+
+/// A time in words, from seconds.
+fn span(seconds: i64) -> String {
+    let (number, unit) = match seconds / 60 {
+        minutes if minutes >= 48 * 60 && minutes % (24 * 60) == 0 => (minutes / (24 * 60), "day"),
+        minutes if minutes >= 60 && minutes % 60 == 0 => (minutes / 60, "hour"),
+        minutes if minutes > 0 => (minutes, "minute"),
+        _ => (seconds, "second"),
+    };
+    format!("{number} {unit}{}", if number == 1 { "" } else { "s" })
 }
 
 /// Says what went wrong, in the terminal and in the log.

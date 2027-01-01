@@ -41,6 +41,8 @@ pub struct Overview {
     /// One line per server that is not connected.
     pub problems: Vec<String>,
     pub paused: bool,
+    /// Whether a server could not be reached for a while.
+    pub offline: bool,
 }
 
 impl Overview {
@@ -49,6 +51,9 @@ impl Overview {
     }
 
     fn summary(&self) -> String {
+        if self.offline {
+            return "Not connected, alerts may be late".into();
+        }
         match (self.unread(), self.paused) {
             (_, true) => "Popups paused".into(),
             (0, _) => "No new messages".into(),
@@ -88,14 +93,15 @@ impl Tray {
 }
 
 const USUAL: &[u8] = include_bytes!("../../../../data/windows/ntfly.ico");
+const OFFLINE: &[u8] = include_bytes!("../../../../data/windows/ntfly-offline.ico");
 const PAUSED: &[u8] = include_bytes!("../../../../data/windows/ntfly-paused.ico");
 
 pub struct TrayIcon {
     commands: UnboundedSender<Command>,
     now: Overview,
     icon: HICON,
-    /// What the taskbar shows now: whether it is the paused icon, and the text.
-    shown: Option<(bool, String)>,
+    /// What the taskbar shows now: whether it is the icon for no connection or the paused one, and the text.
+    shown: Option<(bool, bool, String)>,
 }
 
 impl TrayIcon {
@@ -125,7 +131,7 @@ impl TrayIcon {
     }
 
     fn show(&mut self, window: HWND, how: NOTIFY_ICON_MESSAGE) -> bool {
-        let now = (self.now.paused, format!("Ntfly: {}", self.now.summary()));
+        let now = (self.now.offline, self.now.paused, format!("Ntfly: {}", self.now.summary()));
         if self.shown.as_ref() == Some(&now) {
             return true;
         }
@@ -134,10 +140,17 @@ impl TrayIcon {
         data.uCallbackMessage = TRAY;
         // The last one stays 0, which ends the text.
         let space = data.szTip.len() - 1;
-        for (to, from) in data.szTip[..space].iter_mut().zip(now.1.encode_utf16()) {
+        for (to, from) in data.szTip[..space].iter_mut().zip(now.2.encode_utf16()) {
             *to = from;
         }
-        let icon = load(if now.0 { PAUSED } else { USUAL }).unwrap_or_default();
+        let icon = load(if now.0 {
+            OFFLINE
+        } else if now.1 {
+            PAUSED
+        } else {
+            USUAL
+        })
+        .unwrap_or_default();
         data.hIcon = icon;
         // SAFETY: the data is complete. The icon that was replaced is not in use anymore.
         unsafe {

@@ -1,6 +1,6 @@
 //! One connection to one ntfy server, kept open for as long as the service runs.
 
-use std::{fs, path::Path, rc::Rc, time::Duration};
+use std::{cell::Cell, fs, path::Path, rc::Rc, time::Duration};
 
 use anyhow::{Context, Result, anyhow, bail};
 use futures_util::StreamExt;
@@ -22,14 +22,16 @@ use tokio_tungstenite::{
     },
 };
 
-use crate::app::{App, Status};
+use crate::app::{App, Status, now};
 
 /// Servers send a keepalive every 45 seconds by default. Silence for longer
 /// than two of them means that the connection is gone.
 const SILENCE: Duration = Duration::from_secs(100);
 const GREETING: Duration = Duration::from_secs(30);
 const FIRST_RETRY: Duration = Duration::from_secs(1);
-const LAST_RETRY: Duration = Duration::from_secs(300);
+const LAST_RETRY: Duration = Duration::from_secs(120);
+/// How often to ask again for topics that the server has refused.
+const ASK_AGAIN: Duration = Duration::from_secs(15 * 60);
 /// Far above any real message, and low enough to protect our memory.
 const MAX_LINE: usize = 1024 * 1024;
 /// What access tokens made by this app are called in the list on the server.
@@ -42,7 +44,10 @@ pub async fn run(app: Rc<App>, server: Rc<Server>) {
         let result = tokio::select! {
             result = connect(&app, &server, &mut connected) => result,
             () = app.resumed.notified() => Err(anyhow!("reconnecting after sleep")),
+            // Not a problem, so nobody has to hear of it.
+            () = regained(&app, &server) => continue,
         };
+        app.save_contact(&server.url);
         let error = match result {
             Ok(()) => "the server closed the connection".to_owned(),
             Err(e) => format!("{e:#}"),
@@ -61,12 +66,49 @@ pub async fn run(app: Rc<App>, server: Rc<Server>) {
     }
 }
 
+/// Waits until the server lets the user read one of the topics that it refused.
+async fn regained(app: &App, server: &Server) {
+    loop {
+        tokio::time::sleep(ASK_AGAIN).await;
+        let refused = app.refused(&server.url);
+        if refused.is_empty() {
+            continue;
+        }
+        // All of this is over before the next try, and needs no memory meanwhile.
+        let Ok(session) = Session::new(server).await else { continue };
+        for topic in &refused {
+            if session.may_read(topic).await.is_ok_and(|may| may) {
+                return;
+            }
+        }
+    }
+}
+
 async fn connect(app: &Rc<App>, server: &Server, connected: &mut bool) -> Result<()> {
     let mut session = Some(Session::new(server).await?);
-    let names: Vec<&str> = server.topics.iter().map(|t| t.name.as_str()).collect();
+    let mut names: Vec<&str> = server.topics.iter().map(|t| t.name.as_str()).collect();
+    let alive = app.contact(&server.url);
     let opening = async {
-        let mut live = session.as_ref().expect("still there").listen(&names.join(",")).await?;
-        let first = live.next().await?.context("the server closed the connection")?;
+        let session = session.as_ref().expect("still there");
+        let mut live = match session.listen(&names.join(",")).await {
+            // One topic is enough for the server to refuse all of them, so go on with the others.
+            Err(e) if e.is::<Refused>() && names.len() > 1 => {
+                let all = names.len();
+                let mut allowed = Vec::new();
+                for &topic in &names {
+                    if session.may_read(topic).await? {
+                        allowed.push(topic);
+                    }
+                }
+                if allowed.is_empty() || allowed.len() == all {
+                    return Err(e);
+                }
+                names = allowed;
+                session.listen(&names.join(",")).await?
+            }
+            live => live?,
+        };
+        let first = live.next(&alive).await?.context("the server closed the connection")?;
         anyhow::Ok((live, first))
     };
     // ntfy greets every listener at once. When that does not get through, a proxy
@@ -82,6 +124,8 @@ async fn connect(app: &Rc<App>, server: &Server, connected: &mut bool) -> Result
             // fall in between, and anything seen twice is ignored by its id.
             // It is not needed after that, and holds all certificate authorities of the system.
             if let Some(session) = session.take() {
+                let refused = server.topics.iter().map(|t| &t.name).filter(|name| !names.contains(&name.as_str()));
+                app.set_refused(&server.url, refused.cloned().collect()).await;
                 for topic in &names {
                     catch_up(app, server, &session, topic).await?;
                 }
@@ -89,10 +133,11 @@ async fn connect(app: &Rc<App>, server: &Server, connected: &mut bool) -> Result
             *connected = true;
             log::note(format!("{} is connected, topics: {}", log::place(&server.url, ""), names.len()));
             app.set_status(&server.url, Status::Online).await;
+            app.clone().look_for_gap(server);
         } else {
             app.receive(&server.url, &message).await?;
         }
-        next = live.next().await?;
+        next = live.next(&alive).await?;
     }
     Ok(())
 }
@@ -107,6 +152,18 @@ async fn catch_up(app: &Rc<App>, server: &Server, session: &Session<'_>, topic: 
     }
     app.receive_missed(&server.url, topic, &missed, cursor.is_none()).await
 }
+
+/// Whether the server gives messages to nobody, or not to this user.
+#[derive(Debug)]
+struct Refused;
+
+impl std::fmt::Display for Refused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("not allowed to read these topics; the server may need a login")
+    }
+}
+
+impl std::error::Error for Refused {}
 
 /// Sends a message. Returns it the way the server accepted it.
 pub async fn publish(server: &Server, p: &Publish) -> Result<Message> {
@@ -332,6 +389,15 @@ impl<'a> Session<'a> {
         })
     }
 
+    /// Whether the user may read a topic.
+    async fn may_read(&self, topic: &str) -> Result<bool> {
+        let response = self.request(Method::GET, &format!("{topic}/auth")).send().await;
+        match response.map_err(reqwest::Error::without_url)?.status() {
+            StatusCode::FORBIDDEN => Ok(false),
+            status => check(status, StatusCode::OK).map(|()| true),
+        }
+    }
+
     async fn get(&self, path: &str) -> Result<Response> {
         let response = self.request(Method::GET, path).send().await.map_err(reqwest::Error::without_url)?;
         check(response.status(), StatusCode::OK)?;
@@ -377,7 +443,7 @@ fn check(status: StatusCode, wanted: StatusCode) -> Result<()> {
     match status {
         s if s == wanted => Ok(()),
         StatusCode::UNAUTHORIZED => bail!("the server did not accept the login"),
-        StatusCode::FORBIDDEN => bail!("not allowed to read these topics; the server may need a login"),
+        StatusCode::FORBIDDEN => Err(Refused.into()),
         StatusCode::TOO_MANY_REQUESTS => bail!("the server says there were too many requests"),
         s if s.is_redirection() => bail!("the server redirects elsewhere; use its final address in the configuration"),
         s => bail!("the server answered {s}"),
@@ -392,16 +458,26 @@ enum Live {
 
 impl Live {
     /// The next message, or None once the server has ended the stream.
-    async fn next(&mut self) -> Result<Option<Message>> {
+    /// Notes in `alive` whenever there was a sign of life.
+    async fn next(&mut self, alive: &Cell<i64>) -> Result<Option<Message>> {
         let socket = match self {
             Self::Socket(socket) => socket,
-            Self::Stream(lines) => return lines.next().await,
+            Self::Stream(lines) => {
+                return lines.next().await.inspect(|line| {
+                    if line.is_some() {
+                        alive.set(now());
+                    }
+                });
+            }
         };
         loop {
             // Pings count as a sign of life. The library answers them.
             let frame = tokio::time::timeout(SILENCE, socket.next())
                 .await
                 .map_err(|_| anyhow!("the connection went silent"))?;
+            if matches!(frame, Some(Ok(_))) {
+                alive.set(now());
+            }
             match frame {
                 Some(Ok(Frame::Text(text))) => return parse(text.as_bytes()).map(Some),
                 Some(Ok(Frame::Close(_))) | None => return Ok(None),

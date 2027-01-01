@@ -27,6 +27,8 @@ Ntfly (pronounced "notifly") brings the messages of your [ntfy](https://ntfy.sh)
 - Urgent popups stay on screen until you close them; choose from which priority on, also for single topics
 - Snooze: a popup comes back in 15 minutes, in an hour or in the morning
 - Login codes (2FA) get a "copy" button, and can be deleted by themselves after some minutes
+- Ntfly tells you when alerts could be missed: the tray icon changes and a popup appears when a server cannot be reached, and a warning says when messages may be missing. The background service starts again by itself after a crash
+- A guide to [keeping messages on the server for longer](docs/keeping-messages.md), for when your computer is often off
 - A silence alert for topics that should report regularly, such as nightly backups
 
 **Reading**

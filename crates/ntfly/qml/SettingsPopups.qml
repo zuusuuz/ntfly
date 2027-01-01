@@ -73,6 +73,33 @@ Column {
     }
 
     Section {
+        name: "Warnings"
+        Setting {
+            id: offline
+            readonly property var times: [0, 1, 5, 10, 30, 60]
+            /// The background service leaves it out while nobody has changed it.
+            readonly property int minutes: App.popups.warn_offline ?? 10
+            name: "When a server cannot be reached"
+            help: minutes === 0 ? "No popup. The tray icon still shows when Ntfly is not connected."
+                : `A popup tells you when Ntfly has not been connected to a server for ${App.spanText(minutes)}. The tray icon shows it earlier.`
+            Select {
+                choices: (offline.times.includes(offline.minutes) ? offline.times : [...offline.times, offline.minutes])
+                    .map((minutes) => ({ value: minutes, name: minutes === 0 ? "No popup" : `Popup after ${App.spanText(minutes)}` }))
+                value: offline.minutes
+                onPicked: (value) => App.savePopups({ warn_offline: value })
+            }
+        }
+        Toggle {
+            width: parent.width
+            implicitHeight: 44
+            text: "When messages may be missing"
+            help: "A popup tells you when your computer was off or offline for longer than a server keeps its messages."
+            value: App.popups.warn_missed ?? true
+            onFlipped: (on) => App.savePopups({ warn_missed: on })
+        }
+    }
+
+    Section {
         name: "Login codes (2FA)"
         Toggle {
             width: parent.width

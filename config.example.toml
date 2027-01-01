@@ -38,6 +38,8 @@ min_priority = 1               # 1 to 5; lower messages show no popup, whatever 
 stay_priority = 5              # 1 to 5; popups from this priority on stay until you close them; 0: none do
 hide_text = false              # true: popups only say which topic has a new message
 
+# warn_offline = 10            # minutes without a connection after which a popup says so; 0: never
+# warn_missed = true           # a popup when the computer was away for longer than a server keeps messages
 snooze = true                  # a button that brings the popup back later
 
 [codes]
