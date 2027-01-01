@@ -43,6 +43,7 @@ Item {
         Connections {
             target: App
             function onJumpToNewest() { list.toNewest() }
+            function onJumpTo(key) { list.goTo(key) }
         }
     }
 
