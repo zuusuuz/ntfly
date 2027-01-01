@@ -75,5 +75,7 @@ week = [
 # words = "failed, error"      # any of them, in the title, the text or the tags
 # do = "highlight"             # or "mute" (no popup, already read) or "always" (popup even when muted or quiet)
 # color = "#e5a50a"            # only for "highlight"
+# popup = true                 # only for "highlight": show a popup as well, as "always" does
+# sticky = true                # the popup stays until you close it; not for "mute"
 # server = "https://ntfy.sh"   # only in this topic; leave both out for all
 # topic = "example-topic"

@@ -782,10 +782,17 @@ QtObject {
         ask({ do: "save_history", history: Object.assign({}, history, change) }, (ok, why) => { if (!ok) say(why) })
     }
 
-    /// Writes all settings and topics to a file. `done` gets the names of sounds that had to be left out.
-    function exportSettings(path, done) {
-        const places = [].concat(...servers.map((s) => s.topics.map((t) => `${s.server.url} ${t.name}`)))
-        ask({ do: "export", to: path, window: Transfer.pack(prefs, places) }, done)
+    function packed() {
+        return Transfer.pack(prefs, [].concat(...servers.map((s) => s.topics.map((t) => `${s.server.url} ${t.name}`))))
+    }
+    /// Writes all settings and topics to a file, and the messages and what came with them if they are wanted.
+    /// `done` gets the names of sounds that had to be left out.
+    function exportSettings(path, messages, attachments, done) {
+        ask({ do: "export", to: path, window: packed(), messages: messages, attachments: attachments }, done)
+    }
+    /// Tells how large such a file would be: { settings, messages, messages_size, files, files_size }.
+    function measureExport(done) {
+        ask({ do: "measure_export", window: packed() }, done)
     }
     /// Tells what an import would do, as the service says it, together with the window's own settings.
     function previewImport(path, done) {
@@ -806,8 +813,9 @@ QtObject {
             done(true, plan)
         })
     }
-    function importSettings(path, plan, topics, settings, done) {
-        ask({ do: "import", from: path, topics: topics, settings: settings }, (ok, why) => {
+    /// `done` gets why messages are missing, if some are.
+    function importSettings(path, plan, topics, settings, messages, done) {
+        ask({ do: "import", from: path, topics: topics, settings: settings, messages: messages }, (ok, why) => {
             if (!ok) return done(false, why)
             const change = settings ? Object.assign({}, plan.prefs, { saved: [...prefs.saved, ...plan.messages] }) : {}
             if (topics) {
@@ -816,7 +824,7 @@ QtObject {
                 Object.assign(change.looks, plan.looks)
             }
             setPrefs(change)
-            done(true)
+            done(true, why)
         })
     }
 

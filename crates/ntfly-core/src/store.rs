@@ -4,6 +4,7 @@ use std::path::Path;
 
 use anyhow::Result;
 use rusqlite::{Connection, OptionalExtension, params};
+use serde::{Deserialize, Serialize};
 
 use crate::message::{Event, Message};
 
@@ -23,6 +24,18 @@ pub struct Stored {
     pub snoozed: Option<i64>,
     /// When it will be deleted by itself.
     pub expires: Option<i64>,
+}
+
+/// A message on its way from one history to another.
+#[derive(Debug, Deserialize, Serialize)]
+pub struct Kept {
+    pub server: String,
+    pub message: Message,
+    /// It was sent from there.
+    #[serde(default)]
+    pub sent: bool,
+    #[serde(default)]
+    pub pinned: bool,
 }
 
 /// Something that is to happen to a message at a certain time.
@@ -395,6 +408,58 @@ impl Store {
         rows.map(|row| Ok(row?)).collect()
     }
 
+    /// Goes through the messages, oldest first, except those of some topics, deleted ones, and those that will be
+    /// deleted by themselves soon.
+    pub fn each_kept(&self, without: &[(String, String)], mut each: impl FnMut(Kept) -> Result<()>) -> Result<()> {
+        let mut query = self.db.prepare(
+            "SELECT server, json, pinned, EXISTS (
+                 SELECT 1 FROM sent s WHERE s.server = m.server AND s.topic = m.topic AND s.sequence = m.sequence)
+             FROM message m WHERE deleted IS NULL
+             AND (pinned OR NOT EXISTS (SELECT 1 FROM plan p WHERE p.server = m.server AND p.topic = m.topic
+                 AND p.sequence = m.sequence AND p.what = 'delete'))
+             AND NOT EXISTS (SELECT 1 FROM json_each(?) w WHERE w.value ->> 0 = m.server AND w.value ->> 1 = m.topic)
+             ORDER BY time, arrival",
+        )?;
+        let mut rows = query.query([serde_json::to_string(without)?])?;
+        while let Some(row) = rows.next()? {
+            let message = serde_json::from_str(row.get_ref(1)?.as_str()?)?;
+            each(Kept { server: row.get(0)?, message, pinned: row.get(2)?, sent: row.get(3)? })?;
+        }
+        Ok(())
+    }
+
+    /// Whether a message is here, perhaps among the deleted ones.
+    pub fn has(&self, server: &str, topic: &str, sequence: &str) -> Result<bool> {
+        Ok(self
+            .db
+            .prepare_cached("SELECT EXISTS (SELECT 1 FROM message WHERE server = ? AND topic = ? AND sequence = ?)")?
+            .query_row(params![server, topic, sequence], |r| r.get(0))?)
+    }
+
+    /// Adds messages from another history, as read ones. Those that are here stay as they are. The server may still
+    /// send the same ones, and then they count as if they were new to us: only so the last state of each wins.
+    pub fn add(&mut self, all: &[Kept]) -> Result<()> {
+        let tx = self.db.transaction()?;
+        let mut arrival: i64 = tx.query_row("SELECT coalesce(max(arrival), 0) FROM message", [], |r| r.get(0))?;
+        for Kept { server, message: m, sent, pinned } in all {
+            arrival += 1;
+            let new = tx
+                .prepare_cached(
+                    "INSERT INTO message (server, topic, sequence, time, unread, json, arrival, pinned)
+                     VALUES (?, ?, ?, ?, 0, ?, ?, ?) ON CONFLICT DO NOTHING",
+                )?
+                .execute(params![server, m.topic, m.sequence(), m.time, serde_json::to_string(m)?, arrival, pinned])?;
+            if new > 0 && *sent {
+                tx.prepare_cached("INSERT INTO sent VALUES (?, ?, ?) ON CONFLICT DO NOTHING")?.execute(params![
+                    server,
+                    m.topic,
+                    m.sequence()
+                ])?;
+            }
+        }
+        Ok(tx.commit()?)
+    }
+
     /// Puts a message, or all of a topic's messages that are not pinned, away with the deleted ones. They stay away
     /// when the server sends them again. `now` is in milliseconds and names this deletion.
     pub fn delete(&self, server: &str, topic: &str, sequence: Option<&str>, now: i64) -> Result<()> {
@@ -595,6 +660,51 @@ mod tests {
         assert_eq!(s.recent(S, "t", "", 9).unwrap().len(), 1);
         s.delete(S, "t", Some("a"), 6).unwrap();
         assert!(s.recent(S, "t", "", 9).unwrap().is_empty());
+    }
+
+    #[test]
+    fn moves_to_another_history() {
+        let mut from = Store::in_memory().unwrap();
+        for (id, time) in [("old", 1), ("b", 2), ("gone", 3), ("code", 4), ("pinned code", 5), ("last", 6)] {
+            from.apply(S, &msg(id, time, "message", None), true).unwrap();
+        }
+        let mut other = msg("secret", 7, "message", None);
+        other.topic = "locked".into();
+        from.apply(S, &other, true).unwrap();
+        from.apply(S, &msg("b2", 8, "message", Some("b")), true).unwrap();
+        from.delete(S, "t", Some("gone"), 1).unwrap();
+        for id in ["code", "pinned code"] {
+            from.plan(S, "t", id, Plan::Delete, Some(99)).unwrap();
+        }
+        from.pin(S, "t", "pinned code", true).unwrap();
+        from.mark_sent(S, "t", "last").unwrap();
+        let mut kept = Vec::new();
+        from.each_kept(&[(S.into(), "locked".into())], |m| {
+            kept.push(m);
+            Ok(())
+        })
+        .unwrap();
+        let ids: Vec<_> = kept.iter().map(|m| m.message.id.as_str()).collect();
+        assert_eq!(ids, ["old", "pinned code", "last", "b2"]);
+
+        let mut to = Store::in_memory().unwrap();
+        to.apply(S, &msg("last", 6, "message", None), true).unwrap();
+        to.apply(S, &msg("old", 1, "message", None), true).unwrap();
+        to.delete(S, "t", Some("old"), 1).unwrap();
+        for _ in 0..2 {
+            to.add(&kept).unwrap();
+            let all = to.recent(S, "t", "", 9).unwrap();
+            let all: Vec<_> = all.iter().map(|m| (m.message.id.as_str(), m.unread, m.sent, m.pinned)).collect();
+            // What is here stays as it is, and what was deleted stays away.
+            let expected =
+                [("b2", false, false, false), ("last", true, false, false), ("pinned code", false, false, true)];
+            assert_eq!(all, expected);
+        }
+        assert!(to.has(S, "t", "old").unwrap() && !to.has(S, "t", "code").unwrap());
+        // The server still has both states of a message, and sends them again.
+        to.apply(S, &msg("b", 2, "message", None), false).unwrap();
+        to.apply(S, &msg("b2", 8, "message", Some("b")), false).unwrap();
+        assert_eq!(to.recent(S, "t", "", 9).unwrap()[0].message.id, "b2");
     }
 
     #[test]

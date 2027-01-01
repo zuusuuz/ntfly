@@ -195,13 +195,14 @@ Column {
         id: transfer
         name: "Export and import"
         Transfer {
+            id: plans
             width: parent.width
             onPlanned: scroll.start()
             // The page has its full height only once it was drawn again.
             Timer {
                 id: scroll
                 interval: 50
-                onTriggered: page.showAt(transfer.y)
+                onTriggered: page.showAt(transfer.y + plans.mapToItem(transfer, 0, plans.planY).y)
             }
         }
     }

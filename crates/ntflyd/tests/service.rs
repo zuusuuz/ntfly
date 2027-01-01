@@ -435,6 +435,16 @@ async fn shows_updates_and_survives_a_restart() {
     assert!(image.ends_with("/highlights/123456.png"), "{image}");
     let picture = fs::read(image).unwrap();
     assert!(picture.starts_with(b"\x89PNG") && picture.windows(3).any(|color| color == [0x12, 0x34, 0x56]));
+    // One rule can do all of it, for a message that would show no popup in a muted topic.
+    let rule = json!({"words": "power", "do": "highlight", "color": "#123456", "popup": true, "sticky": true});
+    let more: Vec<_> = rules.as_array().unwrap().iter().cloned().chain([rule]).collect();
+    ask(json!({"do": "save_rules", "rules": more})).await.unwrap();
+    setup.publish(json!({"topic": "quiet", "message": "Line power fail"})).await;
+    let popup = setup.popup(base + 5).await;
+    assert_eq!((popup.body.as_str(), popup.timeout), ("Line power fail", 0));
+    assert!(popup.image.unwrap().ends_with("/highlights/123456.png"));
+    assert_eq!(list("quiet", "").await[0]["highlight"], "#123456");
+    ask(json!({"do": "save_rules", "rules": rules})).await.unwrap();
     ask(json!({"do": "mark_read"})).await.unwrap();
 
     // A picture is in the popup, large where the desktop can do that.
@@ -595,6 +605,74 @@ async fn shows_updates_and_survives_a_restart() {
             .await
             .is_err()
     );
+
+    // The messages go along if the user wants that, with their pictures, but never those of locked topics.
+    send("my bird.png").await;
+    let bird = wait_for("the picture", async || {
+        list("home", "").await.get(0).filter(|m| m["file"]["name"] == "my bird.png").cloned()
+    })
+    .await;
+    let bird_file = json!({"do": "file", "server": setup.url, "topic": "home", "sequence": bird["sequence"]});
+    let copy = PathBuf::from(ask(bird_file.clone()).await.unwrap()["path"].as_str().unwrap());
+    let pin_it = json!({"do": "pin", "server": setup.url, "topic": "home", "sequence": bird["sequence"], "on": true});
+    ask(pin_it).await.unwrap();
+    setup.publish(json!({"topic": "picky", "message": "for my eyes only"})).await;
+    wait_for("the message", async || list("picky", "my eyes").await.get(0).cloned()).await;
+    ask(json!({"do": "set_pin", "salt": salt, "proof": pin})).await.unwrap();
+    ask(json!({"do": "save_topic", "server": setup.url, "topic": {"name": "picky", "locked": true}})).await.unwrap();
+    ask(json!({"do": "mark_read"})).await.unwrap();
+    let (full, text) = (setup.dir.join("full.json"), setup.dir.join("text.json"));
+    for (to, attachments) in [(&full, true), (&text, false)] {
+        ask(json!({"do": "export", "to": to, "window": {}, "messages": true, "attachments": attachments}))
+            .await
+            .unwrap();
+    }
+    let size = ask(json!({"do": "measure_export", "window": {}})).await.unwrap();
+    let sum = |names: &[&str]| names.iter().map(|name| size[name].as_u64().unwrap()).sum::<u64>();
+    let length = |path: &Path| fs::metadata(path).unwrap().len();
+    assert!(length(&text).abs_diff(sum(&["settings", "messages_size"])) < 200, "{size}");
+    assert!(length(&full).abs_diff(sum(&["settings", "messages_size", "files_size"])) < 2000, "{size}");
+    assert!(size["files"].as_u64() > Some(0) && length(&full) > length(&text));
+    let written = fs::read_to_string(&full).unwrap();
+    assert!(written.contains("my bird.png") && !written.contains("for my eyes only"));
+    assert!(!fs::read_to_string(&file).unwrap().contains("Boring, dull"));
+
+    let home = async || {
+        let messages = list("home", "").await;
+        let plain = |m: &serde_json::Value| (m["sequence"].clone(), m["html"].clone(), m["pinned"].clone());
+        messages.as_array().unwrap().iter().map(plain).collect::<Vec<_>>()
+    };
+    let before = home().await;
+    for sequence in [&json!(null), &bird["sequence"]] {
+        let at = json!({"do": "delete", "server": setup.url, "topic": "home", "sequence": sequence});
+        ask(at).await.unwrap();
+    }
+    ask(json!({"do": "purge"})).await.unwrap();
+    assert!(home().await.is_empty() && !copy.exists());
+    let plan = ask(json!({"do": "preview_import", "from": full})).await.unwrap();
+    let count =
+        |name: &str| plan["topics"].as_array().unwrap().iter().find(|t| t["name"] == name).unwrap()["messages"].clone();
+    assert_eq!((&count("home")["new"], &count("home")["old"]), (&json!(before.len()), &json!(0)), "{plan}");
+    assert!(plan["messages"] == true && count("home")["files"].as_u64() > Some(0) && count("quiet")["new"] == 0);
+    assert!(home().await.is_empty(), "a preview changed something");
+    let popups = setup.popup_count();
+    let import = json!({"do": "import", "from": full, "topics": false, "settings": false, "messages": true});
+    for _ in 0..2 {
+        assert_eq!(ask(import.clone()).await.unwrap(), json!(null));
+        assert_eq!(home().await, before);
+    }
+    let copy = ask(bird_file).await.unwrap();
+    assert_eq!(fs::read(copy["path"].as_str().unwrap()).unwrap(), PICTURE);
+    assert_eq!((unread().await, setup.popup_count()), (json!(0), popups));
+    let plan = ask(json!({"do": "preview_import", "from": full})).await.unwrap();
+    assert!(
+        plan["topics"].as_array().unwrap().iter().all(|t| t["messages"]["new"] == 0 && t["messages"]["files"] == 0)
+    );
+    // A damaged file changes nothing.
+    fs::write(&full, &written[..written.len() - 50]).unwrap();
+    assert!(ask(import).await.unwrap_err().to_string().contains("damaged"));
+    ask(json!({"do": "remove_pin", "proof": pin})).await.unwrap();
+
     // An import can change locked topics, so it needs the PIN.
     ask(json!({"do": "set_pin", "salt": salt, "proof": pin})).await.unwrap();
     ask(json!({"do": "lock"})).await.unwrap();

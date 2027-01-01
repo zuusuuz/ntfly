@@ -267,7 +267,7 @@ Removing Ntfly leaves these alone. To start afresh or remove everything, quit Nt
 
 On Linux, turn off "Start when you log in" and "Send with Ntfly" in the settings before you remove Ntfly, because they add small files of their own to your home folder.
 
-To move to another computer, use "Export and import" under Settings, "Servers and accounts". Messages and logins are not part of that file.
+To move to another computer, use "Export and import" under Settings, "Servers and accounts". Turn on "Include message history" to take your messages along, and the tick below it for their pictures, videos and sounds. Logins are not part of that file.
 
 ## Troubleshooting
 
