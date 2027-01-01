@@ -167,6 +167,17 @@ Window {
         atRight: true
         atBottom: true
     }
+    // Where the header and the sidebar meet. The theme's own corners, so square ones with "Square corners".
+    Item {
+        visible: !window.narrow && Theme.shape.inner === true && Theme.shape.rc > 0
+        x: 256
+        y: header.height
+        width: Theme.shape.rc
+        height: width
+        clip: true
+        Rectangle { anchors.fill: parent; color: Theme.side.bg }
+        Rectangle { width: parent.width * 3; height: width; radius: parent.width; color: Theme.page.bg }
+    }
     Rectangle {
         id: sheet
         visible: Theme.shape.layer === true

@@ -9,13 +9,14 @@ const KEYS = ["bg", "side", "head", "card", "field", "chip", "line", "text", "mu
 // ring: a line around it. join: messages form one block. flat: no line under the header.
 // layer: messages lie on a sheet with a round corner. sideLine: false for no line beside the sidebar.
 // around: the sidebar continues the header's colour, which is the title bar's, without lines around the messages.
+// inner: the corner of the messages between the header and the sidebar is as round as a card.
 // bar: height of the header, in themes where it is the title bar as well, as in GNOME. Its title is in the middle.
 // under: a stronger line below text fields. bare: header buttons without a surface.
 // raised: a shadow under cards. icons: topic icons. switches: their style. row: height of a topic.
 // title: size and weight of the heading. on: text on the accent. stroke: the line around cards, where it is
 // another one than between things on them. fonts: the first one that is installed. None is the desktop's own.
 const THEMES = {
-    original: { name: "Original", fonts: ["Inter"], r: 8, rc: 12, rb: 14, gap: 12, cardLine: true, tint: true, around: true, icons: "plain",
+    original: { name: "Original", fonts: ["Inter"], r: 8, rc: 12, rb: 14, gap: 12, cardLine: true, tint: true, around: true, inner: true, icons: "plain",
         row: 40, title: [20, 600],
         dark: "#1a1d22 #111316 #111316 #23272d #1a1d22 #2b2f37 #32363e #eceef1 #a3aab5 #56c8a7 #1d352f #ff9a80",
         light: "#ffffff #eef0f3 #eef0f3 #f6f7f9 #ffffff #e8ebef #d9dde3 #1b1e23 #59616c #0c7458 #dff1eb #b3361a" },
@@ -26,7 +27,7 @@ const THEMES = {
         light: "#ffffff #dee0e2 #dee0e2 #f7f7f8 #ffffff #fcfcfc #c3c7ca #232629 #707d8a #3daee9 #c3e3f4 #c22f3f" },
     // From libadwaita's variables: window, sidebar and card colours, and buttons of 10% of the text colour.
     adwaita: { name: "libadwaita", fonts: ["Adwaita Sans", "Cantarell", "Inter"], r: 9, rc: 12, rb: 15, gap: 12,
-        bar: 50, flat: true, raised: "light", on: "#ffffff", sideLine: false, bare: true, icons: "plain", switches: "adwaita",
+        bar: 50, inner: true, flat: true, raised: "light", on: "#ffffff", sideLine: false, bare: true, icons: "plain", switches: "adwaita",
         row: 36, title: [16, 700], fieldLine: false,
         dark: "#222226 #2e2e32 #2e2e32 #343437 #48484b #48484b #4a4a4d #ffffff #b5b5b8 #3584e4 #434347 #ff938c",
         light: "#fafafb #ebebed #ebebed #ffffff #ebebec #ebebec #dcdcde #333338 #64646a #3584e4 #d8d8db #c30000" },
@@ -37,7 +38,7 @@ const THEMES = {
         stroke: { dark: "#1e1e1e", light: "#e5e5e5" },
         dark: "#272727 #202020 #202020 #323232 #3d3d3d #3d3d3d #474747 #ffffff #cfcfcf #4cc2ff #2d2d2d #ff99a4",
         light: "#f9f9f9 #f3f3f3 #f3f3f3 #ffffff #fdfdfd #fbfbfb #e0e0e0 #1a1a1a #5d5d5d #0067c0 #eaeaea #c42b1c" },
-    darkly: { name: "Darkly", fonts: ["Poppins"], r: 11, rc: 18, rb: 22, gap: 4, join: true, around: true, icons: "tile",
+    darkly: { name: "Darkly", fonts: ["Poppins"], r: 11, rc: 18, rb: 22, gap: 4, join: true, around: true, inner: true, icons: "tile",
         row: 40, title: [20, 600],
         dark: "#3b4252 #2e3440 #2e3440 #454e60 #3b4252 #535d71 #5a6479 #eceff4 #b9c1ce #88c0d0 #434c5e #f2ab96",
         light: "#f6f8fa #e3e8ef #e3e8ef #ffffff #f6f8fa #eaeef4 #ccd3de #2b303b #535d6f #2b6a82 #cdd7e5 #ad381f" },
