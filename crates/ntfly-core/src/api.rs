@@ -517,7 +517,7 @@ pub struct ActionView {
 
 /// A message in a single line.
 pub fn brief(m: &Message) -> String {
-    let text = render::body(&m.message, m.is_markdown(), Target::Plain);
+    let text = render::body(m.text(), m.is_markdown(), Target::Plain);
     let first = text.lines().map(str::trim).find(|line| !line.is_empty()).unwrap_or("A file");
     if m.title.is_empty() { first.to_owned() } else { format!("{}: {first}", m.title) }
 }
@@ -535,7 +535,7 @@ impl MessageView {
         let (icons, tags) = emoji::split(&m.tags);
         // The file itself says as much.
         let Page { parts, raw } =
-            if m.only_names_file() { Page::default() } else { Page::new(&m.message, m.is_markdown()) };
+            if m.only_names_file() { Page::default() } else { Page::new(m.text(), m.is_markdown()) };
         Self {
             icons: icons.join(" "),
             tags: tags.into_iter().map(str::to_owned).collect(),

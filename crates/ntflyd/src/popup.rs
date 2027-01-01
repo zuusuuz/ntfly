@@ -192,7 +192,7 @@ impl Popups {
         summary.push_str(title);
 
         // The picture or the line about the file says as much.
-        let text = if m.only_names_file() { "" } else { &m.message };
+        let text = if m.only_names_file() { "" } else { m.text() };
         let mut body = render::body(text, markdown, target);
         let plain = |text: String| if target == Target::Markup { render::escape(&text) } else { text };
         // Not every Windows can show WebP pictures.

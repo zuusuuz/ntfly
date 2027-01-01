@@ -230,7 +230,7 @@ impl Rule {
         if !self.topic.is_empty() && (self.topic != m.topic || self.server != server) {
             return false;
         }
-        let text = format!("{}\n{}\n{}", m.title, m.message, m.tags.join("\n")).to_lowercase();
+        let text = format!("{}\n{}\n{}", m.title, m.text(), m.tags.join("\n")).to_lowercase();
         self.words.to_lowercase().split(',').map(str::trim).any(|word| !word.is_empty() && text.contains(word))
     }
 }

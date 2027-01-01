@@ -4,6 +4,9 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+/// What ntfy writes when a message came without a text.
+pub const EMPTY: &str = "triggered";
+
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Event {
@@ -63,6 +66,14 @@ impl Message {
     /// Whether the text is only what ntfy writes when a file came without a message.
     pub fn only_names_file(&self) -> bool {
         self.attachment.as_ref().is_some_and(|a| self.message == format!("You received a file: {}", a.name))
+    }
+
+    /// The text, without the word that ntfy put into GIFs sent from here before Ntfly avoided it.
+    ///
+    /// Those were always Markdown. Ntfly sends the same word as plain text if the user wrote it.
+    pub fn text(&self) -> &str {
+        let is_gif = self.attachment.as_ref().is_some_and(Attachment::is_from_giphy);
+        if is_gif && self.is_markdown() && self.message == EMPTY { "" } else { &self.message }
     }
 
     pub fn is_markdown(&self) -> bool {
@@ -266,6 +277,21 @@ mod tests {
         assert_eq!((m.sequence(), m.priority()), ("s", 5));
         assert!(m.is_markdown());
         assert_eq!(m.actions[0].headers["A"], "b");
+    }
+
+    #[test]
+    fn leaves_out_only_what_ntfy_wrote() {
+        let text = |message: &str, kind: &str, url: &str| {
+            let m: Message = serde_json::from_value(serde_json::json!({"id": "a", "time": 1, "event": "message",
+                "message": message, "content_type": kind, "attachment": {"name": "a.gif", "url": url}}))
+            .unwrap();
+            m.text().to_owned()
+        };
+        let gif = "https://media1.giphy.com/media/a/giphy.gif";
+        assert_eq!(text("triggered", "text/markdown", gif), "");
+        assert_eq!(text("triggered", "", gif), "triggered");
+        assert_eq!(text("Triggered!", "text/markdown", gif), "Triggered!");
+        assert_eq!(text("triggered", "text/markdown", "https://e.example/a.gif"), "triggered");
     }
 
     #[test]
