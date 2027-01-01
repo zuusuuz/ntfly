@@ -10,7 +10,7 @@ Ntfly (pronounced "notifly") brings the messages of your [ntfy](https://ntfy.sh)
 
 ![The Ntfly window, with topics on the left, messages on the right and the reply bar below](docs/images/window.png)
 
-**Status:** early. It runs well on an Arch-based Linux with KDE Plasma and on Windows 11, and has had little testing elsewhere. There is no release yet. Ntfly is a separate project and not affiliated with ntfy.
+**Status:** early. It runs well on an Arch-based Linux with KDE Plasma and on Windows 11, and has had little testing elsewhere. Ntfly is a separate project and not affiliated with ntfy.
 
 [Features](#features) · [Memory use](#memory-use) · [Install](#install) · [Usage](#usage) · [Security and privacy](#security-and-privacy) · [Made with AI](#made-with-ai) · [Development](#development) · [Licence](#licence-and-credits)
 
@@ -44,7 +44,7 @@ Ntfly (pronounced "notifly") brings the messages of your [ntfy](https://ntfy.sh)
 - How many messages you have sent today and how many your server still allows, with a note beside its name when few are left
 - [From a terminal](#from-a-terminal), or from the right-click menu of your file manager if you turn that on
 
-![The reply bar with formatted text, a title, tags, a priority and a delay](docs/images/reply-bar.png)
+<img src="docs/images/reply-bar.png" width="640" alt="The reply bar with formatted text, a title, tags, a priority and a delay, and the list of tags above it">
 
 **Looks**
 
@@ -53,9 +53,11 @@ Ntfly (pronounced "notifly") brings the messages of your [ntfy](https://ntfy.sh)
 - An icon for every topic: over 600 to pick from, most of them app logos, or letters, or your own picture
 - A narrow window hides the sidebar, so that Ntfly fits beside other windows
 
-| Windows 11 | Darkly | Original, with square corners and no outlines |
-| --- | --- | --- |
-| ![Appearance settings in the Windows 11 theme](docs/images/theme-windows-11.png) | ![The same settings in the Darkly theme](docs/images/theme-darkly.png) | ![The same settings in the Original theme with square corners](docs/images/theme-square.png) |
+| Darkly | Windows 11, light |
+| --- | --- |
+| ![The window in the Darkly theme](docs/images/theme-darkly.png) | ![The window in the light Windows 11 theme](docs/images/theme-windows-11.png) |
+| **libadwaita** | **Original, with square corners and no outlines** |
+| ![The window in the libadwaita theme, with everything in one top bar](docs/images/theme-libadwaita.png) | ![The window in the Original theme with square corners](docs/images/theme-square.png) |
 
 | Narrow window | Picking a topic's icon | Moving a topic |
 | --- | --- | --- |
