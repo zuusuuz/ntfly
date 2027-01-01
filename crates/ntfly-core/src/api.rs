@@ -234,16 +234,29 @@ pub enum Request {
     Export {
         to: PathBuf,
         window: serde_json::Value,
+        /// With the messages, except those of locked topics.
+        #[serde(default)]
+        messages: bool,
+        /// With the pictures, videos and sounds that came with these messages, as far as they are here.
+        #[serde(default)]
+        attachments: bool,
+    },
+    /// Answers with how large such a file would be, as [`Size`](crate::transfer::Size).
+    MeasureExport {
+        window: serde_json::Value,
     },
     /// Answers with what an import would do, as [`Preview`](crate::transfer::Preview).
     PreviewImport {
         from: PathBuf,
     },
-    /// Adds what is in the file: `topics` with their servers, or `settings`, or both.
+    /// Adds what is in the file: `topics` with their servers, `settings`, and `messages` of topics that are here
+    /// then. Answers with why messages are missing, if some are.
     Import {
         from: PathBuf,
         topics: bool,
         settings: bool,
+        #[serde(default)]
+        messages: bool,
     },
     Quit,
 }

@@ -2,7 +2,7 @@ import QtQuick
 import QtQuick.Templates as T
 import io.github.zuusuuz.ntfly
 
-/// Messages that the user sends often. A click sends one to the open topic.
+/// Saved replies: messages that the user sends often. A click sends one to the open topic.
 Flyout {
     id: saved
 
@@ -26,13 +26,13 @@ Flyout {
     function remove(index) {
         const before = list
         App.setPref("saved", list.filter((m, i) => i !== index))
-        App.say("Saved message removed", "Undo", () => App.setPref("saved", before))
+        App.say("Saved reply removed", "Undo", () => App.setPref("saved", before))
     }
 
     Text {
         width: parent.width
-        text: saved.list.length > 0 ? `Click a message to send it to ${App.currentLabel}.`
-            : "Keep messages here that you send often, and send them again with one click. Write one in the box below, then save it."
+        text: saved.list.length > 0 ? `Click a saved reply to send it to ${App.currentLabel}.`
+            : "Keep replies here that you send often, and send them again with one click. Write one in the box below, then save it."
         color: look.card.muted
         font.family: look.font
         font.pixelSize: look.smallSize

@@ -6,6 +6,8 @@ Item {
     id: setting
     property string name
     property string help
+    /// Whether the explanation has tags in it, such as <b>.
+    property bool styled: false
     default property alias content: slot.data
     readonly property bool narrow: width < 520
 
@@ -21,6 +23,7 @@ Item {
             visible: text !== ""
             width: parent.width
             text: setting.help
+            textFormat: setting.styled ? Text.StyledText : Text.PlainText
             color: Theme.card.muted
             font.pixelSize: Theme.smallSize
         }

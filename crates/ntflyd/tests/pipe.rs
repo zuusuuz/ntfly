@@ -171,6 +171,14 @@ async fn serves_the_window() {
     window.ask(json!({"do": "export", "to": from, "window": {}})).await.unwrap();
     let text = fs::read_to_string(&from).unwrap();
     assert!(text.contains("file:bell.wav") && !text.contains(r":\\"));
+    window.ask(json!({"do": "export", "to": from, "window": {}, "messages": true, "attachments": true})).await.unwrap();
+    let size = window.ask(json!({"do": "measure_export", "window": {}})).await.unwrap();
+    let plan = window.ask(json!({"do": "preview_import", "from": from})).await.unwrap();
+    assert!(
+        plan["messages"] == true && plan["topics"][0]["messages"]["new"] == 0 && size["messages"].as_u64() > Some(0)
+    );
+    let import = json!({"do": "import", "from": from, "topics": true, "settings": true, "messages": true});
+    assert_eq!(window.ask(import).await.unwrap(), Value::Null);
 
     let refusal = window.ask(json!({"do": "save_topic", "server": url, "topic": {"name": "a/b"}})).await;
     assert!(refusal.unwrap_err().contains("not a valid"));
