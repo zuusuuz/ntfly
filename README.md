@@ -23,7 +23,7 @@ Ntfly (pronounced "notifly") brings the messages of your [ntfy](https://ntfy.sh)
 - Messages you missed while offline are fetched, and summed up when there are many
 - Quiet hours, or a weekly schedule with hours for each day. Urgent messages still come through.
 - Muting for a while, and a minimum priority
-- Rules that highlight, mute or always show messages with certain words
+- Rules for messages with certain words: highlight them, always show a popup that stays until you close it, or keep them quiet
 - Urgent popups stay on screen until you close them; choose from which priority on, also for single topics
 - Snooze: a popup comes back in 15 minutes, in an hour or in the morning
 - Login codes (2FA) get a "copy" button, and can be deleted by themselves after some minutes

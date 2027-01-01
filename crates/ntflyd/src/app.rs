@@ -12,7 +12,7 @@ use anyhow::{Context, Result, bail};
 use ntfly_core::{
     api::{self, Found, LockState, MessageView, Publish, Request, ServerState, State, TopicState, pending_login},
     codes,
-    config::{Auth, Config, Effect, Server, Topic, minutes},
+    config::{Auth, Config, Effect, Rule, Server, Topic, minutes},
     keyring,
     lock::Lock,
     message::{Action, Event, Media, Message, is_safe_link},
@@ -818,8 +818,7 @@ impl App {
     /// What a rule says about popups for a message, if there is one.
     fn ruling(&self, server: &str, m: &Message) -> Option<Effect> {
         let config = self.config.borrow();
-        let rule = config.rules.iter().find(|rule| rule.effect != Effect::Highlight && rule.fits(server, m));
-        rule.map(|rule| rule.effect)
+        config.rules.iter().filter(|rule| rule.fits(server, m)).find_map(Rule::ruling)
     }
 
     /// Whether popups of this priority are held back at this time.
@@ -939,13 +938,17 @@ impl App {
 
     async fn popup(&self, server: &str, m: &Message, picture: Option<&Path>, silent: bool) -> Result<()> {
         let topic = self.topic(server, &m.topic).unwrap_or_else(|| Topic::new(&m.topic));
-        let topic = self.marked(topic, server, m);
+        let topic = self.ruled(topic, server, m);
         let offer_code = self.config.borrow().codes.copy;
         self.popups.show(server, m, &topic, picture, silent, offer_code).await.context("cannot show a popup")
     }
 
-    /// The topic with another picture for the popup, if a rule highlights the message.
-    fn marked(&self, mut topic: Topic, server: &str, m: &Message) -> Topic {
+    /// The topic with what the rules change for the popup of a message: whether it stays on screen,
+    /// and its picture.
+    fn ruled(&self, mut topic: Topic, server: &str, m: &Message) -> Topic {
+        if self.config.borrow().rules.iter().any(|rule| rule.keeps_popup() && rule.fits(server, m)) {
+            topic.stay_priority = Some(1);
+        }
         // The colour would tell that a locked message holds certain words.
         if topic.hides_text() {
             return topic;
@@ -1290,7 +1293,8 @@ impl App {
                 let topic = self.topic(&shown.server, &shown.topic).unwrap_or_else(|| Topic::new(&shown.topic));
                 let options = self.config.borrow().popups.clone();
                 let hidden = options.hide_text || topic.hides_text();
-                let lasting = message.as_ref().is_some_and(|m| options.stays(&topic, m.priority()));
+                let lasting =
+                    message.as_ref().is_some_and(|m| options.stays(&self.ruled(topic, &shown.server, m), m.priority()));
                 let title = message.map(|m| m.title).filter(|title| !title.is_empty() && !hidden);
                 self.popups.close(&shown.server, &shown.topic, &sequence).await;
                 let title = title.unwrap_or_else(|| label.clone());
