@@ -201,6 +201,10 @@ QtObject {
     signal closing()
     /// The list should show its newest message.
     signal jumpToNewest()
+    /// The list should show this message, given by its key.
+    signal jumpTo(string key)
+    /// The key of the message to show once the messages of the topic have arrived.
+    property string goal
 
     property int lastId: 0
     property var waiting: ({})
@@ -374,13 +378,17 @@ QtObject {
             if (view === "topic") view = "add"
         }
     }
-    function open(server, topic) {
+    /// With a message, shows the topic at that one, and otherwise at the newest.
+    function open(server, topic, message) {
         view = "topic"
         if (current?.server === server && current?.topic === topic) return
         current = { server: server, topic: topic }
         setPref("last", current)
         loaded = false
-        limit = 60
+        goal = message ? keyOf(message) : ""
+        // All that are newer than that message are needed as well. Those that are on screen now tell how many there
+        // are at least, as a search may leave some out.
+        limit = 60 + (message ? messages.filter((m) => m.server === server && m.topic === topic).findIndex((m) => keyOf(m) === goal) + 1 : 0)
         // The messages stay until those of the new topic are there, which is a matter of milliseconds.
         // With an empty list in between, the window would flicker.
         leaving.restart()
@@ -407,7 +415,7 @@ QtObject {
 
     function loadMessages() {
         if (!current || closed) return
-        const at = current, text = search, span = when
+        const at = current, text = search, span = when, most = limit
         const range = {}
         if (span && span.first !== "") {
             const end = dayOf(span.last)
@@ -421,11 +429,22 @@ QtObject {
             // The user may have gone elsewhere in the meantime.
             if (closed || list === null || pins === null || at !== current || text !== search || span !== when) return
             const first = !loaded
+            const found = goal !== "" && list.some((m) => keyOf(m) === goal)
+            if (first && goal !== "" && !found && list.length === most) {
+                // It is further back. If the limit is another one by now, more were asked for already.
+                if (most === limit) {
+                    limit += Math.max(100, limit)
+                    loadMessages()
+                }
+                return
+            }
             loaded = true
             mayHaveOlder = list.length === limit
             showMessages(pins, pinned)
             messages = list
-            if (first) jumpToNewest()
+            if (first && found) jumpTo(goal)
+            else if (first) jumpToNewest()
+            goal = ""
         }
         ask(Object.assign({ do: "messages", server: at.server, topic: at.topic, search: text, limit: limit }, range), (ok, answer) => {
             if (!ok) return
