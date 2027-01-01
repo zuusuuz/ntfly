@@ -9,6 +9,8 @@ Item {
 
     ListView {
         id: list
+        readonly property string arrows: "list"
+        keyNavigationEnabled: false
         anchors.fill: parent
         clip: true
         boundsBehavior: Flickable.StopAtBounds

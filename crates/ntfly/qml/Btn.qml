@@ -16,6 +16,8 @@ T.AbstractButton {
     property bool plain: false
     property bool primary: false
     property bool selected: false
+    /// Where the focus begins among several, see keys.h.
+    readonly property bool current: selected
     /// It destroys a lot.
     property bool danger: false
     property color ink: danger ? "#ffffff" : primary ? look.colors.onAccent : on.text

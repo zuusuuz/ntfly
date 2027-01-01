@@ -68,6 +68,7 @@ Item {
                 </style>` + (part.piece?.html ?? "")
             textFormat: TextEdit.RichText
             readOnly: true
+            tabStopDistance: 4 * look.small.advanceWidth(" ")
             selectByMouse: true
             activeFocusOnPress: true
             color: look.card.text

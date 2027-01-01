@@ -25,6 +25,7 @@ Column {
         }
         Grid {
             id: themes
+            readonly property string arrows: "list"
             width: parent.width
             columns: Math.max(2, Math.floor((width + 10) / 106))
             spacing: 10
@@ -36,6 +37,7 @@ Column {
                     readonly property var colors: Themes.palette(modelData, Theme.mode, App.prefs.kde ? Themes.fromDesktop(modelData, Theme.mode, Theme.kde) : {}, App.prefs.own[`${modelData}-${Theme.mode}`] ?? {})
                     readonly property int corner: Theme.square ? 0 : Math.min(7, Themes.THEMES[modelData].rc)
                     readonly property bool picked: Theme.name === modelData
+                    readonly property bool current: picked
                     width: Math.floor((themes.width - 10 * (themes.columns - 1)) / themes.columns)
                     height: 100
                     hoverEnabled: true
@@ -48,7 +50,7 @@ Column {
                         radius: Theme.r
                         color: choice.hovered ? Theme.card.soft : "transparent"
                         border.width: 2
-                        border.color: choice.picked ? Theme.accent : choice.visualFocus ? Theme.card.muted : "transparent"
+                        border.color: choice.visualFocus ? Theme.card.text : choice.picked ? Theme.accent : "transparent"
                     }
                     contentItem: Item {
                         // A small picture of the window.
@@ -153,6 +155,7 @@ Column {
             }
             Grid {
                 id: colours
+                readonly property string arrows: "list"
                 width: parent.width
                 columns: Math.max(1, Math.floor(width / 200))
                 rowSpacing: 4

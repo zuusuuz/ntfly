@@ -12,6 +12,8 @@ Flyout {
     /// The user wants to change it before sending.
     signal edited(var message)
 
+    onOpenedChanged: if (opened) Qt.callLater(() => (rows.itemAtIndex(0) ?? (save.enabled ? save : saved)).forceActiveFocus(Qt.TabFocusReason))
+
     function send(message) {
         const at = App.current
         close()
@@ -41,6 +43,8 @@ Flyout {
     }
     ListView {
         id: rows
+        readonly property string arrows: "list"
+        keyNavigationEnabled: false
         visible: count > 0
         width: parent.width
         height: Math.min(contentHeight, 260)
@@ -108,6 +112,7 @@ Flyout {
         }
     }
     Btn {
+        id: save
         look: saved.look
         text: "Save what is in the box"
         enabled: saved.written !== null && !saved.list.some((m) => JSON.stringify(m) === JSON.stringify(saved.written))

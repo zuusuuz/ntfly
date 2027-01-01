@@ -6,12 +6,14 @@ import io.github.zuusuuz.ntfly
 Pane {
     id: sidebar
     color: Theme.side.bg
+    readonly property string arrows: "row"
     atLeft: true
     atBottom: true
 
     component Entry: T.AbstractButton {
         id: entry
         property bool open: false
+        readonly property bool current: open
         /// It is being dragged, over others.
         property bool lifted: false
         width: parent.width
@@ -108,6 +110,7 @@ Pane {
 
         Column {
             id: list
+            readonly property string arrows: "list"
             x: 12
             y: 12
             width: flick.width - 24
@@ -281,7 +284,12 @@ Pane {
                                 acceptedButtons: Qt.RightButton
                                 onClicked: (mouse) => sidebar.showMenu(group.server.url, topic.modelData, topic, mouse.x, mouse.y)
                             }
-                            Keys.onMenuPressed: sidebar.showMenu(group.server.url, modelData, topic, 20, height)
+                            Keys.onPressed: (event) => {
+                                const wanted = event.key === Qt.Key_Menu || event.key === Qt.Key_F10 && event.modifiers === Qt.ShiftModifier
+                                if (!wanted) return
+                                event.accepted = true
+                                sidebar.showMenu(group.server.url, modelData, topic, 20, height)
+                            }
                             Btn {
                                 id: more
                                 anchors { right: parent.right; rightMargin: 4; verticalCenter: parent.verticalCenter }
@@ -374,6 +382,7 @@ Pane {
 
     Column {
         id: foot
+        readonly property string arrows: "list"
         anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: 12; bottomMargin: 16 }
         spacing: 2
         Repeater {

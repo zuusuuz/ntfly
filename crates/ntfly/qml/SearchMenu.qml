@@ -70,6 +70,7 @@ T.Popup {
     contentItem: Item {
         Column {
             id: column
+            readonly property string arrows: "row"
             width: parent.width
             spacing: 12
 
@@ -126,6 +127,7 @@ T.Popup {
             }
             Grid {
                 id: days
+                readonly property string arrows: "list"
                 readonly property int start: menu.region.firstDayOfWeek % 7
                 readonly property int cell: Math.floor(parent.width / 7)
                 columns: 7
@@ -152,6 +154,7 @@ T.Popup {
                         readonly property string key: App.keyOfDay(date)
                         readonly property bool inside: menu.first !== "" && key >= menu.first && key <= menu.last
                         readonly property bool end: menu.first !== "" && (key === menu.first || key === menu.last)
+                        readonly property bool current: key === (menu.last !== "" ? menu.last : App.today)
                         width: days.cell
                         height: 32
                         enabled: key <= App.today
@@ -175,8 +178,8 @@ T.Popup {
                                 height: 30
                                 radius: Math.min(15, Theme.r * 2)
                                 color: day.end ? Theme.accent : day.hovered && !day.inside ? Theme.card.soft : "transparent"
-                                border.width: day.visualFocus || day.key === App.today && !day.end ? 1 : 0
-                                border.color: Theme.accent
+                                border.width: day.visualFocus ? 2 : day.key === App.today && !day.end ? 1 : 0
+                                border.color: day.visualFocus && day.end ? Theme.card.text : Theme.accent
                             }
                         }
                         contentItem: Text {

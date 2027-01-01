@@ -4,7 +4,8 @@ import io.github.zuusuuz.ntfly
 /// The messages themselves, with their scroll bar. A ListView makes and drops messages while it moves, and only
 /// guesses where the ones it does not have would be. This list keeps a few rows and hands them from message to
 /// message, remembers how high each message is, and does its work once per frame, however often the mouse reports.
-Item {
+/// Tab takes it as one stop: the arrow keys go from message to message, and Tab to the buttons of that one.
+FocusScope {
     id: rows
     property Look look: Theme
 
@@ -113,6 +114,47 @@ Item {
         hurry = false
         later()
     }
+    /// The key of the message that the keyboard is at.
+    property string current
+    Keys.onPressed: (event) => {
+        const plain = !(event.modifiers & ~Qt.KeypadModifier), v = index.get(current), view = list.height
+        const menu = plain && event.key === Qt.Key_Menu || event.key === Qt.Key_F10 && event.modifiers === Qt.ShiftModifier
+        if (v === undefined) return
+        if (menu || plain && list.activeFocus && (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space)) {
+            show(current)
+            if (!event.isAutoRepeat) slots.get(current)?.card.openMenu()
+        } else if (!plain) return
+        else if (event.key === Qt.Key_Up) step(v, -1)
+        else if (event.key === Qt.Key_Down) step(v, 1)
+        else if (event.key === Qt.Key_Home) moveTo(0)
+        else if (event.key === Qt.Key_End) moveTo(shown.length - 1)
+        else if (event.key === Qt.Key_PageUp) moveTo(Math.min(Math.max(0, v - 1), rowAt(tops, tops[v] - view)))
+        else if (event.key === Qt.Key_PageDown) moveTo(Math.max(Math.min(shown.length - 1, v + 1), rowAt(tops, tops[v] + view)))
+        else return
+        event.accepted = true
+    }
+    function moveTo(v) {
+        current = shown[v].key
+        list.forceActiveFocus(Qt.TabFocusReason)
+        v === (down ? 0 : shown.length - 1) && highs[v] <= height ? toNewest() : show(current)
+    }
+    /// To the message above or below. One that is too high for the window is scrolled through first.
+    function step(v, way) {
+        const at = list.contentY - shift, above = at - tops[v], below = tops[v] + highs[v] - at - height
+        const hidden = way < 0 ? above : below
+        if (highs[v] > height && hidden > 1) {
+            scrollBy(way * Math.min(hidden, 0.8 * height))
+            list.forceActiveFocus(Qt.TabFocusReason)
+        } else if (v + way >= 0 && v + way < shown.length) moveTo(v + way)
+    }
+    /// Begins at the message where it was, or else at the newest one on screen.
+    function enter() {
+        if (shown.length === 0) return
+        const at = list.contentY - shift, v = index.get(current)
+        if (v !== undefined && tops[v] < at + height && tops[v] + highs[v] > at) return
+        const first = rowAt(tops, at), last = rowAt(tops, at + height - 1)
+        moveTo(down ? tops[first] < at - 1 && first < last ? first + 1 : first : last)
+    }
     /// Shows a message in the middle, or from its beginning if it is too high for that.
     function goTo(key) {
         list.cancelFlick()
@@ -151,6 +193,7 @@ Item {
 
     /// Takes over the messages, and keeps what is known about those that were there.
     function take() {
+        const at = index.get(current)
         const old = index, was = shown, now = [], places = new Map(), count = messages.length
         for (let v = 0; v < count; v++) {
             const m = messages[down ? v : count - 1 - v], key = App.keyOf(m), row = was[old.get(key)]
@@ -161,6 +204,10 @@ Item {
         shown = now
         index = places
         renewed = false
+        if (current === "" || places.has(current)) return
+        // It was deleted, so the one in its place is next.
+        current = now.length > 0 && at !== undefined ? now[Math.min(at, now.length - 1)].key : ""
+        if (activeFocus) list.forceActiveFocus(Qt.TabFocusReason)
     }
     /// The space above a message, which has the day in it if it is the first of that day.
     function leadOf(v) {
@@ -214,7 +261,7 @@ Item {
             settle = true
             let far = -1
             for (const other of slots.values()) {
-                if (other.turn === turn || other.card.inUse) continue
+                if (other.turn === turn || other.card.inUse || other.holds) continue
                 const at = index.get(other.key)
                 const away = at === undefined ? Infinity : Math.max(from - tops[at] - highs[at], tops[at] - to)
                 if (away <= far || away <= 0) continue
@@ -362,8 +409,8 @@ Item {
     function show(key) {
         const v = index.get(key)
         if (v === undefined || bar.pressed || list.moving) return
-        const at = list.contentY, bottom = tops[v] + highs[v] - height
-        const wanted = tops[v] < at ? tops[v] : bottom > at ? Math.min(tops[v], bottom) : at
+        const at = list.contentY, top = tops[v] - 8, bottom = tops[v] + highs[v] + 8 - height
+        const wanted = top < at ? top : bottom > at ? Math.min(top, bottom) : at
         if (wanted === at) return
         target = ""
         atNewest = false
@@ -386,7 +433,7 @@ Item {
         onTriggered: {
             let kept = 0
             for (const slot of [...rows.slots.values()]) {
-                if (slot.turn === rows.turn || slot.card.inUse || kept++ < (rows.low ? 0 : 4)) continue
+                if (slot.turn === rows.turn || slot.card.inUse || slot.holds || kept++ < (rows.low ? 0 : 4)) continue
                 rows.slots.delete(slot.key)
                 slot.destroy()
             }
@@ -425,6 +472,8 @@ Item {
             property alias message: message.message
             property alias spare: message.spare
             readonly property alias card: message
+            /// The focus is on it, or on something in it.
+            readonly property bool holds: rows.activeFocus && key !== "" && key === rows.current
             width: list.width
             height: lead + message.height
             // Hints reach over the next card.
@@ -461,6 +510,8 @@ Item {
                 underDay: rows.grouped
                 look: rows.look
                 files: false
+                reachable: row.holds
+                focused: row.holds && list.activeFocus
             }
         }
     }
@@ -471,6 +522,11 @@ Item {
         clip: true
         boundsBehavior: Flickable.StopAtBounds
         pixelAligned: true
+        activeFocusOnTab: rows.shown.length > 0
+        readonly property bool scrollsItself: true
+        Accessible.role: Accessible.List
+        Accessible.name: "Messages"
+        onActiveFocusChanged: if (activeFocus) rows.enter()
         onContentYChanged: if (!rows.placing) rows.later()
         onMovementStarted: {
             rows.rest = 0

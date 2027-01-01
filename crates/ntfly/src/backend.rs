@@ -30,6 +30,9 @@ pub mod qobject {
         include!("gifs.h");
         fn let_gifs_loop(engine: Pin<&mut QQmlApplicationEngine>);
 
+        include!("keys.h");
+        fn listen_to_keys(engine: Pin<&mut QQmlApplicationEngine>);
+
         include!("idle.h");
         fn idle_seconds() -> i32;
 

@@ -47,6 +47,12 @@ Item {
         function onWidthChanged() { flyout.place() }
     }
     Keys.onEscapePressed: close()
+    readonly property string arrows: "row"
+    /// Whoever is done here goes on writing, or back to the button.
+    function tabOut(back) {
+        close()
+        if (back) button.forceActiveFocus(Qt.BacktabFocusReason)
+    }
 
     // A click anywhere else closes it. Its button and pill do that by themselves.
     MouseArea {

@@ -120,6 +120,7 @@ Column {
 
     Column {
         visible: picker.tab === "preset"
+        readonly property string arrows: "row"
         width: parent.width
         spacing: 8
         Field {
@@ -130,6 +131,8 @@ Column {
         // Only the lines on screen exist.
         ListView {
             id: found
+            readonly property string arrows: "list"
+            keyNavigationEnabled: false
             readonly property var words: search.text.trim().toLowerCase().split(/\s+/)
             readonly property int perLine: Math.max(1, Math.floor((width - 10) / 42))
             /// The name of a group, or some of its icons.
@@ -171,6 +174,7 @@ Column {
                             id: cell
                             required property var modelData
                             readonly property bool isPicked: picker.kind === modelData[0]
+                            readonly property bool current: isPicked
                             readonly property bool isApp: modelData.length === 2
                             width: 42
                             height: 42
@@ -181,7 +185,7 @@ Column {
                             background: Rectangle {
                                 radius: Theme.r
                                 color: cell.isPicked || cell.hovered ? Theme.card.soft : "transparent"
-                                border.width: cell.isPicked || cell.visualFocus ? 1 : 0
+                                border.width: cell.visualFocus ? 2 : cell.isPicked ? 1 : 0
                                 border.color: Theme.accent
                             }
                             contentItem: Item {
