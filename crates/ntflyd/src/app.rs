@@ -434,7 +434,7 @@ impl App {
                 let file = message.attachment.context("the message has no file")?;
                 let reach = match anywhere {
                     false => Reach::Server,
-                    true if asked => Reach::Anywhere,
+                    true if asked || self.topic(&server, &topic).is_some_and(|t| t.always_pictures) => Reach::Anywhere,
                     true => Reach::Internet,
                 };
                 let copy = self.files.get(&self.server(&server)?, &file, reach, u64::MAX).await?;
@@ -1056,10 +1056,15 @@ impl App {
         let (server, topic) = (self.server(server).ok()?, self.topic(server, &m.topic)?);
         let reach = {
             let options = &self.config.borrow().popups;
-            if !options.shows_picture(&topic) || !options.elsewhere && file.on_server(&server.url).is_none() {
+            if !options.shows_picture(&topic) {
                 return None;
             }
-            if options.elsewhere { Reach::Internet } else { Reach::Server }
+            match file.on_server(&server.url) {
+                Some(_) => Reach::Server,
+                None if topic.always_pictures => Reach::Anywhere,
+                None if options.elsewhere => Reach::Internet,
+                None => return None,
+            }
         };
         let app = self.clone();
         // Without the picture, the popup names the file.

@@ -150,6 +150,17 @@ Page {
     }
 
     Section {
+        name: "Pictures"
+        Toggle {
+            width: parent.width
+            text: "Always show pictures"
+            help: "Pictures load by themselves, also from other servers and your home network. Only turn this on if you trust everyone who can send to this topic: a picture's server may see your IP address and that you received the message."
+            value: page.topic.always_pictures === true
+            onFlipped: (on) => page.change({ always_pictures: on })
+        }
+    }
+
+    Section {
         name: "PIN lock"
         Toggle {
             width: parent.width

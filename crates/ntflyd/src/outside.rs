@@ -24,7 +24,7 @@ pub enum Reach {
     /// Any on the internet as well. Nobody asked for this file, so its address must not make us press the
     /// buttons of a router, or of anything else that trusts its own network.
     Internet,
-    /// Wherever it is, because the user asked for it.
+    /// Wherever it is, because the user asked for it, or trusts everyone who sends to its topic.
     Anywhere,
 }
 

@@ -144,7 +144,7 @@ The PIN is for people who look at your screen or use your session. It does not e
 ## Security and privacy
 
 - Logins are kept in the desktop's keyring or Windows' Credential Manager, never in a file.
-- Pictures from servers other than your ntfy server load only when you ask, because loading them tells their server that you read the message.
+- Pictures from servers other than your ntfy server load only when you ask, because loading them tells their server that you read the message. You can allow them for all topics, or for a single topic that you trust.
 - Messages cannot start programs, and can only open `http`, `https` and `mailto` links.
 - Messages in the history are not encrypted on the disk.
 
