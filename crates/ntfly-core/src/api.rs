@@ -456,6 +456,8 @@ pub struct Copy {
     pub path: PathBuf,
     /// Whether it is a picture that moves.
     pub moves: bool,
+    /// For a document, the kinds whose program may open it, best first.
+    pub kinds: &'static [&'static str],
 }
 
 /// The colour of a highlight that names none.
@@ -506,6 +508,8 @@ pub struct FileView {
     pub url: Option<String>,
     /// What it can be shown as.
     pub media: Option<Media>,
+    /// It can be fetched and opened in another program.
+    pub opens: bool,
     /// The ntfy server keeps it, so that showing it tells nobody else.
     pub on_server: bool,
 }
@@ -525,7 +529,7 @@ pub struct ActionView {
 
 /// A message in a single line.
 pub fn brief(m: &Message) -> String {
-    let text = render::body(&m.message, m.is_markdown(), Target::Plain);
+    let text = render::body(m.text(), m.is_markdown(), Target::Plain);
     let first = text.lines().map(str::trim).find(|line| !line.is_empty()).unwrap_or("A file");
     if m.title.is_empty() { first.to_owned() } else { format!("{}: {first}", m.title) }
 }
@@ -543,7 +547,7 @@ impl MessageView {
         let (icons, tags) = emoji::split(&m.tags);
         // The file itself says as much.
         let Page { parts, raw } =
-            if m.only_names_file() { Page::default() } else { Page::new(&m.message, m.is_markdown()) };
+            if m.only_names_file() { Page::default() } else { Page::new(m.text(), m.is_markdown()) };
         Self {
             icons: icons.join(" "),
             tags: tags.into_iter().map(str::to_owned).collect(),
@@ -565,9 +569,10 @@ impl MessageView {
             click: m.click.filter(|url| is_safe_link(url)),
             file: m.attachment.map(|a| FileView {
                 media: a.media(),
+                opens: a.document().is_some() && a.on_server(&server).is_some(),
                 on_server: a.on_server(&server).is_some(),
                 save_name: a.file_name(),
-                name: a.name,
+                name: a.shown_name(),
                 size: a.size,
                 expires: a.expires,
                 url: Some(a.url).filter(|url| is_safe_link(url)),

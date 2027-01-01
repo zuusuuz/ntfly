@@ -8,7 +8,7 @@ use ntfly_core::{
     api::{Account, AccountTopic, Limits, Publish},
     config::{Auth, Server},
     keyring, log,
-    message::{Event, Message, is_safe_link},
+    message::{EMPTY, Event, Message, is_safe_link},
 };
 use reqwest::{
     Certificate, Client, Identity, Method, RequestBuilder, Response, StatusCode, Upgraded, header, redirect,
@@ -194,6 +194,13 @@ pub async fn publish(server: &Server, p: &Publish) -> Result<Message> {
                 }
                 body["attach"] = link.url.as_str().into();
                 body["filename"] = link.name.as_str().into();
+                match p.message.trim() {
+                    // ntfy writes "triggered" into a message without a text. With a space, it names the file instead.
+                    "" => body["message"] = " ".into(),
+                    // Tells a word that the user wrote from the one by ntfy, see Message::text.
+                    EMPTY => body["markdown"] = false.into(),
+                    _ => {}
+                }
             }
             session.request(Method::POST, "").body(body.to_string()).send().await
         }
