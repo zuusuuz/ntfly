@@ -124,6 +124,15 @@ Column {
             value: Theme.outlines
             onFlipped: (on) => App.setPref("outlines", on)
         }
+        Toggle {
+            visible: Theme.bare
+            width: parent.width
+            implicitHeight: 44
+            text: "Minimise and maximise buttons"
+            help: "Shows both beside the close button at the top right. Without them, double-click the header to maximise the window."
+            value: App.prefs.frameButtons === true
+            onFlipped: (on) => App.setPref("frameButtons", on)
+        }
         Column {
             width: parent.width
             spacing: 10

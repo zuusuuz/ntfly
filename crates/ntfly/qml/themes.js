@@ -25,7 +25,7 @@ const THEMES = {
         light: "#ffffff #eff0f1 #dee0e2 #f7f7f8 #ffffff #fcfcfc #c3c7ca #232629 #707d8a #3daee9 #c3e3f4 #c22f3f" },
     // From libadwaita's variables: window, sidebar and card colours, and buttons of 10% of the text colour.
     adwaita: { name: "libadwaita", fonts: ["Adwaita Sans", "Cantarell", "Inter"], r: 9, rc: 12, rb: 15, gap: 12,
-        bar: 50, raised: "light", on: "#ffffff", sideLine: false, bare: true, icons: "plain", switches: "adwaita",
+        bar: 50, flat: true, raised: "light", on: "#ffffff", sideLine: false, bare: true, icons: "plain", switches: "adwaita",
         row: 36, title: [16, 700], fieldLine: false,
         dark: "#222226 #2e2e32 #2e2e32 #343437 #48484b #48484b #4a4a4d #ffffff #b5b5b8 #3584e4 #434347 #ff938c",
         light: "#fafafb #ebebed #ebebed #ffffff #ebebec #ebebec #dcdcde #333338 #64646a #3584e4 #d8d8db #c30000" },
@@ -181,8 +181,7 @@ function resolve(id, mode, given, own, theme) {
         link: readable(c.accent, c.card, 4.6),
         headAccent: readable(c.accent, head.bg === c.head ? c.head : head.bg, 4.5),
         headEnd: theme.headEnd && own.head === undefined ? theme.headEnd[mode] : c.head,
-        headEdge: theme.flat || theme.glassHeader ? "transparent"
-            : theme.bar ? mix("#000000", head.bg, mode === "dark" ? 0.3 : 0.1) : page.line,
+        headEdge: theme.flat || theme.glassHeader ? "transparent" : page.line,
         // Between the two parts of the header.
         headSplit: theme.glassHeader ? head.line : mix(inkOn(head.bg), head.bg, 0.15),
         // Around the window, where the desktop draws no frame.

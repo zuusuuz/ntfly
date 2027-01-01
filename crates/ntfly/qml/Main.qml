@@ -21,8 +21,8 @@ Window {
     // The sidebar shows behind the round corner of the sheet, in themes that have one.
     color: bare && seeThrough ? "transparent" : Theme.side.bg
 
-    /// The header is the title bar as well. Windows has its own way to place windows side by side, which needs its frame.
-    readonly property bool bare: Theme.shape.bar !== undefined && Qt.platform.os !== "windows"
+    /// The desktop draws no frame, so the header has the buttons of one.
+    readonly property bool bare: Theme.bare
     /// Only a window that opens this way can have round corners.
     property bool seeThrough: true
     readonly property real round: bare && seeThrough && !Theme.square && visibility === Window.Windowed ? 12 : 0
@@ -98,6 +98,39 @@ Window {
         outlines: Theme.outlines
     }
     readonly property bool ownLook: inTopic && (topicLook.name !== Theme.name || topicLook.dark !== Theme.dark)
+
+    function switchSize() {
+        visibility === Window.Windowed ? showMaximized() : showNormal()
+    }
+    /// A round button of the window itself, as GNOME draws them.
+    component FrameBtn: Btn {
+        id: frameBtn
+        property string shape
+        on: Theme.head
+        plain: true
+        implicitWidth: implicitHeight
+        background: Item {
+            Rectangle {
+                anchors.centerIn: parent
+                width: 24
+                height: 24
+                radius: 12
+                color: Theme.head.soft
+                opacity: frameBtn.hovered || frameBtn.down ? 1 : 0.75
+                border.width: frameBtn.visualFocus ? 2 : 0
+                border.color: Theme.accent
+            }
+        }
+        contentItem: Item {
+            Icon {
+                anchors.centerIn: parent
+                size: 16
+                stroke: 1.8
+                color: Theme.head.text
+                path: frameBtn.shape
+            }
+        }
+    }
 
     Confirm { id: confirm }
     PinDialog { id: pinDialog }
@@ -180,7 +213,7 @@ Window {
             color: Theme.colors.headEdge
         }
         Rectangle {
-            visible: !window.narrow
+            visible: !window.narrow && Theme.shape.bar === undefined
             x: 255
             anchors.verticalCenter: parent.verticalCenter
             width: 1
@@ -202,7 +235,7 @@ Window {
                 if (handed || Math.abs(mouse.x - from.x) + Math.abs(mouse.y - from.y) < 8) return
                 handed = window.startSystemMove()
             }
-            onDoubleClicked: window.visibility === Window.Windowed ? window.showMaximized() : window.showNormal()
+            onDoubleClicked: window.switchSize()
         }
         Field {
             id: searchField
@@ -366,31 +399,24 @@ Window {
                 tip: Theme.dark ? "Use light theme" : "Use dark theme"
                 onClicked: App.setPref("mode", Theme.dark ? "light" : "dark")
             }
-            Btn {
+            Row {
                 visible: window.bare
-                on: Theme.head
-                plain: true
-                tip: "Close"
-                implicitWidth: implicitHeight
-                onClicked: window.close()
-                background: Rectangle {
-                    anchors.centerIn: parent
-                    width: 24
-                    height: 24
-                    radius: 12
-                    color: Theme.head.soft
-                    opacity: parent.hovered || parent.down ? 1 : 0.75
-                    border.width: parent.visualFocus ? 2 : 0
-                    border.color: Theme.accent
+                FrameBtn {
+                    visible: App.prefs.frameButtons === true
+                    tip: "Minimise"
+                    shape: "M5 12.500h8"
+                    onClicked: window.showMinimized()
                 }
-                contentItem: Item {
-                    Icon {
-                        anchors.centerIn: parent
-                        size: 16
-                        stroke: 1.8
-                        color: Theme.head.text
-                        path: "M5.500 5.500l7 7M12.500 5.500l-7 7"
-                    }
+                FrameBtn {
+                    visible: App.prefs.frameButtons === true
+                    tip: window.visibility === Window.Maximized ? "Restore" : "Maximise"
+                    shape: window.visibility === Window.Maximized ? "M5 7.500h5.500V13H5zM7.500 7.500V5H13v5.500h-2.500" : "M5.500 5.500h7v7h-7z"
+                    onClicked: window.switchSize()
+                }
+                FrameBtn {
+                    tip: "Close"
+                    shape: "M5.500 5.500l7 7M12.500 5.500l-7 7"
+                    onClicked: window.close()
                 }
             }
         }

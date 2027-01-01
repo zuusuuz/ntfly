@@ -29,7 +29,7 @@ QtObject {
     }
 
     property var prefs: Object.assign({
-        theme: "auto", mode: "system", own: {}, square: false, outlines: true, tray: true, last: null,
+        theme: "auto", mode: "system", own: {}, square: false, outlines: true, frameButtons: false, tray: true, last: null,
         // Colours from KDE's settings, and the looks of single topics.
         kde: true, looks: {},
         date: "", time: "", enter: "send",
