@@ -2,7 +2,7 @@
 ; It installs for one user and needs no administrator.
 
 #ifndef Version
-  #define Version "0.2.0"
+  #define Version "0.3.5"
 #endif
 #define Id "io.github.zuusuuz.Ntfly"
 

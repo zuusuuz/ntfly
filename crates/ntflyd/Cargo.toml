@@ -12,7 +12,7 @@ anyhow = "1.0.105"
 bytes = "1.12.2"
 fastrand = "2.5.0"
 futures-util = { version = "0.3.34", default-features = false }
-ntfly-core = { version = "0.2.0", path = "../ntfly-core", features = ["desktop"] }
+ntfly-core = { version = "0.3.5", path = "../ntfly-core", features = ["desktop"] }
 reqwest = { version = "0.13.5", default-features = false, features = ["query", "rustls", "stream"] }
 rpassword = "8.0.0"
 serde_json = "1.0.157"

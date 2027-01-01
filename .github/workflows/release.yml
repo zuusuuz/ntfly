@@ -41,7 +41,10 @@ jobs:
           sha256sum -- * > SHA256SUMS
           cat SHA256SUMS
           file() { ls $1; }
-          cat > ../notes.md <<END
+          # What is new, if somebody wrote it down for this version. The table of files follows.
+          news=../docs/release-notes/$version.md
+          if [ -f "$news" ]; then { cat "$news"; echo; } > ../notes.md; fi
+          cat >> ../notes.md <<END
           | System | Download |
           | --- | --- |
           | Windows 10 and 11 | \`$(file '*-setup.exe')\`, or \`$(file '*-portable.zip')\` to run without installing |
