@@ -28,7 +28,9 @@ Item {
     }
     Page {
         id: page
-        anchors { fill: parent; topMargin: strip.y + strip.height }
+        // What is scrolled ends a little below the tabs, not right at them.
+        anchors { fill: parent; topMargin: strip.y + strip.height + 16 }
+        above: 12
         Loader {
             id: tab
             width: parent.width

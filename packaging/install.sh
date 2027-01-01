@@ -12,6 +12,7 @@ install -Dm644 "data/$id.desktop" "$to/share/applications/$id.desktop"
 install -Dm644 "data/$id.metainfo.xml" "$to/share/metainfo/$id.metainfo.xml"
 install -Dm644 "data/$id.svg" "$to/share/icons/hicolor/scalable/apps/$id.svg"
 install -Dm644 "data/$id-symbolic.svg" "$to/share/icons/hicolor/symbolic/apps/$id-symbolic.svg"
+install -Dm644 "data/$id-offline-symbolic.svg" "$to/share/icons/hicolor/symbolic/apps/$id-offline-symbolic.svg"
 # Lets KRunner find messages.
 install -Dm644 "data/ntfly-krunner.desktop" "$to/share/krunner/dbusplugins/ntfly.desktop"
 install -Dm644 LICENSE "$to/share/licenses/ntfly/LICENSE"

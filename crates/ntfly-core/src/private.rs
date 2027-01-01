@@ -7,7 +7,8 @@ use std::{
     path::Path,
 };
 
-/// Replaces a file in one step, and makes its folder if there is none.
+/// Replaces a file so that there is always either the old one or the whole new one, also after a power failure.
+/// Makes its folder if there is none.
 pub fn write(path: &Path, content: &[u8]) -> io::Result<()> {
     // Some keep their settings elsewhere, with a link in their place.
     let real = fs::canonicalize(path);
@@ -23,7 +24,9 @@ pub fn write(path: &Path, content: &[u8]) -> io::Result<()> {
     options.write(true).create_new(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    options.open(&new)?.write_all(content)?;
+    let mut file = options.open(&new)?;
+    file.write_all(content)?;
+    file.sync_all()?;
     fs::rename(new, path)
 }
 

@@ -449,7 +449,9 @@ Window {
                 readonly property string problem: App.restarting ? "" : !App.backend.connected
                     ? App.backend.problem === "" ? "" : `The background service is not running. ${App.backend.problem}`
                     : window.inTopic && server?.problem && server.problem !== "connecting"
-                        ? `Not connected to ${server.server.url}: ${server.problem}` : ""
+                        ? `Not connected to ${server.server.url}: ${server.problem}`
+                    : window.inTopic && server && App.currentTopic?.refused
+                        ? `${server.server.url} does not let you read this topic, so no new messages arrive here. Add a login that may read it under Settings, “Servers and accounts”.` : ""
                 visible: problem !== ""
                 Layout.fillWidth: true
                 implicitHeight: problemText.implicitHeight + 16

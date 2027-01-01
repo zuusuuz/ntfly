@@ -8,6 +8,7 @@ use std::{
 
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
+use toml::{Table, Value};
 
 use crate::{message::Message, private};
 
@@ -388,6 +389,24 @@ pub struct Popups {
     /// Load pictures from other servers than the topic's without being asked, for popups and in the
     /// window. Those servers learn that the message was received.
     pub elsewhere: bool,
+    /// Warn when a server could not be reached for this many minutes. 0 is never.
+    #[serde(skip_serializing_if = "is_usual_wait")]
+    pub warn_offline: u32,
+    /// Warn when there was no connection for so long that the server may have deleted messages meanwhile.
+    #[serde(skip_serializing_if = "is_true")]
+    pub warn_missed: bool,
+}
+
+/// In minutes.
+const USUAL_WAIT: u32 = 10;
+
+// Older versions refuse settings that they do not know, so those are only written if the user changed them.
+fn is_usual_wait(minutes: &u32) -> bool {
+    *minutes == USUAL_WAIT
+}
+
+fn is_true(on: &bool) -> bool {
+    *on
 }
 
 impl Popups {
@@ -415,6 +434,8 @@ impl Default for Popups {
             hide_text: false,
             snooze: true,
             elsewhere: false,
+            warn_offline: USUAL_WAIT,
+            warn_missed: true,
         }
     }
 }
@@ -483,7 +504,122 @@ impl Config {
         let text = toml::to_string(self)?;
         *self = Self::parse(&text)?;
         let text = format!("# Ntfly rewrites this file when you change something in its window.\n\n{text}");
-        private::write(path, text.as_bytes()).with_context(|| format!("cannot write {}", path.display()))
+        private::write(path, text.as_bytes()).with_context(|| format!("cannot write {}", path.display()))?;
+        // It can do without this one.
+        let _ = private::write(&backup(path), text.as_bytes());
+        Ok(())
+    }
+
+    /// Like [`Config::load`], but always comes up with something, because alerts must still come. Also returns
+    /// what to tell the user if that was not simply what the file says.
+    pub fn rescue(path: &Path, now: i64) -> (Self, Option<String>) {
+        private::close(path);
+        let before = fs::read_to_string(backup(path)).unwrap_or_default();
+        let saved = || Self::parse(&before).ok().filter(|config| *config != Self::default());
+        let text = match fs::read(path) {
+            Err(e) if e.kind() == ErrorKind::NotFound => return (Self::default(), None),
+            Err(e) => {
+                let why = format!("The file with the settings cannot be read: {e}.");
+                return match saved() {
+                    Some(config) => (config, Some(format!("{why} Ntfly uses the last ones that worked."))),
+                    None => (Self::default(), Some(format!("{why} Ntfly runs without your topics."))),
+                };
+            }
+            Ok(bytes) => {
+                String::from_utf8(bytes).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned())
+            }
+        };
+        // After a power failure, a file may have its name but no content.
+        let is_lost = text.trim_matches(['\0', ' ', '\n', '\r', '\t']).is_empty() && saved().is_some();
+        if !is_lost && let Ok(config) = Self::parse(&text) {
+            if text != before {
+                let _ = private::write(&backup(path), text.as_bytes());
+            }
+            return (config, None);
+        }
+        let aside = path.with_file_name(format!("config.damaged-{now}.toml"));
+        let kept = fs::rename(path, &aside).is_ok();
+        let (mut config, what) = match toml::from_str::<Table>(&text) {
+            Ok(table) if !is_lost => {
+                let (config, left_out) = Self::salvage(table);
+                (
+                    config,
+                    format!(
+                        "This version of Ntfly does not understand some settings and left them out: {}.",
+                        left_out.join(", ")
+                    ),
+                )
+            }
+            _ => match saved() {
+                Some(config) => {
+                    (config, "The file with the settings was damaged. Ntfly uses the last ones that worked.".into())
+                }
+                None => (
+                    Self::default(),
+                    "The file with the settings is damaged, so your topics are missing. Please add them again.".into(),
+                ),
+            },
+        };
+        let _ = config.save(path);
+        let place = aside.file_name().unwrap_or_default().to_string_lossy();
+        (config, Some(if kept { format!("{what} The old file is kept as {place}.") } else { what }))
+    }
+
+    /// Takes over everything that makes sense, piece by piece. Also returns the names of the rest.
+    fn salvage(table: Table) -> (Self, Vec<String>) {
+        let mut good = Table::new();
+        let mut left_out = Vec::new();
+        for (name, value) in table {
+            match (name.as_str(), value) {
+                ("server", Value::Array(servers)) => {
+                    let mut kept = Vec::new();
+                    for server in servers {
+                        let Value::Table(mut server) = server else { continue };
+                        let topics = server.remove("topic");
+                        let whole = |server: &Table| {
+                            let all = kept.iter().cloned().chain([Value::Table(server.clone())]).collect();
+                            reads("server", Value::Array(all))
+                        };
+                        let first = ["url", "username", "allow_insecure_login"];
+                        let Some(mut server) = pick(server, &first, "server", &mut left_out, whole) else { continue };
+                        let mut list = Vec::new();
+                        for topic in topics.and_then(|topics| topics.as_array().cloned()).unwrap_or_default() {
+                            let Value::Table(topic) = topic else { continue };
+                            let whole = |topic: &Table| {
+                                let all = list.iter().cloned().chain([Value::Table(topic.clone())]).collect();
+                                let mut server = server.clone();
+                                server.insert("topic".into(), Value::Array(all));
+                                reads("server", Value::Array(vec![Value::Table(server)]))
+                            };
+                            list.extend(pick(topic, &["name"], "topic", &mut left_out, whole).map(Value::Table));
+                        }
+                        server.insert("topic".into(), Value::Array(list));
+                        kept.push(Value::Table(server));
+                    }
+                    good.insert(name, Value::Array(kept));
+                }
+                ("rule", Value::Array(rules)) => {
+                    let whole = |rule: &Table| reads("rule", Value::Array(vec![Value::Table(rule.clone())]));
+                    let rules = rules.into_iter().filter_map(|rule| {
+                        let Value::Table(rule) = rule else { return None };
+                        pick(rule, &["words", "do"], "rule", &mut left_out, whole).map(Value::Table)
+                    });
+                    let rules = rules.collect();
+                    good.insert(name, Value::Array(rules));
+                }
+                (_, Value::Table(section)) => {
+                    let whole = |section: &Table| reads(&name, Value::Table(section.clone()));
+                    let section = pick(section, &[], &name, &mut left_out, whole);
+                    good.extend(section.map(|section| (name, Value::Table(section))));
+                }
+                _ => left_out.push(name),
+            }
+        }
+        // Each piece was tried already, so this only fails if they do not go together.
+        let config = good.try_into::<Self>().map_err(Into::into).and_then(Self::check).unwrap_or_default();
+        left_out.sort();
+        left_out.dedup();
+        (config, left_out)
     }
 
     /// With this server added, or changed if there is one with the same address. Its topics stay.
@@ -523,6 +659,39 @@ impl Config {
         }
         Ok(self)
     }
+}
+
+/// Whether a configuration with only this in it can be used.
+fn reads(name: &str, value: Value) -> bool {
+    Table::from_iter([(name.to_owned(), value)]).try_into::<Config>().is_ok_and(|config| config.check().is_ok())
+}
+
+/// The part of a table that can be used. Without the keys that come `first`, as far as they are there, nothing can.
+fn pick(
+    mut from: Table,
+    first: &[&str],
+    place: &str,
+    left_out: &mut Vec<String>,
+    reads: impl Fn(&Table) -> bool,
+) -> Option<Table> {
+    let mut good: Table = first.iter().filter_map(|key| from.remove_entry(*key)).collect();
+    if !reads(&good) {
+        left_out.push(place.to_owned());
+        return None;
+    }
+    for (key, value) in from {
+        good.insert(key.clone(), value);
+        if !reads(&good) {
+            good.remove(&key);
+            left_out.push(format!("{place}.{key}"));
+        }
+    }
+    Some(good)
+}
+
+/// Where the last settings are that worked.
+fn backup(path: &Path) -> PathBuf {
+    path.with_extension("toml.backup")
 }
 
 impl Server {
@@ -708,6 +877,57 @@ mod tests {
         bad.servers[0].topics[0].name = "a/b".into();
         assert!(bad.save(&path).is_err());
         assert_eq!(Config::load(&path).unwrap(), config);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn always_starts() {
+        let dir = std::env::temp_dir().join(format!("ntfly-rescue-{}", std::process::id()));
+        let path = dir.join("config.toml");
+        fs::create_dir_all(&dir).unwrap();
+        let put = |text: &str| fs::write(&path, text).unwrap();
+        let topics = |config: &Config| -> Vec<String> {
+            config.servers.iter().flat_map(|s| s.topics.iter().map(|t| t.name.clone())).collect()
+        };
+        assert_eq!(Config::rescue(&path, 1), (Config::default(), None));
+        let good =
+            "[history]\ndays = 7\n[[server]]\nurl = \"https://a.b\"\n[[server.topic]]\nname = \"t\"\nlocked = true\n";
+        put(good);
+        let (config, told) = Config::rescue(&path, 2);
+        assert!(told.is_none() && topics(&config) == ["t"]);
+
+        // Settings of a later version, and mistakes.
+        put(&format!(
+            "future = 1\n[new]\na = 1\n[popups]\nsnooze = false\nlater = 1\nsound_priority = \"x\"\n\
+             [quiet]\nfrom = \"25:00\"\non = true\n[[rule]]\nwords = \"a\"\ndo = \"explode\"\n\
+             [[rule]]\nwords = \"b\"\ndo = \"mute\"\nlater = 1\n{good}magic = 3\n[[server.topic]]\nname = \"a/b\"\n\
+             [[server.topic]]\nname = \"t\"\n[[server.topic]]\nname = \"u\"\nmuted = true\n\
+             [[server]]\nurl = \"https://c.d\"\nauth = \"password\"\nusername = \"me\"\n"
+        ));
+        let (config, told) = Config::rescue(&path, 3);
+        let told = told.unwrap();
+        for name in
+            ["future", "popups.later", "popups.sound_priority", "quiet.from", "rule", "rule.later", "topic.magic"]
+        {
+            assert!(told.contains(name), "{name}: {told}");
+        }
+        assert_eq!(topics(&config), ["t", "u"]);
+        assert!(config.servers[0].topics[0].locked && config.servers[0].topics[1].muted);
+        assert_eq!((config.servers[1].auth, config.history.days, config.rules.len()), (Auth::Password, 7, 1));
+        assert!(!config.popups.snooze && config.quiet.on && config.quiet.from == "22:00");
+        assert!(fs::read_to_string(dir.join("config.damaged-3.toml")).unwrap().contains("magic"));
+        assert_eq!(Config::rescue(&path, 4), (config.clone(), None), "once is enough");
+
+        // No content, or none that makes sense.
+        for (i, bad) in ["", "\0\0\0\0", "[[server]\nurl", "\u{1}\u{2}"].iter().enumerate() {
+            put(bad);
+            let (found, told) = Config::rescue(&path, 10 + i as i64);
+            assert!(told.unwrap().contains("last ones that worked"));
+            assert_eq!(found, config);
+        }
+        fs::remove_file(backup(&path)).unwrap();
+        put("[[server]");
+        assert!(Config::rescue(&path, 20).1.unwrap().contains("add them again"));
         fs::remove_dir_all(dir).unwrap();
     }
 

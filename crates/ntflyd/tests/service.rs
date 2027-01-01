@@ -18,6 +18,9 @@ use std::{
 use serde_json::json;
 use zbus::{OwnedVariant, interface, object_server::SignalEmitter};
 
+/// There is only one service on a bus.
+static ONE_AT_A_TIME: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 #[derive(Clone, Debug)]
 struct Popup {
     id: u32,
@@ -105,7 +108,32 @@ struct Setup {
 }
 
 impl Setup {
-    async fn start_ntfy(&self) -> Running {
+    fn new() -> Self {
+        let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        Self {
+            dir: std::env::temp_dir().join(format!("ntfly-test-{port}")),
+            url: format!("http://127.0.0.1:{port}"),
+            http: reqwest::Client::new(),
+            log: Arc::default(),
+        }
+    }
+
+    /// Stands in for the desktop's notification service.
+    async fn desktop(&self) -> zbus::Connection {
+        zbus::connection::Builder::session()
+            .name("org.freedesktop.Notifications")
+            .serve_at("/org/freedesktop/Notifications", Desktop(self.log.clone()))
+            .build()
+            .await
+            .unwrap()
+    }
+
+    async fn popup_named(&self, summary: &str) -> Popup {
+        let find = async || self.log.lock().unwrap().popups.iter().find(|p| p.summary == summary).cloned();
+        wait_for(summary, find).await
+    }
+
+    async fn start_ntfy(&self, more: &[&str]) -> Running {
         let program = std::env::var("NTFY_BIN").expect("NTFY_BIN must name the ntfy server program");
         let child = Command::new(program)
             .args(["serve", "--listen-http", self.url.strip_prefix("http://").unwrap(), "--base-url", &self.url])
@@ -115,6 +143,7 @@ impl Setup {
             .arg(self.dir.join("cache.db"))
             .arg("--attachment-cache-dir")
             .arg(self.dir.join("attachments"))
+            .args(more)
             .stderr(Stdio::null())
             .spawn()
             .unwrap();
@@ -177,22 +206,12 @@ fn write_config(dir: &Path, url: &str) {
 #[tokio::test]
 #[ignore = "needs NTFY_BIN and a D-Bus session"]
 async fn shows_updates_and_survives_a_restart() {
-    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-    let setup = Setup {
-        dir: std::env::temp_dir().join(format!("ntfly-test-{port}")),
-        url: format!("http://127.0.0.1:{port}"),
-        http: reqwest::Client::new(),
-        log: Arc::default(),
-    };
+    let _alone = ONE_AT_A_TIME.lock().await;
+    let setup = Setup::new();
     write_config(&setup.dir, &setup.url);
-    let bus = zbus::connection::Builder::session()
-        .name("org.freedesktop.Notifications")
-        .serve_at("/org/freedesktop/Notifications", Desktop(setup.log.clone()))
-        .build()
-        .await
-        .unwrap();
+    let bus = setup.desktop().await;
 
-    let ntfy = setup.start_ntfy().await;
+    let ntfy = setup.start_ntfy(&[]).await;
     setup.publish(json!({"topic": "home", "message": "from before"})).await;
     let service = Running(setup.service().spawn().unwrap());
 
@@ -696,7 +715,7 @@ async fn shows_updates_and_survives_a_restart() {
     // The server restarts. A message sent meanwhile is shown once, and nothing is shown twice.
     tokio::time::sleep(Duration::from_millis(1500)).await; // ntfy writes its cache in batches
     drop(ntfy);
-    let _ntfy = setup.start_ntfy().await;
+    let _ntfy = setup.start_ntfy(&[]).await;
     setup.publish(json!({"topic": "home", "message": "while away"})).await;
     assert_eq!(setup.popup(base).await.body, "while away");
     tokio::time::sleep(Duration::from_secs(3)).await;
@@ -728,4 +747,77 @@ async fn shows_updates_and_survives_a_restart() {
 
     drop(service);
     fs::remove_dir_all(&setup.dir).unwrap();
+}
+
+#[tokio::test]
+#[ignore = "needs NTFY_BIN and a D-Bus session"]
+async fn goes_on_and_says_so_when_something_is_wrong() {
+    let _alone = ONE_AT_A_TIME.lock().await;
+    let setup = Setup::new();
+    let _bus = setup.desktop().await;
+    let files = setup.dir.join("ntfly");
+    fs::create_dir_all(&files).unwrap();
+    // A setting of a later version, and a history that no longer is one.
+    let config = format!(
+        "future = 1\n[[server]]\nurl = \"{}\"\n[[server.topic]]\nname = \"home\"\n[[server.topic]]\nname = \"secret\"\n",
+        setup.url
+    );
+    fs::write(files.join("config.toml"), &config).unwrap();
+    fs::write(files.join("history.db"), "not a database".repeat(100)).unwrap();
+    let users = setup.dir.join("users.db");
+    let users = users.to_str().unwrap();
+    let _ntfy = setup.start_ntfy(&["--auth-file", users, "--cache-duration", "1h"]).await;
+    let server_config = setup.dir.join("server.yml");
+    fs::write(&server_config, format!("auth-file: {users}\n")).unwrap();
+    let denied = Command::new(std::env::var("NTFY_BIN").unwrap())
+        .args(["access", "--config", server_config.to_str().unwrap(), "everyone", "secret", "deny"])
+        .output()
+        .unwrap();
+    assert!(denied.status.success(), "{denied:?}");
+
+    let mut service = Running(setup.service().spawn().unwrap());
+    setup.popup_named("Ntfly had a problem with its settings").await;
+    setup.popup_named("Ntfly had a problem with its history").await;
+    let kept = |start: &str| {
+        let names = fs::read_dir(&files).unwrap().map(|file| file.unwrap().file_name().into_string().unwrap());
+        names.filter(|name| name.starts_with(start)).count()
+    };
+    assert_eq!((kept("config.damaged-"), kept("history.damaged-")), (1, 1));
+
+    // A topic that may not be read does not keep the others from working.
+    setup.popup_named("No access to secret").await;
+    let arrives = async |text: &str| {
+        wait_for(text, async || {
+            setup.publish(json!({"topic": "home", "message": text, "sequence_id": text.replace(' ', "-")})).await;
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            setup.log.lock().unwrap().popups.iter().any(|p| p.body == text).then_some(())
+        })
+        .await;
+    };
+    arrives("still works").await;
+
+    // After a crash it starts again, as the same process, and brings what came in between.
+    let pid = service.0.id().to_string();
+    assert!(Command::new("kill").args(["-SEGV", &pid]).status().unwrap().success());
+    setup.publish(json!({"topic": "home", "message": "during the crash"})).await;
+    wait_for("the message from during the crash", async || {
+        setup.log.lock().unwrap().popups.iter().any(|p| p.body == "during the crash").then_some(())
+    })
+    .await;
+    arrives("works again").await;
+    assert!(service.0.try_wait().unwrap().is_none());
+
+    // It was away for longer than the server keeps messages.
+    assert!(Command::new("kill").arg(&pid).status().unwrap().success());
+    assert!(service.0.wait().unwrap().success());
+    assert!(setup.log.lock().unwrap().popups.iter().all(|p| p.summary != "Messages may be missing"));
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64;
+    let store = ntfly_core::store::Store::open(&files.join("history.db")).unwrap();
+    assert!(store.contact(&setup.url).unwrap().is_some_and(|time| now - time < 30));
+    store.set_contact(&setup.url, now - 3 * 60 * 60).unwrap();
+    drop(store);
+    let _service = Running(setup.service().spawn().unwrap());
+    let warning = setup.popup_named("Messages may be missing").await;
+    assert!(warning.body.contains("only keeps messages for 1 hour"), "{}", warning.body);
+    let _ = fs::remove_dir_all(&setup.dir);
 }

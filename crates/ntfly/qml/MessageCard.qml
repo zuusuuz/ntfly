@@ -42,8 +42,19 @@ Item {
     readonly property real pictureHeight: holder.item?.pictureHeight ?? 0
     /// The user is doing something with it.
     readonly property bool inUse: menuOpen || busy || body.marked
+    /// How strongly it is tinted, to be found among the others.
+    property real glow: 0
+    function point() { glowing.restart() }
+    SequentialAnimation {
+        id: glowing
+        PropertyAction { target: item; property: "glow"; value: 1 }
+        PauseAnimation { duration: 700 }
+        NumberAnimation { target: item; property: "glow"; to: 0; duration: 900; easing.type: Easing.InOutQuad }
+    }
     /// Shows another message.
     function renew(to, room) {
+        glowing.stop()
+        glow = 0
         files = false
         note = ""
         body.deselect()
@@ -143,7 +154,8 @@ Item {
         width: parent.width
         height: Math.max(0, Math.min(item.height, item.room))
         line: item.mark !== "" ? item.mark : item.urgent ? look.colors.hot : look.colors.cardLine
-        fill: item.mark !== "" ? Themes.mix(item.mark, item.look.card.bg, 0.16) : item.look.card.bg
+        readonly property color plain: item.mark !== "" ? Themes.mix(item.mark, item.look.card.bg, 0.16) : item.look.card.bg
+        fill: item.glow > 0 ? Qt.tint(plain, Qt.alpha(item.look.accent, 0.3 * item.glow)) : plain
         radius: item.look.square ? 0 : item.joined ? 6 : item.look.shape.rc
         // Where little of it is left, the corners become smaller with it.
         readonly property int upper: item.joined && item.first && !item.look.square ? 20 : radius
@@ -312,7 +324,7 @@ Item {
                 font.family: look.font
                 font.pixelSize: look.smallSize
                 textFormat: Text.StyledText
-                onLinkActivated: App.open(item.message.server, item.message.topic)
+                onLinkActivated: App.open(item.message.server, item.message.topic, item.message)
                 HoverHandler {
                     enabled: info.hoveredLink !== ""
                     cursorShape: Qt.PointingHandCursor

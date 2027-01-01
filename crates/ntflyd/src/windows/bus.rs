@@ -46,6 +46,11 @@ struct Window {
 #[derive(Clone, Default)]
 pub struct Bus(Arc<Mutex<Vec<Window>>>);
 
+/// Waits until programs can no longer reach the service, which does not happen here: the pipe is our own.
+pub async fn closed(_: &Bus) {
+    std::future::pending().await
+}
+
 /// Makes this the one service that programs reach, and passes on what they ask.
 pub async fn start(requests: UnboundedSender<(Request, Answer)>) -> Result<Bus> {
     let name = pipe::name()?;

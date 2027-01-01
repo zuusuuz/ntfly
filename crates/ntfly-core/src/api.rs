@@ -436,6 +436,8 @@ pub struct TopicState {
     pub silent_since: Option<i64>,
     /// Its messages can only be read once the PIN is entered.
     pub closed: bool,
+    /// The server does not let the user read it. The other topics are not affected.
+    pub refused: bool,
 }
 
 /// A message that a search found, for other programs to list.

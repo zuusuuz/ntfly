@@ -52,6 +52,11 @@ pub async fn start(requests: UnboundedSender<(Request, Answer)>) -> Result<Bus> 
     Ok(bus)
 }
 
+/// Waits until the desktop's bus is gone. Nobody could reach this program after that, or see its popups.
+pub async fn closed(bus: &Bus) {
+    bus.closed().await;
+}
+
 /// Tells the window that something it shows may have changed.
 pub async fn emit_changed(bus: &Bus) {
     // Without a window there is nobody to tell.
